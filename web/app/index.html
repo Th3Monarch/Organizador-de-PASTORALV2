@@ -947,17 +947,28 @@
             <button class="quick-pill" data-msg="Crea una nota con una dinámica de integración para jóvenes sobre la parábola de los talentos.">💡 Dinámica juvenil</button>
           </div>
 
+          <!-- Progreso de procesamiento PDF / OCR -->
+          <div class="chat-pdf-progress" id="chat-pdf-progress" style="display:none;">
+            <div class="chat-pdf-progress-info">
+              <span class="chat-pdf-progress-text" id="chat-pdf-progress-text">Procesando página 1 de 1</span>
+              <div class="chat-pdf-progress-bar">
+                <div class="chat-pdf-progress-fill" id="chat-pdf-progress-fill"></div>
+              </div>
+            </div>
+            <button type="button" class="btn btn-sm btn-ghost chat-pdf-cancel-btn" id="chat-pdf-cancel-btn">Cancelar</button>
+          </div>
+
           <!-- Previews de Imágenes Adjuntas -->
           <div class="chat-attachment-previews" id="chat-image-previews" style="display:none;"></div>
 
           <!-- Barra de Entrada y Envío -->
           <div class="chat-input-bar">
-            <!-- Botón de Adjuntar Archivos (PDF, TXT, MD, Imágenes) -->
-            <label class="btn btn-icon btn-ghost file-attach-btn" title="Adjuntar documentos (PDF, TXT, MD) o imágenes (JPG, PNG)">
+            <!-- Botón de Adjuntar Archivos (PDF, DOCX, TXT, MD, Imágenes) -->
+            <label class="btn btn-icon btn-ghost file-attach-btn" title="Adjuntar documentos (PDF, DOCX, TXT, MD) o imágenes (JPG, PNG)">
               <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="fill: none !important; stroke: currentColor !important;">
                 <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/>
               </svg>
-              <input type="file" id="chat-image-input" accept="application/pdf,.pdf,text/plain,.txt,text/markdown,.md,text/csv,.csv,image/*,.jpg,.jpeg,.png,.webp,.gif,.heic" multiple style="display:none;">
+              <input type="file" id="chat-image-input" accept="application/pdf,.pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,.docx,text/plain,.txt,text/markdown,.md,text/csv,.csv,image/*,.jpg,.jpeg,.png,.webp,.gif,.heic" multiple style="display:none;">
             </label>
 
             <!-- Textarea de Entrada -->
@@ -1814,6 +1825,10 @@
                 <label for="script-input-gospel">Santo Evangelio:</label>
                 <textarea id="script-input-gospel" rows="4"></textarea>
               </div>
+              <div class="form-group mt-3">
+                <label for="script-input-homily-notes">Guía de Homilía / Puntos Clave:</label>
+                <textarea id="script-input-homily-notes" rows="3"></textarea>
+              </div>
             </div>
           </details>
 
@@ -2212,6 +2227,8 @@
   <script src="pastoral-undo.js?v=2.6.0"></script>
   <script src="pastoral-projector.js?v=2.6.0"></script>
   <script src="pastoral-batch-import.js?v=2.6.0"></script>
+  <script src="pastoral-docx.js?v=2.6.0"></script>
+  <script src="pastoral-chat-extract.js?v=2.6.0"></script>
   <script src="pastoral-exports.js?v=2.6.0"></script>
   <script src="pastoral-idb-store.js?v=2.6.0"></script>
   <script src="pastoral-pwa-adapter.js?v=2.6.0"></script>

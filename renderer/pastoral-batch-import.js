@@ -113,7 +113,7 @@
   /**
    * Renderiza páginas de un PDF escaneado en imágenes JPEG base64 usando PDF.js + <canvas>.
    */
-  async function renderPdfPagesAsImages(arrayBuffer, pdfDocInput = null, { maxPages = 6, scale = 1.4, quality = 0.78 } = {}) {
+  async function renderPdfPagesAsImages(arrayBuffer, pdfDocInput = null, { maxPages = 6, scale = 1.4, quality = 0.78, onProgress = null, signal = null } = {}) {
     if (typeof document === 'undefined') return [];
     let pdf = pdfDocInput;
     if (!pdf && typeof global.pdfjsLib !== 'undefined') {
@@ -125,13 +125,31 @@
     const images = [];
 
     for (let pageNum = 1; pageNum <= total; pageNum++) {
+      if (signal && signal.aborted) {
+        const abortErr = new Error('Procesamiento cancelado por el usuario');
+        abortErr.name = 'AbortError';
+        throw abortErr;
+      }
+      if (typeof onProgress === 'function') {
+        onProgress(pageNum, total);
+      }
       const page = await pdf.getPage(pageNum);
+      if (signal && signal.aborted) {
+        const abortErr = new Error('Procesamiento cancelado por el usuario');
+        abortErr.name = 'AbortError';
+        throw abortErr;
+      }
       const viewport = page.getViewport({ scale });
       const canvas = document.createElement('canvas');
       canvas.width = Math.ceil(viewport.width);
       canvas.height = Math.ceil(viewport.height);
       const ctx = canvas.getContext('2d');
       await page.render({ canvasContext: ctx, viewport }).promise;
+      if (signal && signal.aborted) {
+        const abortErr = new Error('Procesamiento cancelado por el usuario');
+        abortErr.name = 'AbortError';
+        throw abortErr;
+      }
       const dataUrl = canvas.toDataURL('image/jpeg', quality);
       images.push({
         pageNum,

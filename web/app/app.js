@@ -1656,6 +1656,45 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   });
 
+  function renderMorningPrayerCard(p) {
+    if (!p || typeof p !== 'object') return;
+    currentPrayerData = p;
+    const cardTitle = document.getElementById('prayer-card-title');
+    const cardSign = document.getElementById('prayer-card-sign');
+    const cardEcho = document.getElementById('prayer-card-gospel-echo');
+    const cardRefl = document.getElementById('prayer-card-reflection');
+    const cardPetitions = document.getElementById('prayer-card-petitions-list');
+    const cardClosing = document.getElementById('prayer-card-closing');
+
+    if (cardTitle) cardTitle.textContent = cleanSaintText(p.title || 'Oración de la Mañana');
+    if (cardSign) cardSign.textContent = cleanSaintText(p.signOfCross || 'En el nombre del Padre, y del Hijo y del Espíritu Santo. Amén.');
+    if (cardEcho) {
+      const echo = cleanSaintText(p.gospelEcho || '');
+      cardEcho.textContent = echo;
+      cardEcho.style.display = echo ? '' : 'none';
+    }
+    if (cardRefl) {
+      const paragraphs = (p.reflection || '').split(/\n\s*\n/).filter(Boolean);
+      cardRefl.innerHTML = paragraphs.map(para => `<p>${escapeHtml(cleanSaintText(para))}</p>`).join('');
+    }
+    if (cardPetitions) {
+      const list = Array.isArray(p.petitions) ? p.petitions : [];
+      cardPetitions.innerHTML = list.map(item => `<li>${escapeHtml(cleanSaintText(item))}</li>`).join('');
+    }
+    if (cardClosing) cardClosing.textContent = cleanSaintText(p.closing || 'Amén.');
+  }
+
+  function openMorningPrayerWithData(prayerData) {
+    const modal = document.getElementById('morning-prayer-modal');
+    if (!modal || !prayerData) return;
+    morningPrayerReqSeq++;
+    modal.style.display = 'flex';
+    document.querySelectorAll('#prayer-audience-tabs .segmented-btn').forEach(btn => {
+      btn.classList.remove('active');
+    });
+    renderMorningPrayerCard(prayerData);
+  }
+
   // Modal: Oración de la Mañana Escolar
   async function openMorningPrayerModal(audience = activePrayerAudience, forceRegen = false) {
     activePrayerAudience = audience;
@@ -1671,10 +1710,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
 
     const cardTitle = document.getElementById('prayer-card-title');
-    const cardEcho = document.getElementById('prayer-card-gospel-echo');
     const cardRefl = document.getElementById('prayer-card-reflection');
-    const cardPetitions = document.getElementById('prayer-card-petitions-list');
-    const cardClosing = document.getElementById('prayer-card-closing');
 
     if (cardTitle) cardTitle.textContent = 'Preparando oración para el colegio...';
     if (cardRefl) cardRefl.innerHTML = '<p style="color:var(--text-muted); font-style:italic;">Consultando con el Evangelio de hoy...</p>';
@@ -1689,20 +1725,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (reqSeq !== morningPrayerReqSeq) return;
 
       if (res && res.success && res.prayer && typeof res.prayer === 'object') {
-        currentPrayerData = res.prayer;
-        const p = res.prayer;
-
-        if (cardTitle) cardTitle.textContent = cleanSaintText(p.title || 'Oración de la Mañana');
-        if (cardEcho) cardEcho.textContent = cleanSaintText(p.gospelEcho || '');
-        if (cardRefl) {
-          const paragraphs = (p.reflection || '').split('\n\n').filter(Boolean);
-          cardRefl.innerHTML = paragraphs.map(para => `<p>${escapeHtml(cleanSaintText(para))}</p>`).join('');
-        }
-        if (cardPetitions) {
-          const list = Array.isArray(p.petitions) ? p.petitions : [];
-          cardPetitions.innerHTML = list.map(item => `<li>${escapeHtml(cleanSaintText(item))}</li>`).join('');
-        }
-        if (cardClosing) cardClosing.textContent = cleanSaintText(p.closing || 'Amén.');
+        renderMorningPrayerCard(res.prayer);
       }
     } catch (err) {
       console.warn('[app] Error generando oración matutina:', err);
@@ -4660,6 +4683,8 @@ Encargado de Pastoral                Representante de Profesores`,
     document.getElementById('script-input-first-reading').value = script?.wordLiturgy?.firstReading || '';
     document.getElementById('script-input-psalm').value = script?.wordLiturgy?.psalm || '';
     document.getElementById('script-input-gospel').value = script?.wordLiturgy?.gospel || '';
+    const homilyInput = document.getElementById('script-input-homily-notes');
+    if (homilyInput) homilyInput.value = script?.wordLiturgy?.homilyNotes || '';
 
     // Peticiones
     renderScriptPetitionsEditor(script?.petitions || []);
@@ -4830,7 +4855,8 @@ Encargado de Pastoral                Representante de Profesores`,
         wordCommentary: document.getElementById('script-input-word-com').value.trim(),
         firstReading: document.getElementById('script-input-first-reading').value.trim(),
         psalm: document.getElementById('script-input-psalm').value.trim(),
-        gospel: document.getElementById('script-input-gospel').value.trim()
+        gospel: document.getElementById('script-input-gospel').value.trim(),
+        homilyNotes: (document.getElementById('script-input-homily-notes')?.value || '').trim()
       },
       petitions,
       offertory: {
@@ -5869,7 +5895,8 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
             <span>Copiar</span>
           </button>
           <button type="button" class="chat-save-action-btn chat-save-note-btn" data-msg-idx="${idx}" title="Guardar como Nota Pastoral">📝 + Nota</button>
-          <button type="button" class="chat-save-action-btn chat-save-script-btn" data-msg-idx="${idx}" title="Abrir en Editor de Guión Litúrgico">📜 + Guión</button>
+          <button type="button" class="chat-save-action-btn chat-save-script-btn" data-msg-idx="${idx}" title="Abrir en Editor de Guión Litúrgico">📜 Crear Guión Litúrgico</button>
+          <button type="button" class="chat-save-action-btn chat-use-prayer-btn" data-msg-idx="${idx}" title="Abrir en Modal de Oración Matutina">🙏 Usar como Oración</button>
           <button type="button" class="chat-save-action-btn chat-save-song-btn" data-msg-idx="${idx}" title="Guardar como Canto en Cancionero">🎵 + Canto</button>
         </div>
       ` : '';
@@ -5945,12 +5972,34 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
     if (saveScriptBtn) {
       const txt = extractBubbleMsgText(saveScriptBtn);
       if (txt) {
-        openScriptEditorModal({
-          title: extractShortHeading(txt, 'Guión Litúrgico IA'),
-          type: 'Misa Escolar',
-          theme: extractShortHeading(txt, ''),
-          initialRites: { entranceCommentary: txt, entranceSong: '', penitentialAct: '' }
-        });
+        const parsedScript = (window.PastoralChatExtract && typeof window.PastoralChatExtract.extractLiturgicalScriptFromMarkdown === 'function')
+          ? window.PastoralChatExtract.extractLiturgicalScriptFromMarkdown(txt)
+          : {
+              title: extractShortHeading(txt, 'Guión Litúrgico IA'),
+              type: 'Misa Escolar',
+              theme: extractShortHeading(txt, ''),
+              initialRites: { entranceCommentary: txt, entranceSong: '', penitentialAct: '' }
+            };
+        openScriptEditorModal(parsedScript);
+      }
+      return;
+    }
+
+    const usePrayerBtn = e.target.closest('.chat-use-prayer-btn');
+    if (usePrayerBtn) {
+      const txt = extractBubbleMsgText(usePrayerBtn);
+      if (txt) {
+        const prayerData = (window.PastoralChatExtract && typeof window.PastoralChatExtract.extractMorningPrayerFromMarkdown === 'function')
+          ? window.PastoralChatExtract.extractMorningPrayerFromMarkdown(txt)
+          : {
+              title: extractShortHeading(txt, 'Oración de la Mañana'),
+              signOfCross: 'En el nombre del Padre, y del Hijo y del Espíritu Santo. Amén.',
+              gospelEcho: '',
+              reflection: txt,
+              petitions: [],
+              closing: 'Amén.'
+            };
+        openMorningPrayerWithData(prayerData);
       }
       return;
     }
@@ -6046,9 +6095,44 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
     });
   }
 
+  let activePdfProcessAbort = null;
+
+  function showChatPdfProgress(currentPage, totalPages, abortController = null) {
+    const box = document.getElementById('chat-pdf-progress');
+    const textEl = document.getElementById('chat-pdf-progress-text');
+    const fillEl = document.getElementById('chat-pdf-progress-fill');
+    const cancelBtn = document.getElementById('chat-pdf-cancel-btn');
+    if (!box) return;
+
+    box.style.display = 'flex';
+    if (textEl) {
+      textEl.textContent = totalPages > 0
+        ? `Procesando página ${currentPage} de ${totalPages}`
+        : 'Abriendo documento PDF...';
+    }
+    if (fillEl) {
+      const pct = totalPages > 0 ? Math.min(100, Math.round((currentPage / totalPages) * 100)) : 10;
+      fillEl.style.width = `${pct}%`;
+    }
+    if (cancelBtn) {
+      activePdfProcessAbort = abortController;
+      cancelBtn.onclick = () => {
+        if (activePdfProcessAbort) activePdfProcessAbort.abort();
+      };
+    }
+  }
+
+  function hideChatPdfProgress() {
+    const box = document.getElementById('chat-pdf-progress');
+    const fillEl = document.getElementById('chat-pdf-progress-fill');
+    if (box) box.style.display = 'none';
+    if (fillEl) fillEl.style.width = '0%';
+    activePdfProcessAbort = null;
+  }
+
   function addFileToChatAttachments(file) {
     if (!file) return;
-    if (currentChatImages.length >= 4) {
+    if (currentChatImages.length + pendingChatAttachments >= 4) {
       showToast('Puedes adjuntar un máximo de 4 archivos o imágenes por mensaje.', 'warning');
       return;
     }
@@ -6062,7 +6146,13 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
     const isImage = file.type && file.type.startsWith('image/');
 
     if (isImage) {
+      pendingChatAttachments++;
       resizeImageToDataUrl(file, 1536, (dataUrl) => {
+        pendingChatAttachments = Math.max(0, pendingChatAttachments - 1);
+        if (currentChatImages.length >= 4) {
+          showToast('Puedes adjuntar un máximo de 4 archivos o imágenes por mensaje.', 'warning');
+          return;
+        }
         currentChatImages.push({
           url: dataUrl,
           name: file.name || 'imagen.jpg',
@@ -6072,30 +6162,38 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
         renderChatAttachmentPreviews();
       });
     } else {
-      // Documentos (PDF, TXT, MD, CSV, etc.)
+      // Documentos (PDF, DOCX, TXT, MD, CSV, etc.)
       const ext = (file.name || '').split('.').pop().toLowerCase();
       let mimeType = file.type;
       if (!mimeType) {
         if (ext === 'pdf') mimeType = 'application/pdf';
+        else if (ext === 'docx') mimeType = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
         else if (ext === 'txt') mimeType = 'text/plain';
         else if (ext === 'md') mimeType = 'text/markdown';
         else if (ext === 'csv') mimeType = 'text/csv';
         else mimeType = 'application/octet-stream';
       }
       const isPdf = mimeType === 'application/pdf' || ext === 'pdf';
+      const isDocx = ext === 'docx' || mimeType === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
       const isText = ['txt', 'md', 'csv', 'json', 'log', 'rtf'].includes(ext) || (mimeType && mimeType.startsWith('text/'));
 
       const pushAttachment = (dataUrl, extractedText = '') => {
+        if (currentChatImages.length >= 4) {
+          showToast('Puedes adjuntar un máximo de 4 archivos o imágenes por mensaje.', 'warning');
+          return false;
+        }
         currentChatImages.push({
           url: dataUrl,
-          name: file.name || (isPdf ? 'documento.pdf' : 'archivo.txt'),
+          name: file.name || (isPdf ? 'documento.pdf' : (isDocx ? 'documento.docx' : 'archivo.txt')),
           mimeType: mimeType,
           isFile: true,
           isPdf: isPdf,
+          isDocx: isDocx,
           size: file.size,
           extractedText: extractedText
         });
         renderChatAttachmentPreviews();
+        return true;
       };
 
       if (isText) {
@@ -6111,25 +6209,60 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
           showToast(`Error al leer el archivo ${file.name}`, 'danger');
         };
         textReader.readAsText(file);
+      } else if (isDocx) {
+        pendingChatAttachments++;
+        const docxReader = new FileReader();
+        docxReader.onload = async (e) => {
+          try {
+            if (!window.PastoralDocx || typeof window.PastoralDocx.extractTextFromDocx !== 'function') {
+              throw new Error('El módulo lector de .docx no está disponible.');
+            }
+            const extractedText = await window.PastoralDocx.extractTextFromDocx(e.target.result);
+            pendingChatAttachments = Math.max(0, pendingChatAttachments - 1);
+            if (!extractedText || !extractedText.trim()) {
+              showToast(`No se encontró texto legible en "${file.name}".`, 'warning');
+              return;
+            }
+            pushAttachment('', extractedText);
+          } catch (err) {
+            pendingChatAttachments = Math.max(0, pendingChatAttachments - 1);
+            showToast(err?.message || `Error al procesar el documento ${file.name}`, 'danger');
+          }
+        };
+        docxReader.onerror = () => {
+          pendingChatAttachments = Math.max(0, pendingChatAttachments - 1);
+          showToast(`Error al leer el archivo ${file.name}`, 'danger');
+        };
+        docxReader.readAsArrayBuffer(file);
       } else if (isPdf) {
         pendingChatAttachments++;
+        const pdfAbortController = typeof AbortController !== 'undefined' ? new AbortController() : { signal: { aborted: false }, abort() { this.signal.aborted = true; } };
         const arrayReader = new FileReader();
         arrayReader.onload = async (e) => {
           let extractedText = '';
           let parsedPdfDoc = null;
+          let loadingTask = null;
+          showChatPdfProgress(0, 0, pdfAbortController);
           try {
             if (window.pdfjsLib) {
               if (!window.pdfjsLib.GlobalWorkerOptions.workerSrc) {
                 window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'pdf.worker.min.js';
               }
-              const loadingTask = window.pdfjsLib.getDocument({
+              loadingTask = window.pdfjsLib.getDocument({
                 data: new Uint8Array(e.target.result),
                 isEvalSupported: false
               });
               const pdf = await loadingTask.promise;
+              if (pdfAbortController.signal.aborted) {
+                throw Object.assign(new Error('Cancelado'), { name: 'AbortError' });
+              }
               parsedPdfDoc = pdf;
               let full = '';
               for (let i = 1; i <= pdf.numPages; i++) {
+                if (pdfAbortController.signal.aborted) {
+                  throw Object.assign(new Error('Cancelado'), { name: 'AbortError' });
+                }
+                showChatPdfProgress(i, pdf.numPages, pdfAbortController);
                 const page = await pdf.getPage(i);
                 const tc = await page.getTextContent();
                 let str = '';
@@ -6142,39 +6275,85 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
               extractedText = full.trim();
             }
           } catch (err) {
+            if (err?.name === 'AbortError' || pdfAbortController.signal.aborted) {
+              try { loadingTask?.destroy?.(); } catch (_) {}
+              hideChatPdfProgress();
+              pendingChatAttachments = Math.max(0, pendingChatAttachments - 1);
+              showToast('Procesamiento de PDF cancelado', 'info');
+              return;
+            }
             console.warn('[Pastoral PDF] Error al extraer con PDF.js:', err);
+          }
+
+          if (pdfAbortController.signal.aborted) {
+            hideChatPdfProgress();
+            pendingChatAttachments = Math.max(0, pendingChatAttachments - 1);
+            showToast('Procesamiento de PDF cancelado', 'info');
+            return;
           }
 
           const substantiveChars = extractedText.replace(/\[PÁGINA \d+\]/g, '').trim().length;
           if (substantiveChars >= 50) {
+            hideChatPdfProgress();
             pendingChatAttachments = Math.max(0, pendingChatAttachments - 1);
             pushAttachment('', extractedText);
             return;
           }
 
           if (parsedPdfDoc && window.PastoralBatchImport && typeof window.PastoralBatchImport.renderPdfPagesAsImages === 'function') {
+            const remainingSlots = Math.max(0, 4 - currentChatImages.length);
+            if (remainingSlots <= 0) {
+              hideChatPdfProgress();
+              pendingChatAttachments = Math.max(0, pendingChatAttachments - 1);
+              showToast('Se alcanzó el límite máximo de 4 adjuntos por mensaje.', 'warning');
+              return;
+            }
             try {
-              const pageImages = await window.PastoralBatchImport.renderPdfPagesAsImages(e.target.result, parsedPdfDoc, { maxPages: 6, scale: 1.4, quality: 0.78 });
-              if (pageImages.length > 0) {
+              const pageImages = await window.PastoralBatchImport.renderPdfPagesAsImages(e.target.result, parsedPdfDoc, {
+                maxPages: Math.min(6, remainingSlots),
+                scale: 1.4,
+                quality: 0.78,
+                signal: pdfAbortController.signal,
+                onProgress: (pageNum, total) => showChatPdfProgress(pageNum, total, pdfAbortController)
+              });
+              if (pdfAbortController.signal.aborted) {
+                hideChatPdfProgress();
                 pendingChatAttachments = Math.max(0, pendingChatAttachments - 1);
-                pageImages.forEach(img => {
+                showToast('Procesamiento de PDF cancelado', 'info');
+                return;
+              }
+              if (pageImages.length > 0) {
+                hideChatPdfProgress();
+                pendingChatAttachments = Math.max(0, pendingChatAttachments - 1);
+                const allowed = Math.max(0, 4 - currentChatImages.length);
+                const toAdd = pageImages.slice(0, allowed);
+                toAdd.forEach(img => {
                   currentChatImages.push({
-                    type: 'image',
+                    url: img.dataUrl,
                     name: `${file.name} (${img.name})`,
-                    mime: 'image/jpeg',
-                    dataUrl: img.dataUrl,
-                    extractedText: ''
+                    mimeType: 'image/jpeg',
+                    isFile: false
                   });
                 });
                 renderChatAttachmentPreviews();
-                showToast(`PDF escaneado convertido a ${pageImages.length} imagen(es) para lectura OCR con IA`, 'info');
+                const limitNote = (parsedPdfDoc.numPages > toAdd.length)
+                  ? ` (límite máximo de 4 adjuntos por mensaje)`
+                  : '';
+                showToast(`PDF escaneado convertido a ${toAdd.length} imagen(es) para lectura OCR con IA${limitNote}`, 'info');
                 return;
               }
             } catch (ocrErr) {
+              if (ocrErr?.name === 'AbortError' || pdfAbortController.signal.aborted) {
+                hideChatPdfProgress();
+                pendingChatAttachments = Math.max(0, pendingChatAttachments - 1);
+                showToast('Procesamiento de PDF cancelado', 'info');
+                return;
+              }
               console.warn('[Pastoral PDF OCR Fallback] Error renderizando páginas:', ocrErr);
             }
           }
 
+          hideChatPdfProgress();
           const dataUrlReader = new FileReader();
           dataUrlReader.onload = (ev) => {
             pendingChatAttachments = Math.max(0, pendingChatAttachments - 1);
@@ -6187,10 +6366,13 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
           dataUrlReader.readAsDataURL(file);
         };
         arrayReader.onerror = () => {
+          hideChatPdfProgress();
           pendingChatAttachments = Math.max(0, pendingChatAttachments - 1);
           showToast(`Error al leer el archivo ${file.name}`, 'danger');
         };
         arrayReader.readAsArrayBuffer(file);
+      } else if (ext === 'doc') {
+        showToast('El formato .doc antiguo no es compatible; guárdalo como .docx o .pdf para adjuntarlo.', 'warning');
       } else {
         pendingChatAttachments++;
         const reader = new FileReader();
@@ -6223,10 +6405,11 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
       const src = isObj ? item.url : item;
       const name = isObj ? (item.name || 'Archivo') : 'Imagen';
       const isPdf = isObj && (item.isPdf || item.mimeType === 'application/pdf');
+      const isDocx = isObj && (item.isDocx || name.toLowerCase().endsWith('.docx'));
 
       if (isFile) {
         const icon = isPdf ? '📄' : '📝';
-        const badge = isPdf ? 'PDF' : 'DOC';
+        const badge = isPdf ? 'PDF' : (isDocx ? 'DOCX' : 'DOC');
         const hasText = item && item.extractedText && item.extractedText.trim().length > 0;
         return `
           <div class="preview-thumb-box file-thumb-box" title="${escapeHtml(name)}">

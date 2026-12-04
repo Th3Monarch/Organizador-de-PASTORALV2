@@ -7386,3 +7386,49 @@ body.theme-dark .btn-google-login:hover {
     margin-top: 3px;
   }
 }
+
+/* === contentai === */
+.chat-pdf-progress {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 20px;
+  background: var(--bg-surface-alt);
+  border-top: 1px solid var(--border-light);
+}
+
+.chat-pdf-progress-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.chat-pdf-progress-text {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.chat-pdf-progress-bar {
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--border-light);
+  overflow: hidden;
+}
+
+.chat-pdf-progress-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: var(--primary);
+  transition: width 0.2s ease;
+}
+
+.chat-pdf-cancel-btn {
+  flex-shrink: 0;
+  color: var(--danger);
+}
