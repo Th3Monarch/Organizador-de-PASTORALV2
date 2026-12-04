@@ -8,8 +8,6 @@
  * Autor: Manuel Guia
  */
 
-const { URL } = require('url');
-
 // Definición de herramientas compatibles con formato OpenAPI / JSON Schema
 const TOOLS_DEFINITIONS = [
   {
@@ -432,6 +430,7 @@ const TOOLS_DEFINITIONS = [
           firstReading: { type: 'string', description: 'Cita bíblica y texto de la primera lectura.' },
           psalm: { type: 'string', description: 'Salmo responsorial con antífona y estrofas.' },
           gospel: { type: 'string', description: 'Cita bíblica y texto del Santo Evangelio.' },
+          homilyNotes: { type: 'string', description: 'Notas, puntos clave o guía breve para la homilía.' },
           petitions: {
             type: 'array',
             items: {
@@ -524,7 +523,32 @@ const TOOLS_DEFINITIONS = [
           firstReading: { type: 'string', description: 'Primera lectura.' },
           psalm: { type: 'string', description: 'Salmo responsorial.' },
           gospel: { type: 'string', description: 'Evangelio del día.' },
+          homilyNotes: { type: 'string', description: 'Notas o guía breve para la homilía.' },
+          petitions: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                intention: { type: 'string', description: 'Texto de la petición u oración universal.' },
+                response: { type: 'string', description: 'Respuesta de la asamblea.' }
+              },
+              required: ['intention']
+            },
+            description: 'Lista de peticiones de la oración de los fieles.'
+          },
           offertoryCommentary: { type: 'string', description: 'Monición de ofrendas.' },
+          offerings: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                item: { type: 'string', description: 'Signo u ofrenda escolar.' },
+                meaning: { type: 'string', description: 'Significado pastoral de la ofrenda.' }
+              },
+              required: ['item', 'meaning']
+            },
+            description: 'Lista de ofrendas simbólicas con su significado.'
+          },
           offertorySong: { type: 'string', description: 'Canto de ofertorio.' },
           communionCommentary: { type: 'string', description: 'Monición de comunión.' },
           communionSong: { type: 'string', description: 'Canto de comunión.' },
@@ -619,11 +643,33 @@ const TOOLS_DEFINITIONS = [
   }
 ];
 
+function sanitizeGeminiSchema(schema) {
+  if (!schema || typeof schema !== 'object') return schema;
+  if (Array.isArray(schema)) return schema.map(sanitizeGeminiSchema);
+  const out = {};
+  const allowedKeys = new Set(['type', 'description', 'enum', 'items', 'properties', 'required', 'format', 'nullable']);
+  for (const [k, v] of Object.entries(schema)) {
+    if (!allowedKeys.has(k) || v === undefined) continue;
+    if (k === 'properties' && v && typeof v === 'object') {
+      const cleanProps = {};
+      for (const [pk, pv] of Object.entries(v)) {
+        cleanProps[pk] = sanitizeGeminiSchema(pv);
+      }
+      out.properties = cleanProps;
+    } else if (k === 'items') {
+      out.items = sanitizeGeminiSchema(v);
+    } else {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
 // Adaptador de Tools al formato oficial de Google Gemini (functionDeclarations)
 const GEMINI_FUNCTION_DECLARATIONS = TOOLS_DEFINITIONS.map(t => ({
   name: t.function.name,
   description: t.function.description,
-  parameters: t.function.parameters
+  parameters: sanitizeGeminiSchema(t.function.parameters)
 }));
 
 class CloudManager {
@@ -632,6 +678,8 @@ class CloudManager {
     this.geminiBaseUrl = 'https://generativelanguage.googleapis.com/v1beta';
     this.defaultGeminiModel = 'gemini-2.5-flash';
     this.defaultOpenRouterModel = 'openrouter/free';
+    this.TOOLS_DEFINITIONS = TOOLS_DEFINITIONS;
+    this.GEMINI_FUNCTION_DECLARATIONS = GEMINI_FUNCTION_DECLARATIONS;
   }
 
   /**
@@ -645,15 +693,297 @@ class CloudManager {
   }
 
   /**
-   * Normaliza modelos de Gemini antiguos o no disponibles a la versión activa recomendada.
+   * Normaliza modelos de Gemini antiguos, vacíos o pertenecientes a OpenRouter a la versión activa recomendada.
    */
   normalizeGeminiModel(model) {
     if (!model || typeof model !== 'string') return this.defaultGeminiModel;
     const clean = model.trim().replace(/^models\//, '');
+    if (!clean || clean.includes('/') || clean.includes(':') || !/^gemini-/i.test(clean)) {
+      return this.defaultGeminiModel;
+    }
     if (clean === 'gemini-3.8-flash' || clean === 'gemini-flash-latest' || clean.includes('gemma') || clean.includes('nemotron') || clean.includes('llama')) {
       return this.defaultGeminiModel;
     }
     return clean;
+  }
+
+  /**
+   * Normaliza modelos para OpenRouter: evita enviar IDs desnudos de Gemini (ej. gemini-2.5-flash) al enrutador OpenRouter.
+   */
+  normalizeOpenRouterModel(model, isOpenRouterEndpoint = true) {
+    if (!model || typeof model !== 'string') return this.defaultOpenRouterModel;
+    const clean = model.trim();
+    if (!clean) return this.defaultOpenRouterModel;
+    if (isOpenRouterEndpoint) {
+      if (/^(?:models\/)?gemini-/i.test(clean) || !clean.includes('/')) {
+        return this.defaultOpenRouterModel;
+      }
+    }
+    return clean;
+  }
+
+  sanitizeTemperature(temperature, fallback = 0.7) {
+    if (typeof temperature === 'number' && Number.isFinite(temperature)) {
+      return Math.min(2, Math.max(0, temperature));
+    }
+    return fallback;
+  }
+
+  /**
+   * Extrae únicamente el texto visible de una respuesta Gemini filtrando bloques thought: true.
+   */
+  extractGeminiVisibleText(data) {
+    const parts = data?.candidates?.[0]?.content?.parts;
+    if (!Array.isArray(parts)) return '';
+    return parts
+      .filter(p => p && p.thought !== true && typeof p.text === 'string')
+      .map(p => p.text)
+      .join('');
+  }
+
+  /**
+   * Normaliza texto para búsqueda tolerante a tildes, mayúsculas y espacios múltiples.
+   */
+  normalizeSearchText(str) {
+    return String(str || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  /**
+   * Busca un registro por ID exacto o coincidencia tolerante a tildes y mayúsculas.
+   */
+  findEntity(list, targetId, searchKey, query) {
+    if (!Array.isArray(list)) return { item: null, index: -1 };
+    if (targetId !== undefined && targetId !== null && String(targetId).trim()) {
+      const cleanId = String(targetId).trim();
+      const idx = list.findIndex(x => x && String(x.id || '').trim() === cleanId);
+      if (idx !== -1) return { item: list[idx], index: idx };
+    }
+    if (query && typeof query === 'string') {
+      const q = this.normalizeSearchText(query);
+      if (!q) return { item: null, index: -1 };
+      let idx = list.findIndex(x => this.normalizeSearchText(x?.[searchKey]) === q);
+      if (idx !== -1) return { item: list[idx], index: idx };
+      idx = list.findIndex(x => {
+        const val = this.normalizeSearchText(x?.[searchKey]);
+        return Boolean(val) && val.includes(q);
+      });
+      if (idx !== -1) return { item: list[idx], index: idx };
+      idx = list.findIndex(x => {
+        const val = this.normalizeSearchText(x?.[searchKey]);
+        return val.length >= 3 && q.includes(val);
+      });
+      if (idx !== -1) return { item: list[idx], index: idx };
+    }
+    return { item: null, index: -1 };
+  }
+
+  normalizeYmdDate(raw) {
+    if (!raw || typeof raw !== 'string') return '';
+    const trimmed = raw.trim();
+    const iso = trimmed.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})$/);
+    if (iso) {
+      return `${iso[1]}-${iso[2].padStart(2, '0')}-${iso[3].padStart(2, '0')}`;
+    }
+    const lat = trimmed.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+    if (lat) {
+      return `${lat[3]}-${lat[2].padStart(2, '0')}-${lat[1].padStart(2, '0')}`;
+    }
+    return trimmed;
+  }
+
+  /**
+   * Construye un guión litúrgico preservando wordLiturgy.homilyNotes y todos los subcampos estructurados.
+   */
+  buildLiturgicalScript(toolArgs = {}, id = '') {
+    const args = (toolArgs && typeof toolArgs === 'object') ? toolArgs : {};
+    const ir = (args.initialRites && typeof args.initialRites === 'object') ? args.initialRites : {};
+    const wl = (args.wordLiturgy && typeof args.wordLiturgy === 'object') ? args.wordLiturgy : {};
+    const off = (args.offertory && typeof args.offertory === 'object') ? args.offertory : {};
+    const com = (args.communion && typeof args.communion === 'object') ? args.communion : {};
+    const cr = (args.concludingRites && typeof args.concludingRites === 'object') ? args.concludingRites : {};
+
+    return {
+      id: id || ('scr_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7)),
+      title: args.title || 'Nueva Celebración',
+      type: args.type || 'Misa Escolar',
+      date: this.normalizeYmdDate(args.date || ''),
+      course: args.course || '',
+      celebrant: args.celebrant || '',
+      theme: args.theme || '',
+      initialRites: {
+        ...ir,
+        entranceCommentary: args.entranceCommentary ?? ir.entranceCommentary ?? '',
+        entranceSong: args.entranceSong ?? ir.entranceSong ?? '',
+        penitentialAct: args.penitentialAct ?? ir.penitentialAct ?? ''
+      },
+      wordLiturgy: {
+        ...wl,
+        wordCommentary: args.wordCommentary ?? wl.wordCommentary ?? '',
+        firstReading: args.firstReading ?? wl.firstReading ?? '',
+        psalm: args.psalm ?? wl.psalm ?? '',
+        gospel: args.gospel ?? wl.gospel ?? '',
+        homilyNotes: args.homilyNotes ?? wl.homilyNotes ?? ''
+      },
+      petitions: Array.isArray(args.petitions) ? args.petitions : [],
+      offertory: {
+        ...off,
+        offertoryCommentary: args.offertoryCommentary ?? off.offertoryCommentary ?? '',
+        offerings: Array.isArray(args.offerings) ? args.offerings : (Array.isArray(off.offerings) ? off.offerings : []),
+        offertorySong: args.offertorySong ?? off.offertorySong ?? ''
+      },
+      communion: {
+        ...com,
+        communionCommentary: args.communionCommentary ?? com.communionCommentary ?? '',
+        communionSong: args.communionSong ?? com.communionSong ?? ''
+      },
+      concludingRites: {
+        ...cr,
+        thanksgivingPrayer: args.thanksgivingPrayer ?? cr.thanksgivingPrayer ?? '',
+        recessionalSong: args.recessionalSong ?? cr.recessionalSong ?? ''
+      }
+    };
+  }
+
+  /**
+   * Actualiza un guión litúrgico existente preservando wordLiturgy.homilyNotes y subcampos existentes
+   * sin sobrescribirlos con cadenas vacías.
+   */
+  mergeLiturgicalScriptEdit(item, toolArgs = {}) {
+    if (!item || typeof item !== 'object') return item;
+    const args = (toolArgs && typeof toolArgs === 'object') ? toolArgs : {};
+    const ir = (args.initialRites && typeof args.initialRites === 'object') ? args.initialRites : {};
+    const wl = (args.wordLiturgy && typeof args.wordLiturgy === 'object') ? args.wordLiturgy : {};
+    const off = (args.offertory && typeof args.offertory === 'object') ? args.offertory : {};
+    const com = (args.communion && typeof args.communion === 'object') ? args.communion : {};
+    const cr = (args.concludingRites && typeof args.concludingRites === 'object') ? args.concludingRites : {};
+
+    const pickNonEmpty = (incoming, current) => {
+      if (incoming === undefined || incoming === null) return current ?? '';
+      const str = String(incoming);
+      if (str.trim().length === 0 && typeof current === 'string' && current.trim().length > 0) {
+        return current;
+      }
+      return str.trim().length > 0 ? str : (current ?? '');
+    };
+
+    item.initialRites = { ...(item.initialRites || {}), ...ir };
+    item.wordLiturgy = { ...(item.wordLiturgy || {}), ...wl };
+    item.offertory = { ...(item.offertory || {}), ...off };
+    item.communion = { ...(item.communion || {}), ...com };
+    item.concludingRites = { ...(item.concludingRites || {}), ...cr };
+
+    item.title = pickNonEmpty(args.title, item.title);
+    item.type = pickNonEmpty(args.type, item.type);
+    if (args.date !== undefined && String(args.date).trim()) {
+      item.date = this.normalizeYmdDate(String(args.date));
+    }
+    item.course = pickNonEmpty(args.course, item.course);
+    item.celebrant = pickNonEmpty(args.celebrant, item.celebrant);
+    item.theme = pickNonEmpty(args.theme, item.theme);
+
+    item.initialRites.entranceCommentary = pickNonEmpty(args.entranceCommentary ?? ir.entranceCommentary, item.initialRites.entranceCommentary);
+    item.initialRites.entranceSong = pickNonEmpty(args.entranceSong ?? ir.entranceSong, item.initialRites.entranceSong);
+    item.initialRites.penitentialAct = pickNonEmpty(args.penitentialAct ?? ir.penitentialAct, item.initialRites.penitentialAct);
+
+    item.wordLiturgy.wordCommentary = pickNonEmpty(args.wordCommentary ?? wl.wordCommentary, item.wordLiturgy.wordCommentary);
+    item.wordLiturgy.firstReading = pickNonEmpty(args.firstReading ?? wl.firstReading, item.wordLiturgy.firstReading);
+    item.wordLiturgy.psalm = pickNonEmpty(args.psalm ?? wl.psalm, item.wordLiturgy.psalm);
+    item.wordLiturgy.gospel = pickNonEmpty(args.gospel ?? wl.gospel, item.wordLiturgy.gospel);
+    item.wordLiturgy.homilyNotes = pickNonEmpty(args.homilyNotes ?? wl.homilyNotes, item.wordLiturgy.homilyNotes);
+
+    if (Array.isArray(args.petitions) && args.petitions.length > 0) {
+      item.petitions = args.petitions;
+    }
+
+    item.offertory.offertoryCommentary = pickNonEmpty(args.offertoryCommentary ?? off.offertoryCommentary, item.offertory.offertoryCommentary);
+    const nextOfferings = Array.isArray(args.offerings) ? args.offerings : off.offerings;
+    if (Array.isArray(nextOfferings) && nextOfferings.length > 0) {
+      item.offertory.offerings = nextOfferings;
+    }
+    item.offertory.offertorySong = pickNonEmpty(args.offertorySong ?? off.offertorySong, item.offertory.offertorySong);
+
+    item.communion.communionCommentary = pickNonEmpty(args.communionCommentary ?? com.communionCommentary, item.communion.communionCommentary);
+    item.communion.communionSong = pickNonEmpty(args.communionSong ?? com.communionSong, item.communion.communionSong);
+
+    item.concludingRites.thanksgivingPrayer = pickNonEmpty(args.thanksgivingPrayer ?? cr.thanksgivingPrayer, item.concludingRites.thanksgivingPrayer);
+    item.concludingRites.recessionalSong = pickNonEmpty(args.recessionalSong ?? cr.recessionalSong, item.concludingRites.recessionalSong);
+
+    return item;
+  }
+
+  /**
+   * Formatea lecturas del día y santoral con fallback limpio ante fallos parciales o totales.
+   */
+  formatDailyGospelAndSaint({
+    readingsRes = null,
+    saintRes = null,
+    readingsError = null,
+    saintError = null,
+    includeReadings = true,
+    includeSaint = true,
+    fallbackInfo = null
+  } = {}) {
+    const sections = [];
+    const wantReadings = includeReadings !== false;
+    const wantSaint = includeSaint !== false;
+
+    const clip = (txt, maxLen) => {
+      const clean = String(txt || '').trim();
+      if (!clean) return '';
+      return clean.length > maxLen ? `${clean.slice(0, maxLen).trimEnd()}...` : clean;
+    };
+
+    if (wantReadings) {
+      const r = readingsRes?.readings || (readingsRes && readingsRes.gospel ? readingsRes : null);
+      if (r && (r.gospel || r.firstReading || r.psalm)) {
+        let block = '📖 LECTURAS LITÚRGICAS DE HOY:\n';
+        if (r.liturgicTitle) block += `Celebración: ${r.liturgicTitle}\n`;
+        if (r.firstReading?.text || r.firstReading?.title) {
+          block += `1ra Lectura (${r.firstReading.title || 'Lectura'}): ${clip(r.firstReading.text, 300)}\n\n`;
+        }
+        if (r.psalm?.text || r.psalm?.title) {
+          block += `Salmo (${r.psalm.title || 'Salmo'}): ${clip(r.psalm.text, 200)}\n\n`;
+        }
+        if (r.gospel?.text || r.gospel?.title) {
+          block += `Evangelio (${r.gospel.title || 'Evangelio'}): ${String(r.gospel.text || '').trim()}\n`;
+        }
+        sections.push(block.trim());
+      } else {
+        const fbLines = [];
+        if (fallbackInfo?.liturgicalSeason) fbLines.push(`Tiempo litúrgico: ${fallbackInfo.liturgicalSeason}`);
+        if (fallbackInfo?.celebration) fbLines.push(`Celebración: ${fallbackInfo.celebration}`);
+        if (fallbackInfo?.verseOfTheDay) fbLines.push(`Palabra de referencia: ${fallbackInfo.verseOfTheDay}`);
+        const errHint = readingsError ? ` (${readingsError.message || readingsError})` : '';
+        sections.push(
+          fbLines.length > 0
+            ? `📖 LECTURAS DE HOY (modo respaldo local):\n${fbLines.join('\n')}`
+            : `📖 Lecturas litúrgicas no disponibles en línea en este momento${errHint}.`
+        );
+      }
+    }
+
+    if (wantSaint) {
+      const s = saintRes?.saint || (saintRes && saintRes.name ? saintRes : null);
+      if (s && s.name) {
+        const feastPart = s.feastDate ? ` (${s.feastDate})` : '';
+        const bio = String(s.shortBio || s.life || s.martirology || s.history || '').trim();
+        sections.push(`✝️ SANTO DEL DÍA:\n${s.name}${feastPart}${bio ? `\n${bio}` : ''}`);
+      } else {
+        const errHint = saintError ? ` (${saintError.message || saintError})` : '';
+        if (fallbackInfo?.celebration) {
+          sections.push(`✝️ SANTORAL DEL DÍA (respaldo local):\n${fallbackInfo.celebration}`);
+        } else {
+          sections.push(`✝️ Santoral del día no disponible en línea en este momento${errHint}.`);
+        }
+      }
+    }
+
+    return sections.join('\n\n') || 'Lecturas y santoral no disponibles en este momento.';
   }
 
   getLocalDateYMD(date = new Date()) {
@@ -676,8 +1006,6 @@ class CloudManager {
       schoolName = 'Colegio Católico',
       pastorName = 'Agente Pastoral',
       stats = {},
-      upcomingEvents = [],
-      pendingTasks = [],
       notesList = [],
       eventsList = [],
       tasksList = [],
@@ -786,7 +1114,7 @@ ${personsList.length ? personsList.map(p => `  * [ID: ${p.id}] "${p.name}" (Rol:
       }
 
       const targetModel = this.normalizeGeminiModel(model);
-      const url = `${this.geminiBaseUrl}/models/${targetModel}:generateContent?key=${encodeURIComponent(cleanKey)}`;
+      const url = `${this.geminiBaseUrl}/models/${encodeURIComponent(targetModel)}:generateContent?key=${encodeURIComponent(cleanKey)}`;
       const payload = {
         contents: [
           { role: 'user', parts: [{ text: 'Di exactamente: "Conexión exitosa con Google Gemini"' }] }
@@ -808,7 +1136,7 @@ ${personsList.length ? personsList.map(p => `  * [ID: ${p.id}] "${p.name}" (Rol:
       }
 
       const data = await res.json();
-      const reply = data.candidates?.[0]?.content?.parts?.[0]?.text || 'Conexión verificada con Gemini.';
+      const reply = this.extractGeminiVisibleText(data).trim() || 'Conexión verificada con Gemini.';
       return { ok: true, reply };
     }
 
@@ -903,8 +1231,11 @@ Responde ÚNICAMENTE con el bloque JSON válido, sin explicaciones antes ni desp
     if (provider === 'gemini') {
       const targetModel = this.normalizeGeminiModel(model);
       const { mimeType, base64Data } = this.parseDataUrl(imageDataUrl);
+      if (!base64Data) {
+        throw new Error('La imagen adjunta está vacía o no tiene un formato válido.');
+      }
 
-      const url = `${this.geminiBaseUrl}/models/${targetModel}:generateContent?key=${encodeURIComponent(cleanKey)}`;
+      const url = `${this.geminiBaseUrl}/models/${encodeURIComponent(targetModel)}:generateContent?key=${encodeURIComponent(cleanKey)}`;
       const payload = {
         contents: [
           {
@@ -932,10 +1263,10 @@ Responde ÚNICAMENTE con el bloque JSON válido, sin explicaciones antes ni desp
       }
 
       const data = await res.json();
-      rawContent = data.candidates?.[0]?.content?.parts?.[0]?.text || '';
+      rawContent = this.extractGeminiVisibleText(data);
     } else {
       // OpenRouter / OpenAI Vision
-      const targetModel = model || this.defaultOpenRouterModel;
+      const targetModel = this.normalizeOpenRouterModel(model, true);
       const url = `${this.openRouterBaseUrl}/chat/completions`;
       const payload = {
         model: targetModel,
@@ -979,18 +1310,19 @@ Responde ÚNICAMENTE con el bloque JSON válido, sin explicaciones antes ni desp
   async generateDirectText({ provider = 'gemini', apiKey, model, prompt, temperature = 0.7 }) {
     const cleanKey = (apiKey || '').trim();
     if (!cleanKey) return '';
+    const safeTemp = this.sanitizeTemperature(temperature, 0.7);
     try {
       if (provider === 'gemini') {
         const targetModel = this.normalizeGeminiModel(model);
-        const url = `${this.geminiBaseUrl}/models/${targetModel}:generateContent?key=${encodeURIComponent(cleanKey)}`;
+        const url = `${this.geminiBaseUrl}/models/${encodeURIComponent(targetModel)}:generateContent?key=${encodeURIComponent(cleanKey)}`;
         const payload = {
           contents: [
             {
               role: 'user',
-              parts: [{ text: prompt }]
+              parts: [{ text: String(prompt || '') }]
             }
           ],
-          generationConfig: { temperature }
+          generationConfig: { temperature: safeTemp }
         };
         const res = await fetch(url, {
           method: 'POST',
@@ -1002,14 +1334,14 @@ Responde ÚNICAMENTE con el bloque JSON válido, sin explicaciones antes ni desp
         });
         if (!res.ok) return '';
         const data = await res.json();
-        return data.candidates?.[0]?.content?.parts?.[0]?.text || '';
+        return this.extractGeminiVisibleText(data);
       } else {
-        const targetModel = model || this.defaultOpenRouterModel;
+        const targetModel = this.normalizeOpenRouterModel(model, true);
         const url = `${this.openRouterBaseUrl}/chat/completions`;
         const payload = {
           model: targetModel,
-          messages: [{ role: 'user', content: prompt }],
-          temperature
+          messages: [{ role: 'user', content: String(prompt || '') }],
+          temperature: safeTemp
         };
         if (targetModel === 'openrouter/free') {
           payload.models = ['openrouter/free', 'google/gemma-4-31b-it:free', 'minimax/minimax-m3.1-flash:free'];
@@ -1122,60 +1454,404 @@ Responde ÚNICAMENTE con el bloque JSON válido, sin explicaciones antes ni desp
   }
 
   /**
-   * Implementación de streaming y function calling para Google Gemini Oficial.
+   * Construye el arreglo contents higienizado para la API de Gemini
+   * (omite partes vacías, fusiona turnos consecutivos del mismo rol y asegura inicio en 'user').
    */
-  async streamChatGemini({ apiKey, model, messages, appContext, signal, onChunk, onStatus, onToolExecute }) {
-    const cleanKey = (apiKey || '').trim();
-    if (!cleanKey) throw new Error('No se ha configurado la Clave de API de Google AI Studio.');
-
-    const targetModel = this.normalizeGeminiModel(model);
-    const systemPrompt = this.buildSystemPrompt(appContext);
-    const endpoint = `${this.geminiBaseUrl}/models/${targetModel}:streamGenerateContent?key=${encodeURIComponent(cleanKey)}&alt=sse`;
-
-    // Convertir historial a formato Gemini contents
+  buildGeminiContents(messages = []) {
     const contents = [];
     for (const msg of (messages || [])) {
-      if (msg.role === 'system') continue;
-      const role = msg.role === 'assistant' ? 'model' : 'user';
+      if (!msg || msg.role === 'system') continue;
+      const role = (msg.role === 'assistant' || msg.role === 'model') ? 'model' : 'user';
       const parts = [];
 
       if (typeof msg.content === 'string') {
-        parts.push({ text: msg.content });
+        if (msg.content.trim()) {
+          parts.push({ text: msg.content });
+        }
       } else if (Array.isArray(msg.content)) {
         for (const item of msg.content) {
-          if (item.type === 'text' && item.text) {
+          if (!item) continue;
+          if (item.type === 'text' && item.text && String(item.text).trim()) {
             parts.push({ text: item.text });
-          }
-          if (item.type === 'image_url' && item.image_url?.url) {
+          } else if (item.type === 'image_url' && item.image_url?.url) {
             const { mimeType, base64Data } = this.parseDataUrl(item.image_url.url);
-            parts.push({ inlineData: { mimeType, data: base64Data } });
-          }
-          if (item.type === 'file_url') {
+            if (base64Data) {
+              parts.push({ inlineData: { mimeType, data: base64Data } });
+            }
+          } else if (item.type === 'file_url') {
             if (item.file_url?.extractedText && item.file_url.extractedText.trim()) {
               parts.push({ text: `\n\n📄 [DOCUMENTO ADJUNTO: ${item.file_url.name || 'documento'}]\n${item.file_url.extractedText.trim()}\n` });
             } else if (item.file_url?.url) {
               const { mimeType, base64Data } = this.parseDataUrl(item.file_url.url);
-              parts.push({
-                inlineData: {
-                  mimeType: item.file_url.mimeType || mimeType || 'application/pdf',
-                  data: base64Data
-                }
-              });
+              if (base64Data) {
+                parts.push({
+                  inlineData: {
+                    mimeType: item.file_url.mimeType || mimeType || 'application/pdf',
+                    data: base64Data
+                  }
+                });
+              }
             }
           }
         }
       }
 
       if (parts.length > 0) {
-        contents.push({ role, parts });
+        const prev = contents[contents.length - 1];
+        if (prev && prev.role === role) {
+          prev.parts.push(...parts);
+        } else {
+          contents.push({ role, parts });
+        }
       }
     }
 
+    if (contents.length > 0 && contents[0].role === 'model') {
+      contents.unshift({ role: 'user', parts: [{ text: 'Inicio de conversación.' }] });
+    }
+    return contents;
+  }
+
+  /**
+   * Normaliza mensajes al formato OpenRouter/OpenAI evitando partes inválidas o vacías.
+   */
+  buildOpenRouterMessages(messages = []) {
+    const out = [];
+    for (const msg of (messages || [])) {
+      if (!msg || msg.role === 'system') continue;
+      const role = msg.role === 'model' ? 'assistant' : (msg.role || 'user');
+      if (typeof msg.content === 'string') {
+        if (!msg.content.trim() && !msg.tool_calls) continue;
+        out.push({ role, content: msg.content });
+      } else if (Array.isArray(msg.content)) {
+        const normalizedParts = [];
+        for (const part of msg.content) {
+          if (!part) continue;
+          if (part.type === 'file_url' && part.file_url) {
+            let text = (part.file_url.extractedText || '').trim();
+            if (!text && part.file_url.url) {
+              text = this.extractTextFromDataUrl(part.file_url.url);
+            }
+            if (text) {
+              normalizedParts.push({
+                type: 'text',
+                text: `\n\n📄 **[DOCUMENTO ADJUNTO: ${part.file_url.name || 'documento'}]**\n\`\`\`\n${text}\n\`\`\`\n`
+              });
+            } else if (part.file_url.url) {
+              normalizedParts.push({
+                type: 'file',
+                file: {
+                  filename: part.file_url.name || 'documento.pdf',
+                  file_data: part.file_url.url
+                }
+              });
+            }
+          } else if (part.type === 'text') {
+            if (part.text && String(part.text).trim()) {
+              normalizedParts.push({ type: 'text', text: part.text });
+            }
+          } else if (part.type === 'image_url' && part.image_url?.url) {
+            normalizedParts.push({ type: 'image_url', image_url: { url: part.image_url.url } });
+          } else {
+            normalizedParts.push(part);
+          }
+        }
+        if (normalizedParts.length > 0) {
+          out.push({ role, content: normalizedParts });
+        }
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Construye el payload OpenRouter con higiene de parámetros según uso de herramientas y endpoint.
+   */
+  buildOpenRouterPayload({ model, baseUrl, messages, useTools = true, stream = true, temperature = 0.7, maxTokens = 8192 }) {
+    const isOpenRouterEndpoint = !baseUrl || baseUrl.includes('openrouter.ai');
+    const primaryModel = this.normalizeOpenRouterModel(model, isOpenRouterEndpoint);
+    const effectiveModel = (isOpenRouterEndpoint && useTools && primaryModel === 'openrouter/free')
+      ? 'minimax/minimax-m3.1-flash:free'
+      : primaryModel;
+
+    const payload = {
+      model: effectiveModel,
+      messages,
+      stream: Boolean(stream),
+      temperature: this.sanitizeTemperature(temperature, 0.7),
+      max_tokens: maxTokens
+    };
+
+    if (isOpenRouterEndpoint) {
+      const fallbackPool = useTools
+        ? [effectiveModel, 'minimax/minimax-m3.1-flash:free', 'google/gemma-4-31b-it:free', 'openrouter/free']
+        : [primaryModel, 'openrouter/free', 'google/gemma-4-31b-it:free', 'minimax/minimax-m3.1-flash:free'];
+      payload.models = fallbackPool
+        .filter((m, i, arr) => m && arr.indexOf(m) === i)
+        .slice(0, 3);
+    }
+
+    if (useTools) {
+      payload.tools = TOOLS_DEFINITIONS;
+      payload.tool_choice = 'auto';
+    }
+
+    return payload;
+  }
+
+  /**
+   * Lee un stream SSE de Gemini filtrando bloques part.thought === true del texto visible.
+   */
+  async readGeminiSseStream(res, { stepCount = 1, lastAccumulatedText = '', onChunk, onStatus, onThought } = {}) {
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+    let accumulatedText = '';
+    let accumulatedThought = '';
+    let updatedLastText = lastAccumulatedText;
+    let stepSpacingAdded = false;
+    let thoughtStatusSent = false;
+    const toolCalls = [];
+    const rawModelParts = [];
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() || '';
+
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed || !trimmed.startsWith('data: ')) continue;
+        const jsonStr = trimmed.slice(6);
+        let parsed;
+        try {
+          parsed = JSON.parse(jsonStr);
+        } catch (_) {
+          continue;
+        }
+        if (parsed.error) {
+          throw new Error(`Error de Google Gemini: ${parsed.error.message || JSON.stringify(parsed.error)}`);
+        }
+        const candidate = parsed.candidates?.[0];
+        const parts = candidate?.content?.parts;
+        if (Array.isArray(parts)) {
+          for (const p of parts) {
+            rawModelParts.push(p);
+            if (p && p.thought === true) {
+              if (p.text) {
+                accumulatedThought += p.text;
+                onThought?.(p.text);
+              }
+              if (!thoughtStatusSent) {
+                onStatus?.('Reflexionando...');
+                thoughtStatusSent = true;
+              }
+            } else if (p && p.text) {
+              if (!stepSpacingAdded && stepCount > 1 && updatedLastText && !updatedLastText.endsWith('\n')) {
+                onChunk?.('\n\n');
+                updatedLastText += '\n\n';
+              }
+              stepSpacingAdded = true;
+              accumulatedText += p.text;
+              updatedLastText += p.text;
+              onChunk?.(p.text);
+            }
+            if (p && p.functionCall) {
+              toolCalls.push(p.functionCall);
+            }
+          }
+        }
+      }
+    }
+
+    return { accumulatedText, accumulatedThought, lastAccumulatedText: updatedLastText, toolCalls, rawModelParts };
+  }
+
+  /**
+   * Acumula deltas de tool_calls de OpenRouter evitando colisiones cuando varios llamados
+   * comparten index: 0 (o lo omiten) con distinto id.
+   */
+  createToolCallAccumulator() {
+    return {
+      entries: new Map(),
+      byId: new Map(),
+      activeKeyByIndex: new Map(),
+      seq: 0
+    };
+  }
+
+  accumulateOpenRouterToolCalls(acc, deltaToolCalls) {
+    if (!acc || !Array.isArray(deltaToolCalls)) return;
+    for (const tc of deltaToolCalls) {
+      if (!tc) continue;
+      const hasIdx = tc.index !== undefined && tc.index !== null;
+      const rawIdx = hasIdx ? tc.index : 0;
+      const tcId = (typeof tc.id === 'string' && tc.id.trim()) ? tc.id.trim() : '';
+
+      let key = null;
+      if (tcId && acc.byId.has(tcId)) {
+        key = acc.byId.get(tcId);
+        acc.activeKeyByIndex.set(rawIdx, key);
+      } else if (tcId) {
+        const prevKey = acc.activeKeyByIndex.get(rawIdx);
+        const prevEntry = prevKey ? acc.entries.get(prevKey) : null;
+        if (prevEntry && !prevEntry.hasRealId) {
+          prevEntry.id = tcId;
+          prevEntry.hasRealId = true;
+          acc.byId.set(tcId, prevKey);
+          key = prevKey;
+        } else {
+          key = `id:${tcId}`;
+          acc.entries.set(key, {
+            id: tcId,
+            hasRealId: true,
+            name: '',
+            arguments: ''
+          });
+          acc.byId.set(tcId, key);
+          acc.activeKeyByIndex.set(rawIdx, key);
+        }
+      } else {
+        const prevKey = acc.activeKeyByIndex.get(rawIdx);
+        const prevEntry = prevKey ? acc.entries.get(prevKey) : null;
+        let shouldStartNew = !prevEntry;
+        if (prevEntry && tc.function?.name && prevEntry.name && prevEntry.name !== tc.function.name && !tc.function.name.startsWith(prevEntry.name)) {
+          const trimmedArgs = prevEntry.arguments.trim();
+          if (trimmedArgs.startsWith('{') && trimmedArgs.endsWith('}')) {
+            try {
+              JSON.parse(trimmedArgs);
+              shouldStartNew = true;
+            } catch (_) {}
+          }
+        }
+        if (shouldStartNew) {
+          const seq = ++acc.seq;
+          key = `synth:${rawIdx}:${seq}`;
+          acc.entries.set(key, {
+            id: `call_${Date.now()}_${seq}_${rawIdx}`,
+            hasRealId: false,
+            name: '',
+            arguments: ''
+          });
+          acc.activeKeyByIndex.set(rawIdx, key);
+        } else {
+          key = prevKey;
+        }
+      }
+
+      const existing = acc.entries.get(key);
+      if (!existing) continue;
+
+      if (tc.function?.name) {
+        const incomingName = tc.function.name;
+        if (!existing.name) {
+          existing.name = incomingName;
+        } else if (existing.name === incomingName) {
+          // Proveedor repite el nombre completo en cada chunk
+        } else if (incomingName.startsWith(existing.name)) {
+          existing.name = incomingName;
+        } else if (!existing.name.endsWith(incomingName)) {
+          existing.name += incomingName;
+        }
+      }
+
+      if (typeof tc.function?.arguments === 'string' && tc.function.arguments.length > 0) {
+        existing.arguments += tc.function.arguments;
+      }
+    }
+  }
+
+  async readOpenRouterSseStream(res, { stepCount = 1, lastAccumulatedText = '', onChunk, onStatus, onThought } = {}) {
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+    let accumulatedText = '';
+    let updatedLastText = lastAccumulatedText;
+    let stepSpacingAdded = false;
+    let thoughtStatusSent = false;
+    const toolAcc = this.createToolCallAccumulator();
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() || '';
+
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed || trimmed === 'data: [DONE]' || !trimmed.startsWith('data: ')) continue;
+        let parsed;
+        try {
+          parsed = JSON.parse(trimmed.slice(6));
+        } catch (_) {
+          continue;
+        }
+        if (parsed.error) {
+          throw new Error(`Error OpenRouter: ${parsed.error.message || JSON.stringify(parsed.error)}`);
+        }
+        const delta = parsed.choices?.[0]?.delta;
+        if (!delta) continue;
+
+        const reasoningChunk = delta.reasoning || delta.reasoning_content;
+        if (reasoningChunk && typeof reasoningChunk === 'string') {
+          onThought?.(reasoningChunk);
+          if (!thoughtStatusSent) {
+            onStatus?.('Reflexionando...');
+            thoughtStatusSent = true;
+          }
+        }
+
+        if (delta.content) {
+          if (!stepSpacingAdded && stepCount > 1 && updatedLastText && !updatedLastText.endsWith('\n')) {
+            onChunk?.('\n\n');
+            updatedLastText += '\n\n';
+          }
+          stepSpacingAdded = true;
+          accumulatedText += delta.content;
+          updatedLastText += delta.content;
+          onChunk?.(delta.content);
+        }
+
+        if (delta.tool_calls && Array.isArray(delta.tool_calls)) {
+          this.accumulateOpenRouterToolCalls(toolAcc, delta.tool_calls);
+        }
+      }
+    }
+
+    const toolCallsArray = Array.from(toolAcc.entries.values()).map(tc => ({
+      id: tc.id,
+      type: 'function',
+      function: { name: tc.name, arguments: tc.arguments }
+    }));
+
+    return { accumulatedText, lastAccumulatedText: updatedLastText, toolCallsArray };
+  }
+
+  /**
+   * Implementación de streaming y function calling para Google Gemini Oficial.
+   */
+  async streamChatGemini({ apiKey, model, messages, appContext, signal, onChunk, onStatus, onThought, onToolExecute, maxToolSteps }) {
+    const cleanKey = (apiKey || '').trim();
+    if (!cleanKey) throw new Error('No se ha configurado la Clave de API de Google AI Studio.');
+
+    const targetModel = this.normalizeGeminiModel(model);
+    const systemPrompt = this.buildSystemPrompt(appContext);
+    const endpoint = `${this.geminiBaseUrl}/models/${encodeURIComponent(targetModel)}:streamGenerateContent?key=${encodeURIComponent(cleanKey)}&alt=sse`;
+
+    const contents = this.buildGeminiContents(messages);
+
     const MAX_TOOL_STEPS = 6;
+    const maxSteps = (typeof maxToolSteps === 'number' && maxToolSteps > 0) ? Math.floor(maxToolSteps) : MAX_TOOL_STEPS;
     let stepCount = 0;
     let lastAccumulatedText = '';
+    let allThoughts = '';
 
-    while (stepCount < MAX_TOOL_STEPS) {
+    while (stepCount < maxSteps) {
       stepCount++;
       if (signal?.aborted) throw new Error('Operación cancelada por el usuario.');
 
@@ -1210,73 +1886,32 @@ Responde ÚNICAMENTE con el bloque JSON válido, sin explicaciones antes ni desp
         throw new Error(`Error de Google Gemini (${res.status}): ${this.extractErrorMessage(errText, res.status)}`);
       }
 
-      // Procesar SSE stream de Gemini
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder('utf-8');
-      let buffer = '';
-      let accumulatedText = '';
-      let stepSpacingAdded = false;
-      const toolCalls = [];
-      const rawModelParts = [];
-
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split('\n');
-        buffer = lines.pop() || '';
-
-        for (const line of lines) {
-          const trimmed = line.trim();
-          if (!trimmed || !trimmed.startsWith('data: ')) continue;
-          const jsonStr = trimmed.slice(6);
-          let parsed;
-          try {
-            parsed = JSON.parse(jsonStr);
-          } catch (_) {
-            continue;
-          }
-          if (parsed.error) {
-            throw new Error(`Error de Google Gemini: ${parsed.error.message || JSON.stringify(parsed.error)}`);
-          }
-          const candidate = parsed.candidates?.[0];
-          const parts = candidate?.content?.parts;
-          if (Array.isArray(parts)) {
-            for (const p of parts) {
-              rawModelParts.push(p);
-              if (p.text) {
-                if (!stepSpacingAdded && stepCount > 1 && lastAccumulatedText && !lastAccumulatedText.endsWith('\n')) {
-                  onChunk?.('\n\n');
-                  lastAccumulatedText += '\n\n';
-                }
-                stepSpacingAdded = true;
-                accumulatedText += p.text;
-                lastAccumulatedText += p.text;
-                onChunk?.(p.text);
-              }
-              if (p.functionCall) {
-                toolCalls.push(p.functionCall);
-              }
-            }
-          }
-        }
-      }
+      const stepRes = await this.readGeminiSseStream(res, {
+        stepCount,
+        lastAccumulatedText,
+        onChunk,
+        onStatus,
+        onThought
+      });
+      lastAccumulatedText = stepRes.lastAccumulatedText;
+      if (stepRes.accumulatedThought) allThoughts += stepRes.accumulatedThought;
 
       // Si no hubo llamadas a herramientas, la respuesta terminó
-      if (toolCalls.length === 0) {
-        const reply = accumulatedText.trim() || lastAccumulatedText.trim() || 'He procesado tu consulta. ¿En qué más puedo apoyarte?';
-        return { role: 'assistant', content: reply };
+      if (stepRes.toolCalls.length === 0) {
+        const reply = stepRes.accumulatedText.trim() || lastAccumulatedText.trim() || 'He procesado tu consulta. ¿En qué más puedo apoyarte?';
+        return allThoughts.trim()
+          ? { role: 'assistant', content: reply, thought: allThoughts.trim() }
+          : { role: 'assistant', content: reply };
       }
 
       // Preservar partes originales del modelo (incluyendo texto y thoughtSignature si aplica)
       contents.push({
         role: 'model',
-        parts: rawModelParts.length > 0 ? rawModelParts : toolCalls.map(tc => ({ functionCall: tc }))
+        parts: stepRes.rawModelParts.length > 0 ? stepRes.rawModelParts : stepRes.toolCalls.map(tc => ({ functionCall: tc }))
       });
 
       // Ejecutar cada función y añadir la functionResponse
-      for (const tc of toolCalls) {
+      for (const tc of stepRes.toolCalls) {
         const rawFnName = tc.name;
         const fnName = this.normalizeToolName(rawFnName);
         const fnArgs = (tc.args && typeof tc.args === 'object') ? tc.args : {};
@@ -1307,55 +1942,67 @@ Responde ÚNICAMENTE con el bloque JSON válido, sin explicaciones antes ni desp
       }
     }
 
-    return {
-      role: 'assistant',
-      content: lastAccumulatedText.trim() || 'He completado las acciones solicitadas.'
-    };
+    // Al alcanzar MAX_TOOL_STEPS, ejecutar llamada final de síntesis SIN herramientas
+    if (signal?.aborted) throw new Error('Operación cancelada por el usuario.');
+    onStatus?.('Sintetizando resumen final...');
+    try {
+      const synthesisPayload = {
+        systemInstruction: {
+          parts: [{
+            text: systemPrompt + '\n\n[CIERRE SIN HERRAMIENTAS]: Has alcanzado el límite de pasos de herramientas para este turno. Resume en español de forma clara y fraterna todo lo realizado hasta ahora sin invocar herramientas.'
+          }]
+        },
+        contents,
+        generationConfig: {
+          temperature: 0.5,
+          maxOutputTokens: 4096
+        }
+      };
+      const synthRes = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': cleanKey
+        },
+        body: JSON.stringify(synthesisPayload),
+        signal
+      });
+      if (synthRes.ok) {
+        const synthStream = await this.readGeminiSseStream(synthRes, {
+          stepCount: maxSteps + 1,
+          lastAccumulatedText,
+          onChunk,
+          onStatus,
+          onThought
+        });
+        lastAccumulatedText = synthStream.lastAccumulatedText;
+        if (synthStream.accumulatedThought) allThoughts += synthStream.accumulatedThought;
+      }
+    } catch (synthErr) {
+      if (signal?.aborted || synthErr?.name === 'AbortError') throw synthErr;
+      console.warn('[cloudManager] Error en síntesis final Gemini:', synthErr.message);
+    }
+
+    const finalContent = lastAccumulatedText.trim() || 'He completado las acciones solicitadas.';
+    return allThoughts.trim()
+      ? { role: 'assistant', content: finalContent, thought: allThoughts.trim() }
+      : { role: 'assistant', content: finalContent };
   }
 
   /**
    * Implementación de streaming y function calling para OpenRouter / OpenAI.
    */
-  async streamChatOpenRouter({ apiKey, model, baseUrl, messages, appContext, signal, onChunk, onStatus, onToolExecute }) {
+  async streamChatOpenRouter({ apiKey, model, baseUrl, messages, appContext, signal, onChunk, onStatus, onThought, onToolExecute, maxToolSteps }) {
     const cleanKey = (apiKey || '').trim();
     if (!cleanKey) throw new Error('No se ha configurado la Clave de API de OpenRouter.');
 
     const isOpenRouterEndpoint = !baseUrl || baseUrl.includes('openrouter.ai');
     const endpoint = (baseUrl || this.openRouterBaseUrl).replace(/\/$/, '') + '/chat/completions';
-    const targetModel = model || this.defaultOpenRouterModel;
+    const targetModel = this.normalizeOpenRouterModel(model, isOpenRouterEndpoint);
     const systemPrompt = this.buildSystemPrompt(appContext);
 
-    // Normalizar mensajes para OpenRouter (incluyendo soporte de archivos/PDFs)
-    const normalizedMessages = (messages || []).map(msg => {
-      if (!Array.isArray(msg.content)) return msg;
-      const normalizedParts = msg.content.map(part => {
-        if (part.type === 'file_url' && part.file_url) {
-          let text = (part.file_url.extractedText || '').trim();
-          if (!text && part.file_url.url) {
-            text = this.extractTextFromDataUrl(part.file_url.url);
-          }
-          if (text) {
-            return {
-              type: 'text',
-              text: `\n\n📄 **[DOCUMENTO ADJUNTO: ${part.file_url.name || 'documento'}]**\n\`\`\`\n${text}\n\`\`\`\n`
-            };
-          }
-          if (part.file_url.url) {
-            return {
-              type: 'file',
-              file: {
-                filename: part.file_url.name || 'documento.pdf',
-                file_data: part.file_url.url
-              }
-            };
-          }
-        }
-        return part;
-      });
-      return { ...msg, content: normalizedParts };
-    });
-
-    const recentMessages = (normalizedMessages || []).slice(-8);
+    const normalizedMessages = this.buildOpenRouterMessages(messages);
+    const recentMessages = normalizedMessages.slice(-8);
 
     const conversation = [
       { role: 'system', content: systemPrompt },
@@ -1363,49 +2010,26 @@ Responde ÚNICAMENTE con el bloque JSON válido, sin explicaciones antes ni desp
     ];
 
     const MAX_TOOL_STEPS = 6;
+    const maxSteps = (typeof maxToolSteps === 'number' && maxToolSteps > 0) ? Math.floor(maxToolSteps) : MAX_TOOL_STEPS;
     let stepCount = 0;
     let lastAccumulatedText = '';
 
-    while (stepCount < MAX_TOOL_STEPS) {
+    while (stepCount < maxSteps) {
       stepCount++;
       if (signal?.aborted) throw new Error('Operación cancelada por el usuario.');
 
       onStatus?.(stepCount === 1 ? 'Pensando...' : 'Procesando resultado...');
 
       const useTools = this.hasActionIntent(recentMessages);
-
-      // Fallbacks automáticos en caso de saturación/429 (OpenRouter permite un máximo estricto de 3 modelos)
-      const primaryModel = targetModel || 'openrouter/free';
-
-      // Si se requieren herramientas de base de datos, priorizar modelos que soporten function calling:
-      const effectiveModel = (isOpenRouterEndpoint && useTools && primaryModel === 'openrouter/free')
-        ? 'minimax/minimax-m3.1-flash:free'
-        : primaryModel;
-
-      const payload = {
-        model: effectiveModel,
+      const payload = this.buildOpenRouterPayload({
+        model: targetModel,
+        baseUrl,
         messages: conversation,
+        useTools,
         stream: true,
         temperature: 0.7,
-        max_tokens: 8192
-      };
-
-      if (isOpenRouterEndpoint) {
-        const fallbackPool = [
-          effectiveModel,
-          'minimax/minimax-m3.1-flash:free',
-          'google/gemma-4-31b-it:free',
-          'openrouter/free'
-        ];
-        payload.models = fallbackPool
-          .filter((m, i, arr) => m && arr.indexOf(m) === i)
-          .slice(0, 3);
-      }
-
-      if (useTools) {
-        payload.tools = TOOLS_DEFINITIONS;
-        payload.tool_choice = 'auto';
-      }
+        maxTokens: 8192
+      });
 
       const res = await fetch(endpoint, {
         method: 'POST',
@@ -1424,93 +2048,27 @@ Responde ÚNICAMENTE con el bloque JSON válido, sin explicaciones antes ni desp
         throw new Error(`Error OpenRouter (${res.status}): ${this.extractErrorMessage(errText, res.status)}`);
       }
 
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder('utf-8');
-      let buffer = '';
-      let accumulatedText = '';
-      let stepSpacingAdded = false;
-      const toolCallsMap = new Map();
+      const stepRes = await this.readOpenRouterSseStream(res, {
+        stepCount,
+        lastAccumulatedText,
+        onChunk,
+        onStatus,
+        onThought
+      });
+      lastAccumulatedText = stepRes.lastAccumulatedText;
 
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split('\n');
-        buffer = lines.pop() || '';
-
-        for (const line of lines) {
-          const trimmed = line.trim();
-          if (!trimmed || trimmed === 'data: [DONE]' || !trimmed.startsWith('data: ')) continue;
-          let parsed;
-          try {
-            parsed = JSON.parse(trimmed.slice(6));
-          } catch (_) {
-            continue;
-          }
-          if (parsed.error) {
-            throw new Error(`Error OpenRouter: ${parsed.error.message || JSON.stringify(parsed.error)}`);
-          }
-          const delta = parsed.choices?.[0]?.delta;
-          if (!delta) continue;
-
-          if (delta.content) {
-            if (!stepSpacingAdded && stepCount > 1 && lastAccumulatedText && !lastAccumulatedText.endsWith('\n')) {
-              onChunk?.('\n\n');
-              lastAccumulatedText += '\n\n';
-            }
-            stepSpacingAdded = true;
-            accumulatedText += delta.content;
-            lastAccumulatedText += delta.content;
-            onChunk?.(delta.content);
-          }
-
-          if (delta.tool_calls && Array.isArray(delta.tool_calls)) {
-            for (const tc of delta.tool_calls) {
-              const idx = tc.index ?? 0;
-              if (!toolCallsMap.has(idx)) {
-                toolCallsMap.set(idx, {
-                  id: tc.id || `call_${Date.now()}_${idx}`,
-                  name: tc.function?.name || '',
-                  arguments: tc.function?.arguments || ''
-                });
-              } else {
-                const existing = toolCallsMap.get(idx);
-                if (tc.id) existing.id = tc.id;
-                if (tc.function?.name) {
-                  if (!existing.name) {
-                    existing.name = tc.function.name;
-                  } else if (existing.name !== tc.function.name && !existing.name.endsWith(tc.function.name)) {
-                    existing.name += tc.function.name;
-                  }
-                }
-                if (tc.function?.arguments) {
-                  existing.arguments += tc.function.arguments;
-                }
-              }
-            }
-          }
-        }
-      }
-
-      if (toolCallsMap.size === 0) {
-        const reply = accumulatedText.trim() || lastAccumulatedText.trim() || 'He procesado tu consulta. ¿En qué más puedo apoyarte?';
+      if (stepRes.toolCallsArray.length === 0) {
+        const reply = stepRes.accumulatedText.trim() || lastAccumulatedText.trim() || 'He procesado tu consulta. ¿En qué más puedo apoyarte?';
         return { role: 'assistant', content: reply };
       }
 
-      const toolCallsArray = Array.from(toolCallsMap.values()).map(tc => ({
-        id: tc.id,
-        type: 'function',
-        function: { name: tc.name, arguments: tc.arguments }
-      }));
-
       conversation.push({
         role: 'assistant',
-        content: accumulatedText || null,
-        tool_calls: toolCallsArray
+        content: stepRes.accumulatedText || null,
+        tool_calls: stepRes.toolCallsArray
       });
 
-      for (const tc of toolCallsArray) {
+      for (const tc of stepRes.toolCallsArray) {
         const fnName = this.normalizeToolName(tc.function?.name);
         const { args: fnArgs, parseError } = this.parseToolArguments(tc.function?.arguments);
 
@@ -1548,6 +2106,52 @@ Responde ÚNICAMENTE con el bloque JSON válido, sin explicaciones antes ni desp
           content: resultMessage
         });
       }
+    }
+
+    // Al alcanzar MAX_TOOL_STEPS, ejecutar llamada final de síntesis SIN herramientas
+    if (signal?.aborted) throw new Error('Operación cancelada por el usuario.');
+    onStatus?.('Sintetizando resumen final...');
+    try {
+      const synthMessages = [
+        {
+          role: 'system',
+          content: systemPrompt + '\n\n[CIERRE SIN HERRAMIENTAS]: Has alcanzado el límite de pasos de herramientas para este turno. Resume en español de forma clara y fraterna lo realizado hasta ahora sin invocar herramientas.'
+        },
+        ...conversation.slice(1)
+      ];
+      const synthPayload = this.buildOpenRouterPayload({
+        model: targetModel,
+        baseUrl,
+        messages: synthMessages,
+        useTools: false,
+        stream: true,
+        temperature: 0.5,
+        maxTokens: 4096
+      });
+      const synthRes = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${cleanKey}`,
+          'HTTP-Referer': 'https://github.com/pastoral-organizer',
+          'X-Title': 'Organizador Pastoral Desktop'
+        },
+        body: JSON.stringify(synthPayload),
+        signal
+      });
+      if (synthRes.ok) {
+        const synthStream = await this.readOpenRouterSseStream(synthRes, {
+          stepCount: maxSteps + 1,
+          lastAccumulatedText,
+          onChunk,
+          onStatus,
+          onThought
+        });
+        lastAccumulatedText = synthStream.lastAccumulatedText;
+      }
+    } catch (synthErr) {
+      if (signal?.aborted || synthErr?.name === 'AbortError') throw synthErr;
+      console.warn('[cloudManager] Error en síntesis final OpenRouter:', synthErr.message);
     }
 
     return {
