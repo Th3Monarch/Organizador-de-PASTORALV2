@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self' data: blob: https:; img-src 'self' data: blob: https:; style-src 'self' 'unsafe-inline' https:; font-src 'self' data: https:; script-src 'self' https://www.gstatic.com https://apis.google.com https://*.firebaseapp.com https://*.googleapis.com https://accounts.google.com https://cdnjs.cloudflare.com; worker-src 'self' blob:; frame-src 'self' https: https://*.firebaseapp.com https://accounts.google.com; object-src 'none'; base-uri 'self'; connect-src 'self' https://generativelanguage.googleapis.com https://openrouter.ai https://feed.evangelizo.org https://es.wikipedia.org https://upload.wikimedia.org https://*.googleapis.com https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://*.firebaseapp.com https://www.gstatic.com https://apis.google.com https://accounts.google.com;">
   <title>Organizador Pastoral - Web & iOS PWA</title>
   
@@ -46,7 +46,7 @@
       </div>
 
       <!-- Widget de Cuenta Google y Sincronización en la Nube -->
-      <div class="sidebar-cloud-sync-widget" id="sidebar-cloud-widget" title="Sincronización Multidispositivo con Google">
+      <div class="sidebar-cloud-sync-widget" id="sidebar-cloud-widget" role="button" tabindex="0" title="Sincronización Multidispositivo con Google">
         <div class="cloud-widget-user">
           <div class="cloud-widget-avatar-wrapper">
             <img id="sidebar-cloud-avatar" src="icons/icon-192.png" alt="Usuario" style="display:none;">
@@ -127,7 +127,7 @@
             <svg id="theme-icon-sun" viewBox="0 0 24 24" width="18" height="18"><path d="M12 7c-2.76 0-5 2.24-5 5s2.24 5 5 5 5-2.24 5-5-2.24-5-5-5zM2 13h2c.55 0 1-.45 1-1s-.45-1-1-1H2c-.55 0-1 .45-1 1s.45 1 1 1zm18 0h2c.55 0 1-.45 1-1s-.45-1-1-1h-2c-.55 0-1 .45-1 1s.45 1 1 1zM11 2v2c0 .55.45 1 1 1s1-.45 1-1V2c0-.55-.45-1-1-1s-1 .45-1 1zm0 18v2c0 .55.45 1 1 1s1-.45 1-1v-2c0-.55-.45-1-1-1s-1 .45-1 1zM5.99 4.58c-.39-.39-1.03-.39-1.41 0s-.39 1.03 0 1.41l1.06 1.06c.39.39 1.03.39 1.41 0s.39-1.03 0-1.41L5.99 4.58zm12.37 12.37c-.39-.39-1.03-.39-1.41 0s-.39 1.03 0 1.41l1.06 1.06c.39.39 1.03.39 1.41 0s.39-1.03 0-1.41l-1.06-1.06zm1.06-10.96c.39-.39.39-1.03 0-1.41s-1.03-.39-1.41 0l-1.06 1.06c-.39.39-.39 1.03 0 1.41s1.03.39 1.41 0l1.06-1.06zM7.05 18.36c.39-.39.39-1.03 0-1.41s-1.03-.39-1.41 0l-1.06 1.06c-.39.39-.39 1.03 0 1.41s1.03.39 1.41 0l1.06-1.06z" fill="currentColor"/></svg>
             <span class="theme-text">Modo Claro</span>
           </button>
-          <button class="theme-palette-btn" id="sidebar-palette-btn" title="Personalizar colores y paletas (Pasteles en claro / Fuertes en oscuro)">
+          <button class="theme-palette-btn" id="sidebar-palette-btn" aria-label="Personalizar colores y paletas" title="Personalizar colores y paletas (Pasteles en claro / Fuertes en oscuro)">
             <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M12 3c-4.97 0-9 4.03-9 9 0 2.12.74 4.07 1.97 5.61L4.35 19.4c-.39.39-.39 1.02 0 1.41.39.39 1.02.39 1.41 0l1.9-1.9C9.22 19.64 10.57 20 12 20c4.97 0 9-4.03 9-9s-4.03-9-9-9zm0 15c-3.31 0-6-2.69-6-6s2.69-6 6-6 6 2.69 6 6-2.69 6-6 6z"/></svg>
           </button>
         </div>
@@ -155,16 +155,16 @@
           <span class="cloud-sync-dot dot-disconnected" id="mobile-cloud-dot"></span>
           <span class="mobile-cloud-sync-badge is-disconnected" id="mobile-cloud-sync-badge">Modo local</span>
         </button>
-        <button class="mobile-icon-btn" id="mobile-palette-btn" title="Colores y Paleta">
+        <button class="mobile-icon-btn" id="mobile-palette-btn" aria-label="Colores y paleta" title="Colores y Paleta">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M12 3c-4.97 0-9 4.03-9 9 0 2.12.74 4.07 1.97 5.61L4.35 19.4c-.39.39-.39 1.02 0 1.41.39.39 1.02.39 1.41 0l1.9-1.9C9.22 19.64 10.57 20 12 20c4.97 0 9-4.03 9-9s-4.03-9-9-9zm0 15c-3.31 0-6-2.69-6-6s2.69-6 6-6 6 2.69 6 6-2.69 6-6 6z"/></svg>
         </button>
-        <button class="mobile-icon-btn" id="mobile-theme-toggle-btn" title="Cambiar Tema Claro / Oscuro">
+        <button class="mobile-icon-btn" id="mobile-theme-toggle-btn" aria-label="Cambiar tema claro u oscuro" title="Cambiar Tema Claro / Oscuro">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M12 7c-2.76 0-5 2.24-5 5s2.24 5 5 5 5-2.24 5-5-2.24-5-5-5zM2 13h2c.55 0 1-.45 1-1s-.45-1-1-1H2c-.55 0-1 .45-1 1s.45 1 1 1zm18 0h2c.55 0 1-.45 1-1s-.45-1-1-1h-2c-.55 0-1 .45-1 1s.45 1 1 1zm-9-11v2c0 .55.45 1 1 1s1-.45 1-1V2c0-.55-.45-1-1-1s-1 .45-1 1zm0 18v2c0 .55.45 1 1 1s1-.45 1-1v-2c0-.55-.45-1-1-1s-1 .45-1 1z" fill="currentColor"/></svg>
         </button>
-        <button class="mobile-icon-btn" id="mobile-refresh-btn" title="Recargar y actualizar app">
+        <button class="mobile-icon-btn" id="mobile-refresh-btn" aria-label="Recargar y actualizar aplicación" title="Recargar y actualizar app">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M17.65 6.35C16.2 4.9 14.21 4 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08c-.82 2.33-3.04 4-5.65 4-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>
         </button>
-        <button class="mobile-icon-btn" id="mobile-sidebar-toggle-btn" title="Abrir Menú Completo">
+        <button class="mobile-icon-btn" id="mobile-sidebar-toggle-btn" aria-label="Abrir menú completo" title="Abrir Menú Completo">
           <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M3 18h18v-2H3v2zm0-5h18v-2H3v2zm0-7v2h18V6H3z"/></svg>
         </button>
       </div>
@@ -242,7 +242,7 @@
           </div>
 
           <div class="saint-main-info">
-            <div class="saint-image-container" id="saint-image-container" title="Haz clic para ver la imagen del santo">
+            <div class="saint-image-container" id="saint-image-container" role="button" tabindex="0" aria-label="Ver imagen del santo" title="Haz clic para ver la imagen del santo">
               <img id="saint-portrait-img" class="saint-portrait-img" src="" alt="Santo del Día" style="display:none;" />
               <div id="saint-avatar-fallback" class="saint-avatar-icon">
                 <svg viewBox="0 0 24 24" width="28" height="28" fill="currentColor"><path d="M12 2a5 5 0 1 0 5 5 5 5 0 0 0-5-5zm0 8a3 3 0 1 1 3-3 3 3 0 0 1-3 3zm9 11v-1a7 7 0 0 0-7-7h-4a7 7 0 0 0-7 7v1h2v-1a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v1z"/></svg>
@@ -356,7 +356,7 @@
 
         <!-- Tarjetas de Estadísticas -->
         <div class="stats-grid">
-          <div class="stat-card" data-goto="notes">
+          <div class="stat-card" data-goto="notes" role="button" tabindex="0" aria-label="Ir a Notas e Ideas">
             <div class="stat-icon-wrap icon-notes">
               <svg viewBox="0 0 24 24"><path d="M14 2H6c-1.1 0-1.99.9-1.99 2L4 20c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z"/></svg>
             </div>
@@ -366,7 +366,7 @@
             </div>
           </div>
 
-          <div class="stat-card" data-goto="events">
+          <div class="stat-card" data-goto="events" role="button" tabindex="0" aria-label="Ir a Eventos Registrados">
             <div class="stat-icon-wrap icon-events">
               <svg viewBox="0 0 24 24"><path d="M19 4h-1V2h-2v2H8V2H6v2H5c-1.11 0-1.99.9-1.99 2L3 20a2 2 0 0 0 2 2h14c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 16H5V10h14v10z"/></svg>
             </div>
@@ -376,7 +376,7 @@
             </div>
           </div>
 
-          <div class="stat-card" data-goto="tasks">
+          <div class="stat-card" data-goto="tasks" role="button" tabindex="0" aria-label="Ir a Tareas Pendientes">
             <div class="stat-icon-wrap icon-tasks">
               <svg viewBox="0 0 24 24"><path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-9 14l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/></svg>
             </div>
@@ -386,7 +386,7 @@
             </div>
           </div>
 
-          <div class="stat-card" data-goto="community">
+          <div class="stat-card" data-goto="community" role="button" tabindex="0" aria-label="Ir a Personas y Grupos">
             <div class="stat-icon-wrap icon-community">
               <svg viewBox="0 0 24 24"><path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5z"/></svg>
             </div>
@@ -525,7 +525,7 @@
         <div class="filters-row">
           <div class="search-input-wrap">
             <svg viewBox="0 0 24 24" width="16" height="16"><path d="M15.5 14h-.79l-.28-.27C15.41 12.59 16 11.11 16 9.5 16 5.91 13.09 3 9.5 3S3 5.91 3 9.5 5.91 16 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>
-            <input type="text" id="notes-search-input" placeholder="Buscar por título o contenido...">
+            <input type="text" id="notes-search-input" aria-label="Buscar notas por título o contenido" placeholder="Buscar por título o contenido...">
           </div>
           <div class="tag-filters-container" id="notes-tag-filters">
             <!-- Chips de etiquetas generados dinámicamente -->
@@ -575,11 +575,11 @@
         <!-- Controles de Navegación del Calendario -->
         <div class="calendar-controls-bar">
           <div class="cal-nav-group">
-            <button class="btn btn-icon" id="cal-prev-btn" title="Mes anterior">
+            <button class="btn btn-icon" id="cal-prev-btn" aria-label="Mes anterior" title="Mes anterior">
               <svg viewBox="0 0 24 24" width="18" height="18"><path d="M15.41 7.41L14 6l-6 6 6 6 1.41-1.41L10.83 12z"/></svg>
             </button>
             <button class="btn btn-sm btn-secondary" id="cal-today-btn">Hoy</button>
-            <button class="btn btn-icon" id="cal-next-btn" title="Mes siguiente">
+            <button class="btn btn-icon" id="cal-next-btn" aria-label="Mes siguiente" title="Mes siguiente">
               <svg viewBox="0 0 24 24" width="18" height="18"><path d="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"/></svg>
             </button>
             <h3 class="cal-current-label" id="cal-month-year-label">Mes Año</h3>
@@ -592,7 +592,7 @@
             </div>
             <div class="search-input-wrap">
               <svg viewBox="0 0 24 24" width="16" height="16"><path d="M15.5 14h-.79l-.28-.27A6.471 6.471 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>
-              <input type="text" id="events-search-input" placeholder="Buscar evento o lugar...">
+              <input type="text" id="events-search-input" aria-label="Buscar evento o lugar" placeholder="Buscar evento o lugar...">
             </div>
           </div>
         </div>
@@ -634,10 +634,10 @@
         <div class="cal-drawer-backdrop" id="cal-drawer-backdrop" style="display:none;"></div>
 
         <!-- Panel Lateral de Detalles de Día Seleccionado -->
-        <div class="cal-day-detail-drawer" id="cal-day-drawer" style="display:none;">
+        <div class="cal-day-detail-drawer" id="cal-day-drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-date-title" style="display:none;">
           <div class="drawer-header">
             <h4 id="drawer-date-title">Eventos del Día</h4>
-            <button class="btn btn-icon btn-sm" id="drawer-close-btn">&times;</button>
+            <button class="btn btn-icon btn-sm" id="drawer-close-btn" aria-label="Cerrar panel de eventos del día">&times;</button>
           </div>
           <div class="drawer-events-list" id="drawer-events-list"></div>
           <div class="drawer-footer">
@@ -674,11 +674,11 @@
           <div class="filters-right-group">
             <div class="search-input-wrap">
               <svg viewBox="0 0 24 24" width="16" height="16"><path d="M15.5 14h-.79l-.28-.27C15.41 12.59 16 11.11 16 9.5 16 5.91 13.09 3 9.5 3S3 5.91 3 9.5 5.91 16 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>
-              <input type="text" id="tasks-search-input" placeholder="Buscar tarea...">
+              <input type="text" id="tasks-search-input" aria-label="Buscar tarea" placeholder="Buscar tarea...">
             </div>
 
             <div class="select-wrap">
-              <select id="tasks-priority-filter" title="Filtrar por nivel de prioridad">
+              <select id="tasks-priority-filter" aria-label="Filtrar por nivel de prioridad" title="Filtrar por nivel de prioridad">
                 <option value="all">⚡ Todas las prioridades</option>
                 <option value="alta">🔴 Prioridad Alta</option>
                 <option value="media">🟡 Prioridad Media</option>
@@ -731,7 +731,7 @@
             </button>
           </div>
           <div class="search-input-wrap">
-            <input type="text" id="community-search-input" placeholder="Buscar por nombre, rol o grupo...">
+            <input type="text" id="community-search-input" aria-label="Buscar por nombre, rol o grupo" placeholder="Buscar por nombre, rol o grupo...">
           </div>
         </div>
 
@@ -781,7 +781,7 @@
             <button class="filter-tab" data-filter="Liturgia de la Palabra">Liturgias de la Palabra</button>
           </div>
           <div class="search-input-wrap">
-            <input type="text" id="scripts-search-input" placeholder="Buscar guión por título, tema o curso...">
+            <input type="text" id="scripts-search-input" aria-label="Buscar guión por título, tema o curso" placeholder="Buscar guión por título, tema o curso...">
           </div>
         </div>
 
@@ -830,7 +830,7 @@
             <button class="filter-tab" data-category="Alabanza">Alabanza</button>
           </div>
           <div class="search-input-wrap">
-            <input type="text" id="songs-search-input" placeholder="Buscar por título, autor o letra...">
+            <input type="text" id="songs-search-input" aria-label="Buscar canción por título, autor o letra" placeholder="Buscar por título, autor o letra...">
           </div>
         </div>
 
@@ -970,12 +970,12 @@
               <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="fill: none !important; stroke: currentColor !important;">
                 <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/>
               </svg>
-              <input type="file" id="chat-image-input" accept="application/pdf,.pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,.docx,text/plain,.txt,text/markdown,.md,text/csv,.csv,image/*,.jpg,.jpeg,.png,.webp,.gif,.heic" multiple style="display:none;">
+              <input type="file" id="chat-image-input" aria-label="Adjuntar documentos o imágenes" accept="application/pdf,.pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,.docx,text/plain,.txt,text/markdown,.md,text/csv,.csv,image/*,.jpg,.jpeg,.png,.webp,.gif,.heic" multiple style="display:none;">
             </label>
 
             <!-- Textarea de Entrada -->
             <div class="textarea-wrap">
-              <textarea id="chat-textarea" rows="1" placeholder="Escribe tu consulta o pide una oración..."></textarea>
+              <textarea id="chat-textarea" rows="1" aria-label="Mensaje para el Asistente IA" placeholder="Escribe tu consulta o pide una oración..."></textarea>
             </div>
 
             <!-- Botón Detener Generación -->
@@ -985,7 +985,7 @@
             </button>
 
             <!-- Botón Enviar -->
-            <button class="btn btn-primary btn-icon" id="chat-btn-send" title="Enviar mensaje">
+            <button class="btn btn-primary btn-icon" id="chat-btn-send" aria-label="Enviar mensaje" title="Enviar mensaje">
               <svg viewBox="0 0 24 24" width="20" height="20"><path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"/></svg>
             </button>
           </div>
@@ -1466,11 +1466,11 @@
   <!-- ============================================== -->
 
   <!-- Modal Global de Edición/Creación Reutilizable -->
-  <div class="modal-backdrop" id="generic-modal" style="display:none;">
+  <div class="modal-backdrop" id="generic-modal" role="dialog" aria-modal="true" aria-labelledby="modal-title" style="display:none;">
     <div class="modal-window">
       <div class="modal-header">
         <h3 class="modal-title" id="modal-title">Título del Modal</h3>
-        <button class="btn btn-icon btn-sm" id="modal-close-btn">&times;</button>
+        <button class="btn btn-icon btn-sm" id="modal-close-btn" aria-label="Cerrar">&times;</button>
       </div>
       <div class="modal-body" id="modal-body">
         <!-- Contenido dinámico según la entidad -->
@@ -1483,11 +1483,11 @@
   </div>
 
   <!-- Buscador Global Rápido (Ctrl+K) -->
-  <div class="modal-backdrop" id="omnisearch-modal" style="display:none;">
+  <div class="modal-backdrop" id="omnisearch-modal" role="dialog" aria-modal="true" aria-label="Buscador global rápido" style="display:none;">
     <div class="omnisearch-box">
       <div class="omnisearch-input-row">
         <svg viewBox="0 0 24 24" width="20" height="20" class="search-icon"><path d="M15.5 14h-.79l-.28-.27C15.41 12.59 16 11.11 16 9.5 16 5.91 13.09 3 9.5 3S3 5.91 3 9.5 5.91 16 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z" fill="currentColor"/></svg>
-        <input type="text" id="omnisearch-input" placeholder="Buscar en notas, eventos, tareas y personas... (↑ ↓ para navegar, Esc para cerrar)">
+        <input type="text" id="omnisearch-input" aria-label="Buscar en notas, eventos, tareas y personas" placeholder="Buscar en notas, eventos, tareas y personas... (↑ ↓ para navegar, Esc para cerrar)">
         <kbd class="kbd-shortcut">ESC</kbd>
       </div>
       <div class="omnisearch-results" id="omnisearch-results-list">
@@ -1497,15 +1497,15 @@
   </div>
 
   <!-- Modal Selector de Modelos de OpenRouter -->
-  <div class="modal-backdrop" id="models-browser-modal" style="display:none;">
+  <div class="modal-backdrop" id="models-browser-modal" role="dialog" aria-modal="true" aria-labelledby="models-browser-title" style="display:none;">
     <div class="modal-window modal-lg">
       <div class="modal-header">
-        <h3 class="modal-title">Modelos Disponibles en OpenRouter</h3>
-        <button class="btn btn-icon btn-sm" id="models-browser-close-btn">&times;</button>
+        <h3 class="modal-title" id="models-browser-title">Modelos Disponibles en OpenRouter</h3>
+        <button class="btn btn-icon btn-sm" id="models-browser-close-btn" aria-label="Cerrar">&times;</button>
       </div>
       <div class="modal-body">
         <div class="search-input-wrap mb-3">
-          <input type="text" id="models-filter-input" placeholder="Filtrar por nombre (ej: gemma, claude, llama, free)...">
+          <input type="text" id="models-filter-input" aria-label="Filtrar modelos por nombre" placeholder="Filtrar por nombre (ej: gemma, claude, llama, free)...">
         </div>
         <div class="models-list-scroll" id="models-list-container">
           <div class="text-center py-4">Cargando modelos...</div>
@@ -1518,11 +1518,11 @@
   </div>
 
   <!-- Modal Desde Imagen (Visión IA) -->
-  <div class="modal-backdrop" id="from-image-modal" style="display:none;">
+  <div class="modal-backdrop" id="from-image-modal" role="dialog" aria-modal="true" aria-labelledby="from-image-modal-title" style="display:none;">
     <div class="modal-window">
       <div class="modal-header">
-        <h3 class="modal-title">Crear Nota desde Imagen (Visión IA)</h3>
-        <button class="btn btn-icon btn-sm" id="from-image-close-btn">&times;</button>
+        <h3 class="modal-title" id="from-image-modal-title">Crear Nota desde Imagen (Visión IA)</h3>
+        <button class="btn btn-icon btn-sm" id="from-image-close-btn" aria-label="Cerrar">&times;</button>
       </div>
       <div class="modal-body">
         <p class="modal-desc">
@@ -1530,10 +1530,10 @@
           La IA la analizará y generará automáticamente una nota con título y contenido organizado.
         </p>
 
-        <div class="drop-zone" id="image-upload-dropzone">
+        <div class="drop-zone" id="image-upload-dropzone" role="button" tabindex="0" aria-label="Arrastra tu imagen aquí o haz clic para seleccionarla">
           <svg viewBox="0 0 24 24" width="40" height="40" fill="currentColor"><path d="M21 19V5c0-1.1-.9-2-2-2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2zM8.5 13.5l2.5 3.01L14.5 12l4.5 6H5l3.5-4.5z"/></svg>
           <p>Arrastra tu imagen aquí o haz clic para seleccionarla</p>
-          <input type="file" id="image-upload-file-input" accept="image/*" style="display:none;">
+          <input type="file" id="image-upload-file-input" aria-label="Seleccionar imagen para analizar con IA" accept="image/*" style="display:none;">
         </div>
 
         <div class="image-preview-container" id="from-image-preview-box" style="display:none;">
@@ -1554,7 +1554,7 @@
   </div>
 
   <!-- Modal Pantalla de Bienvenida Litúrgica -->
-  <div class="modal-backdrop" id="welcome-modal" style="display:none;">
+  <div class="modal-backdrop" id="welcome-modal" role="dialog" aria-modal="true" aria-labelledby="welcome-modal-title" style="display:none;">
     <div class="welcome-card">
       <div class="welcome-emblem">
         <svg viewBox="0 0 24 24" width="56" height="56" fill="currentColor">
@@ -1563,7 +1563,7 @@
           <path d="M6 13H18V15H6V13Z" fill="#f8fafc"/>
         </svg>
       </div>
-      <h2 class="welcome-title">¡La paz esté con ustedes!</h2>
+      <h2 class="welcome-title" id="welcome-modal-title">¡La paz esté con ustedes!</h2>
       <p class="welcome-subtitle" id="welcome-school-subtitle">Organizador Pastoral</p>
       
       <div class="welcome-liturgical-box" id="welcome-liturgical-box">
@@ -1582,14 +1582,14 @@
   </div>
 
   <!-- Modal: Oración de la Mañana Escolar -->
-  <div class="modal-backdrop" id="morning-prayer-modal" style="display:none;">
+  <div class="modal-backdrop" id="morning-prayer-modal" role="dialog" aria-modal="true" aria-labelledby="morning-prayer-modal-title" style="display:none;">
     <div class="modal-window modal-lg">
       <div class="modal-header">
         <div class="modal-header-icon-title">
           <svg viewBox="0 0 24 24" width="22" height="22" fill="#f59e0b"><path d="M12 2L13.5 5.5L17 7L13.5 8.5L12 12L10.5 8.5L7 7L10.5 5.5L12 2Z"/></svg>
-          <h3 class="modal-title">Oración de la Mañana Escolar</h3>
+          <h3 class="modal-title" id="morning-prayer-modal-title">Oración de la Mañana Escolar</h3>
         </div>
-        <button class="btn btn-icon btn-sm" id="prayer-modal-close-btn">&times;</button>
+        <button class="btn btn-icon btn-sm" id="prayer-modal-close-btn" aria-label="Cerrar">&times;</button>
       </div>
       <div class="modal-body">
         <!-- Selector de Audiencia / Ciclo -->
@@ -1636,11 +1636,11 @@
   </div>
 
   <!-- Modal: Lecturas Completas de la Misa -->
-  <div class="modal-backdrop" id="daily-readings-modal" style="display:none;">
+  <div class="modal-backdrop" id="daily-readings-modal" role="dialog" aria-modal="true" aria-labelledby="daily-readings-modal-title" style="display:none;">
     <div class="modal-window modal-lg">
       <div class="modal-header">
         <h3 class="modal-title" id="daily-readings-modal-title">Lecturas de la Misa de Hoy</h3>
-        <button class="btn btn-icon btn-sm" id="daily-readings-close-btn">&times;</button>
+        <button class="btn btn-icon btn-sm" id="daily-readings-close-btn" aria-label="Cerrar">&times;</button>
       </div>
       <div class="modal-body readings-modal-body" id="daily-readings-modal-body">
         <div class="reading-section">
@@ -1664,11 +1664,11 @@
   </div>
 
   <!-- Modal: Editor de Canción (Cancionero) -->
-  <div class="modal-backdrop" id="song-editor-modal" style="display:none;">
+  <div class="modal-backdrop" id="song-editor-modal" role="dialog" aria-modal="true" aria-labelledby="song-modal-title" style="display:none;">
     <div class="modal-window modal-lg">
       <div class="modal-header">
         <h3 class="modal-title" id="song-modal-title">Nueva Canción Pastoral</h3>
-        <button class="btn btn-icon btn-sm" id="song-editor-close-btn">&times;</button>
+        <button class="btn btn-icon btn-sm" id="song-editor-close-btn" aria-label="Cerrar">&times;</button>
       </div>
       <div class="modal-body">
         <input type="hidden" id="song-edit-id">
@@ -1731,11 +1731,11 @@
   </div>
 
   <!-- Modal: Armador de Lista de Misa (Repertorio) -->
-  <div class="modal-backdrop" id="mass-repertoire-modal" style="display:none;">
+  <div class="modal-backdrop" id="mass-repertoire-modal" role="dialog" aria-modal="true" aria-labelledby="repertoire-modal-title" style="display:none;">
     <div class="modal-window modal-lg">
       <div class="modal-header">
-        <h3 class="modal-title">Lista de Cantos para la Misa</h3>
-        <button class="btn btn-icon btn-sm" id="repertoire-modal-close-btn">&times;</button>
+        <h3 class="modal-title" id="repertoire-modal-title">Lista de Cantos para la Misa</h3>
+        <button class="btn btn-icon btn-sm" id="repertoire-modal-close-btn" aria-label="Cerrar">&times;</button>
       </div>
       <div class="modal-body">
         <p class="modal-desc" style="color:var(--text-muted); font-size:0.9rem; margin-bottom:16px;">Selecciona los cantos para cada momento litúrgico. Podrás copiarlos o imprimirlos en una hoja para el coro y los alumnos.</p>
@@ -1786,11 +1786,11 @@
   </div>
 
   <!-- Modal: Editor y Creador de Guión Litúrgico -->
-  <div class="modal-backdrop" id="script-editor-modal" style="display:none;">
+  <div class="modal-backdrop" id="script-editor-modal" role="dialog" aria-modal="true" aria-labelledby="script-modal-title" style="display:none;">
     <div class="modal-window modal-xl">
       <div class="modal-header">
         <h3 class="modal-title" id="script-modal-title">Editor de Guión Litúrgico</h3>
-        <button class="btn btn-icon btn-sm" id="script-editor-close-btn">&times;</button>
+        <button class="btn btn-icon btn-sm" id="script-editor-close-btn" aria-label="Cerrar">&times;</button>
       </div>
       <div class="modal-body script-editor-body">
         <input type="hidden" id="script-edit-id">
@@ -1972,11 +1972,11 @@
   </div>
 
   <!-- Modal: Plantillas de Celebraciones Escolares -->
-  <div class="modal-backdrop" id="event-templates-modal" style="display:none;">
+  <div class="modal-backdrop" id="event-templates-modal" role="dialog" aria-modal="true" aria-labelledby="event-templates-modal-title" style="display:none;">
     <div class="modal-window modal-lg">
       <div class="modal-header">
-        <h3 class="modal-title">Plantillas de Eventos Escolares y Litúrgicos</h3>
-        <button class="btn btn-icon btn-sm" id="event-templates-close-btn">&times;</button>
+        <h3 class="modal-title" id="event-templates-modal-title">Plantillas de Eventos Escolares y Litúrgicos</h3>
+        <button class="btn btn-icon btn-sm" id="event-templates-close-btn" aria-label="Cerrar">&times;</button>
       </div>
       <div class="modal-body">
         <p class="modal-desc" style="color:var(--text-muted); font-size:0.9rem; margin-bottom:18px;">
@@ -1991,14 +1991,14 @@
   </div>
 
   <!-- Modal: Catálogo Independiente de Plantillas Litúrgicas para el Colegio -->
-  <div class="modal-backdrop" id="liturgical-templates-modal" style="display:none;">
+  <div class="modal-backdrop" id="liturgical-templates-modal" role="dialog" aria-modal="true" aria-labelledby="liturgical-templates-modal-title" style="display:none;">
     <div class="modal-window modal-lg">
       <div class="modal-header">
         <div style="display:flex; align-items:center; gap:8px;">
           <svg viewBox="0 0 24 24" width="20" height="20" fill="#f59e0b"><path d="M12 2L15.09 8.26L22 9.27L17 14.14L18.18 21.02L12 17.77L5.82 21.02L7 14.14L2 9.27L8.91 8.26L12 2Z"/></svg>
-          <h3 class="modal-title">Plantillas Litúrgicas Escolares</h3>
+          <h3 class="modal-title" id="liturgical-templates-modal-title">Plantillas Litúrgicas Escolares</h3>
         </div>
-        <button class="btn btn-icon btn-sm" id="liturgical-templates-close-btn">&times;</button>
+        <button class="btn btn-icon btn-sm" id="liturgical-templates-close-btn" aria-label="Cerrar">&times;</button>
       </div>
       <div class="modal-body">
         <p class="modal-desc" style="color:var(--text-muted); font-size:0.9rem; margin-bottom:14px;">
@@ -2010,7 +2010,7 @@
           <div style="display:flex; gap:8px; flex-wrap:wrap;">
             <button type="button" class="btn btn-sm btn-secondary" id="btn-export-custom-templates">Exportar JSON</button>
             <button type="button" class="btn btn-sm btn-secondary" id="btn-import-custom-templates">Importar JSON</button>
-            <input type="file" id="input-import-custom-templates" accept=".json,application/json" style="display:none;">
+            <input type="file" id="input-import-custom-templates" aria-label="Importar plantillas litúrgicas desde archivo JSON" accept=".json,application/json" style="display:none;">
           </div>
         </div>
         <div class="event-templates-grid" id="custom-liturgical-templates-container" style="margin-bottom:20px;"></div>
@@ -2025,14 +2025,14 @@
   </div>
 
   <!-- Modal: Generador IA de Circulares y Convocatorias -->
-  <div class="modal-backdrop" id="event-announcement-modal" style="display:none;">
+  <div class="modal-backdrop" id="event-announcement-modal" role="dialog" aria-modal="true" aria-labelledby="event-announcement-modal-title" style="display:none;">
     <div class="modal-window modal-lg">
       <div class="modal-header">
         <div style="display:flex; align-items:center; gap:8px;">
           <svg viewBox="0 0 24 24" width="20" height="20" fill="#f59e0b"><path d="M12 2L13.5 5.5L17 7L13.5 8.5L12 12L10.5 8.5L7 7L10.5 5.5L12 2Z"/></svg>
-          <h3 class="modal-title">Redactar Convocatoria Escolar con IA</h3>
+          <h3 class="modal-title" id="event-announcement-modal-title">Redactar Convocatoria Escolar con IA</h3>
         </div>
-        <button class="btn btn-icon btn-sm" id="announcement-modal-close-btn">&times;</button>
+        <button class="btn btn-icon btn-sm" id="announcement-modal-close-btn" aria-label="Cerrar">&times;</button>
       </div>
       <div class="modal-body">
         <div class="announcement-event-banner" id="announcement-event-info"></div>
@@ -2071,7 +2071,7 @@
   <!-- ============================================== -->
   <!-- MODAL: VISOR DE NOTAS (RENDERIZADO MARKDOWN)   -->
   <!-- ============================================== -->
-  <div class="modal-backdrop" id="note-viewer-modal" style="display:none;">
+  <div class="modal-backdrop" id="note-viewer-modal" role="dialog" aria-modal="true" aria-labelledby="note-viewer-title" style="display:none;">
     <div class="modal-window modal-lg">
       <div class="modal-header">
         <div class="note-viewer-header-info">
@@ -2081,7 +2081,7 @@
             <div id="note-viewer-tags" class="note-viewer-tags"></div>
           </div>
         </div>
-        <button class="btn btn-icon btn-sm" id="note-viewer-close-btn">&times;</button>
+        <button class="btn btn-icon btn-sm" id="note-viewer-close-btn" aria-label="Cerrar">&times;</button>
       </div>
       <div class="modal-body note-viewer-body">
         <div id="note-viewer-content" class="note-markdown-view markdown-body">
@@ -2117,11 +2117,11 @@
   <!-- ======================================================== -->
   <!-- MODAL: EDITOR DE NOTAS (BARRA DE HERRAMIENTAS Y PREVIEW) -->
   <!-- ======================================================== -->
-  <div class="modal-backdrop" id="note-editor-modal" style="display:none;">
+  <div class="modal-backdrop" id="note-editor-modal" role="dialog" aria-modal="true" aria-labelledby="note-editor-title" style="display:none;">
     <div class="modal-window modal-lg">
       <div class="modal-header">
         <h3 class="modal-title" id="note-editor-title">Nueva Nota Pastoral</h3>
-        <button class="btn btn-icon btn-sm" id="note-editor-close-btn">&times;</button>
+        <button class="btn btn-icon btn-sm" id="note-editor-close-btn" aria-label="Cerrar">&times;</button>
       </div>
       <div class="modal-body note-editor-modal-body">
         <input type="hidden" id="note-editor-id">
@@ -2174,7 +2174,7 @@
 
           <!-- Área de Edición (Pestaña Escribir) -->
           <div class="markdown-tab-pane" id="note-pane-write">
-            <textarea id="note-editor-input-body" rows="12" placeholder="Escribe tus reflexiones, acuerdos, guiones o listas aquí con soporte Markdown completo..."></textarea>
+            <textarea id="note-editor-input-body" rows="12" aria-label="Contenido de la nota en Markdown" placeholder="Escribe tus reflexiones, acuerdos, guiones o listas aquí con soporte Markdown completo..."></textarea>
             <div class="markdown-quick-help">
               <span>Soporta Markdown: <code>**negritas**</code>, <code>*cursivas*</code>, <code># títulos</code>, <code>> citas bíblicas</code>, <code>- viñetas</code> y <code>- [ ] tareas</code></span>
             </div>
@@ -2198,11 +2198,11 @@
   <!-- ======================================================== -->
   <!-- MODAL: SINCRONIZACIÓN EN LA NUBE & CUENTA GOOGLE        -->
   <!-- ======================================================== -->
-  <div class="modal-backdrop" id="cloud-sync-modal" style="display:none;">
+  <div class="modal-backdrop" id="cloud-sync-modal" role="dialog" aria-modal="true" aria-labelledby="cloud-sync-modal-title" style="display:none;">
     <div class="modal-window">
       <div class="modal-header">
-        <h3 class="modal-title">Sincronización en la Nube</h3>
-        <button class="btn btn-icon btn-sm" id="cloud-sync-modal-close-btn">&times;</button>
+        <h3 class="modal-title" id="cloud-sync-modal-title">Sincronización en la Nube</h3>
+        <button class="btn btn-icon btn-sm" id="cloud-sync-modal-close-btn" aria-label="Cerrar">&times;</button>
       </div>
       <div class="modal-body">
         <div class="cloud-sync-status-banner" style="margin-bottom:16px;">

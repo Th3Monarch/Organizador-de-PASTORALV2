@@ -421,6 +421,11 @@
     const overlay = document.createElement('div');
     overlay.id = 'pastoral-projector-overlay';
     overlay.className = 'projector-overlay';
+    if (typeof overlay.setAttribute === 'function') {
+      overlay.setAttribute('role', 'dialog');
+      overlay.setAttribute('aria-modal', 'true');
+      overlay.setAttribute('aria-labelledby', 'proj-song-title');
+    }
     overlay.innerHTML = `
       <div class="projector-topbar">
         <div class="projector-brand">
@@ -452,7 +457,7 @@
                 <option value="6">Cejilla 6</option>
                 <option value="7">Cejilla 7</option>
               </select>
-              <button type="button" class="proj-btn proj-capo-save-btn" id="proj-capo-save" title="Guardar cejilla en esta canción">💾</button>
+              <button type="button" class="proj-btn proj-capo-save-btn" id="proj-capo-save" aria-label="Guardar cejilla en esta canción" title="Guardar cejilla en esta canción">💾</button>
             </span>
           </div>
           <div class="projector-btn-group">
@@ -461,7 +466,7 @@
           </div>
           <div class="projector-btn-group">
             <button type="button" class="proj-btn" id="proj-autoscroll-toggle" title="Auto-desplazamiento (Barra espaciadora)">▶ Auto</button>
-            <select class="proj-select" id="proj-autoscroll-speed" title="Velocidad de lectura">
+            <select class="proj-select" id="proj-autoscroll-speed" aria-label="Velocidad de auto-desplazamiento" title="Velocidad de lectura">
               <option value="1">1x</option>
               <option value="2" selected>2x</option>
               <option value="3">3x</option>
@@ -469,7 +474,7 @@
               <option value="5">5x</option>
             </select>
           </div>
-          <button type="button" class="proj-btn" id="proj-fullscreen-btn" title="Pantalla completa">⛶</button>
+          <button type="button" class="proj-btn" id="proj-fullscreen-btn" aria-label="Pantalla completa" title="Pantalla completa">⛶</button>
           <button type="button" class="proj-btn proj-btn-close" id="proj-close-btn" title="Cerrar (Esc)">✕ Cerrar</button>
         </div>
       </div>
