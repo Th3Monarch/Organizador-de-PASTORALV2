@@ -7901,12 +7901,12 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
     try {
       const payload = (window.PastoralLoggerUtils && typeof window.PastoralLoggerUtils.buildDiagnosticsPayload === 'function')
         ? await window.PastoralLoggerUtils.buildDiagnosticsPayload({
-            appVersion: '2.6.0',
+            appVersion: '2.7.0',
             state,
             logger: window.pastoralLogger || null
           })
         : {
-            appVersion: '2.6.0',
+            appVersion: '2.7.0',
             exportedAt: new Date().toISOString(),
             userAgent: navigator.userAgent || '',
             online: Boolean(navigator.onLine),

@@ -1,7 +1,7 @@
 /**
  * tests/run-all.js
  * Suite de pruebas automatizadas (Node puro, cero dependencias externas)
- * Organizador de Pastoral 2.6.0
+ * Organizador de Pastoral 2.7.0
  */
 
 'use strict';
@@ -49,7 +49,7 @@ function collectJsFiles(dir, out = []) {
 }
 
 async function main() {
-  console.log('\n=== Organizador Pastoral v2.6.0 - Suite de Pruebas ===\n');
+  console.log('\n=== Organizador Pastoral v2.7.0 - Suite de Pruebas ===\n');
 
   // 1. Sintaxis JS de todo el proyecto
   await runTest('1. Validación de sintaxis (node --check) en todos los .js', () => {
@@ -81,14 +81,14 @@ async function main() {
   });
 
   // 3. Versionado consistente y Service Worker PWA
-  await runTest('3. Consistencia de versión 2.6.0 y Service Worker PWA', () => {
+  await runTest('3. Consistencia de versión 2.7.0 y Service Worker PWA', () => {
     const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-    assert.strictEqual(pkg.version, '2.6.0');
+    assert.strictEqual(pkg.version, '2.7.0');
     assert.strictEqual(pkg.scripts.test, 'node tests/run-all.js');
 
     const sw = fs.readFileSync(path.join(ROOT, 'web/app/sw.js'), 'utf8');
-    assert(sw.includes("pastoral-pwa-v2.6.0"), 'sw.js debe tener cache v2.6.0');
-    for (const mod of ['pastoral-undo.js?v=2.6.0', 'pastoral-projector.js?v=2.6.0', 'pastoral-batch-import.js?v=2.6.0', 'pastoral-exports.js?v=2.6.0']) {
+    assert(sw.includes("pastoral-pwa-v2.7.0"), 'sw.js debe tener cache v2.7.0');
+    for (const mod of ['pastoral-undo.js?v=2.7.0', 'pastoral-projector.js?v=2.7.0', 'pastoral-batch-import.js?v=2.7.0', 'pastoral-exports.js?v=2.7.0']) {
       assert(sw.includes(mod), `sw.js debe precachear ${mod}`);
     }
   });

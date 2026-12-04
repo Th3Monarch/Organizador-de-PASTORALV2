@@ -264,7 +264,7 @@
   }
 
   async function buildDiagnosticsPayload({
-    appVersion = '2.6.0',
+    appVersion = '2.7.0',
     state = {},
     logger = null,
     nav = global.navigator,
