@@ -7,14 +7,23 @@
   "license": "MIT",
   "scripts": {
     "test": "node tests/run-all.js",
+    "lint": "eslint .",
+    "lint:css": "stylelint \"web/**/*.css\" \"renderer/**/*.css\"",
+    "test:e2e": "playwright test",
+    "ci": "npm test && npm run lint && npm run lint:css && npm run test:e2e",
     "start": "electron .",
     "dist": "electron-builder",
     "dist:portable": "electron-builder --win portable",
     "dist:nsis": "electron-builder --win nsis"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@playwright/test": "^1.65.2",
     "electron": "^33.0.0",
-    "electron-builder": "^25.1.8"
+    "electron-builder": "^25.1.8",
+    "eslint": "^10.16.0",
+    "stylelint": "^18.2.0",
+    "stylelint-config-standard": "^41.1.0"
   },
   "build": {
     "appId": "com.pastoral.organizador",

@@ -24,3 +24,7 @@ ehthumbs.db
 # Editores
 .vscode/
 .idea/
+
+# Playwright
+test-results/
+playwright-report/
