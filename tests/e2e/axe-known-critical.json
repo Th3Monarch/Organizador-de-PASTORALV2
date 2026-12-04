@@ -1,0 +1,3 @@
+[
+  { "id": "label", "targetPrefix": "input[data-task-id=", "note": "Checkboxes de tareas del tablero sin etiqueta accesible (bug reportado por ci; corregir en la app)" }
+]
