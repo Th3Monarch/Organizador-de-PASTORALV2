@@ -451,8 +451,49 @@
     }
   };
 
-  async function fetchSaintImageOnline(saintName) {
+  function isHttpsProtocol() {
+    try {
+      const loc = (typeof global !== 'undefined' && global.location) || (typeof location !== 'undefined' ? location : null);
+      return Boolean(loc && loc.protocol === 'https:');
+    } catch (_) {
+      return false;
+    }
+  }
+
+  async function fetchLiturgyProxy(params) {
+    if (!isHttpsProtocol() || typeof fetch !== 'function' || typeof AbortController !== 'function') {
+      return null;
+    }
+    const ctrl = new AbortController();
+    const tid = setTimeout(() => ctrl.abort(), 8500);
+    try {
+      const qs = Object.entries(params || {})
+        .filter(([, v]) => v !== undefined && v !== null && v !== '')
+        .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`)
+        .join('&');
+      const res = await fetch(`/api/liturgy?${qs}`, { signal: ctrl.signal });
+      if (!res || !res.ok) return null;
+      return await res.json();
+    } catch (_) {
+      return null;
+    } finally {
+      clearTimeout(tid);
+    }
+  }
+
+  async function fetchSaintImageOnline(saintName, dateKey = '') {
     if (!saintName || typeof fetch !== 'function') return null;
+
+    if (isHttpsProtocol()) {
+      const proxyData = await fetchLiturgyProxy({
+        type: 'saint',
+        date: dateKey || formatLocalDateYMD(new Date()),
+        name: saintName
+      });
+      const proxyImg = proxyData && (proxyData.imageUrl || proxyData.saint?.imageUrl);
+      if (proxyImg) return proxyImg;
+    }
+
     const cleanName = saintName.replace(/^(san|santa|santos|santas|beato|beata|santo)\s+/i, '').trim();
     const searchVariants = [saintName, cleanName, `San ${cleanName}`, `Santa ${cleanName}`];
 
@@ -2148,7 +2189,22 @@ ${personsList.length ? personsList.map(p => `  * [ID: ${p.id}] "${p.name}" (${p.
           ? { ...LOCAL_SAINTS[key], dateKey, feastDate: dateFormatted, timestamp: Date.now() }
           : null;
 
-        // Intentar enriquecer con IA si hay clave configurada y no estaba en diccionario local
+        // En HTTPS, intentar primero el proxy serverless /api/liturgy antes de consultar directo
+        let triedProxyForDate = false;
+        if (!saint && isHttpsProtocol()) {
+          triedProxyForDate = true;
+          const proxyRes = await fetchLiturgyProxy({ type: 'saint', date: dateKey });
+          if (proxyRes && proxyRes.saint && proxyRes.saint.name && (proxyRes.saint.history || proxyRes.saint.martirology)) {
+            saint = {
+              ...proxyRes.saint,
+              feastDate: proxyRes.saint.feastDate || dateFormatted,
+              dateKey,
+              timestamp: Date.now()
+            };
+          }
+        }
+
+        // Intentar enriquecer con IA si hay clave configurada y no estaba en diccionario local ni proxy
         if (!saint) {
           const savedData = await PastoralWebAdapter.getData().catch(() => null);
           const cloudSettings = options.cloudSettings || savedData?.settings?.cloud;
@@ -2202,7 +2258,7 @@ Responde ÚNICAMENTE con un objeto JSON válido:
 
         if (!saint.imageUrl && saint.name) {
           try {
-            const fetchedImg = await fetchSaintImageOnline(saint.name);
+            const fetchedImg = await fetchSaintImageOnline(saint.name, triedProxyForDate && saint.source === 'evangelizo' ? '' : dateKey);
             if (fetchedImg) saint.imageUrl = fetchedImg;
           } catch (_) {}
         }
@@ -2222,6 +2278,21 @@ Responde ÚNICAMENTE con un objeto JSON válido:
 
         if (!options.force && options.currentCache && options.currentCache.dateKey === dateKey) {
           return { success: true, readings: options.currentCache, cached: true };
+        }
+
+        if (isHttpsProtocol()) {
+          const proxyRes = await fetchLiturgyProxy({ type: 'readings', date: dateKey });
+          if (proxyRes && proxyRes.readings && proxyRes.readings.gospel && proxyRes.readings.gospel.text) {
+            return {
+              success: true,
+              readings: {
+                ...proxyRes.readings,
+                dateKey,
+                timestamp: Date.now()
+              },
+              cached: false
+            };
+          }
         }
 
         let liturgicTitle = '';
