@@ -27,12 +27,17 @@
       .replace(/'/g, '&#039;');
   }
 
+  function splitTableColumns(line) {
+    const stripped = String(line || '').trim().replace(/^\|/, '').replace(/\|$/, '');
+    const masked = stripped.replace(/\\\|/g, '\x1APIPE\x1A');
+    return masked.split('|').map(c => c.trim().replace(/\x1APIPE\x1A/g, '|'));
+  }
+
   function isValidTableSeparator(line) {
     if (!line || typeof line !== 'string') return false;
     const trimmed = line.trim();
-    if (!trimmed.includes('|') && !trimmed.includes('-')) return false;
-    const stripped = trimmed.replace(/^\|/, '').replace(/\|$/, '');
-    const cols = stripped.split('|').map(c => c.trim());
+    if (!trimmed.includes('|')) return false;
+    const cols = splitTableColumns(trimmed);
     return cols.length >= 1 && cols.every(c => /^:?-{2,}:?$/.test(c));
   }
 
@@ -41,8 +46,9 @@
     const header = (lines[idx] || '').trim();
     const sep = (lines[idx + 1] || '').trim();
     if (!header.includes('|') || !isValidTableSeparator(sep)) return false;
-    const headerCols = header.replace(/^\|/, '').replace(/\|$/, '').replace(/\\\|/g, '_').split('|');
-    return headerCols.length >= 1 && headerCols.some(c => c.trim().length > 0);
+    const headerCols = splitTableColumns(header);
+    const sepCols = splitTableColumns(sep);
+    return headerCols.length >= 1 && headerCols.length === sepCols.length && headerCols.some(c => c.length > 0);
   }
 
   const MarkdownRenderer = {
@@ -174,7 +180,7 @@
           const tableRows = [];
           while (i < lines.length && lines[i].trim().includes('|')) {
             const r = lines[i].trim();
-            if (!r) break;
+            if (!r || /^(?:#{1,6}\s|:::thought|>\s?|\x1ACODEBLOCK\d+\x1A$)/.test(r)) break;
             tableRows.push(r);
             i++;
           }
@@ -245,14 +251,8 @@
      */
     renderTable(rows) {
       if (rows.length < 2) return '';
-      const splitRow = (r) => {
-        const stripped = r.trim().replace(/^\|/, '').replace(/\|$/, '');
-        const masked = stripped.replace(/\\\|/g, '\x1APIPE\x1A');
-        return masked.split('|').map(c => c.trim().replace(/\x1APIPE\x1A/g, '|'));
-      };
-
-      const headers = splitRow(rows[0]);
-      const alignRow = splitRow(rows[1]);
+      const headers = splitTableColumns(rows[0]);
+      const alignRow = splitTableColumns(rows[1]);
       const aligns = alignRow.map(col => {
         const left = col.startsWith(':');
         const right = col.endsWith(':');
@@ -269,7 +269,7 @@
       html += '</tr></thead><tbody>';
 
       for (let i = 2; i < rows.length; i++) {
-        const cells = splitRow(rows[i]);
+        const cells = splitTableColumns(rows[i]);
         html += '<tr>';
         for (let colIdx = 0; colIdx < headers.length; colIdx++) {
           const cell = cells[colIdx] || '';
@@ -384,7 +384,7 @@
       };
 
       // Imágenes Markdown ![alt](https://...) (solo HTTP/HTTPS seguros, nunca javascript:)
-      s = s.replace(/!\[([^\]]*)\]\((https?:\/\/(?:(?!&(?:quot|#0?39|lt|gt);)[^\s\)])+)\)/gi, (m, alt, url) => {
+      s = s.replace(/!\[([^\]]*)\]\((https?:\/\/(?:(?!&(?:quot|#0?39|lt|gt);)(?:[^\s()]|\([^\s()]*\)))+)\)/gi, (m, alt, url) => {
         const cleanUrl = cleanSafeUrl(url);
         if (!/^https?:\/\//i.test(cleanUrl)) return escapeHtml(alt);
         const idx = links.length;
@@ -393,11 +393,11 @@
       });
 
       // Extraer enlaces antes del formato para no alterar URLs que contengan guiones bajos (_)
-      s = s.replace(/\[([^\]]+)\]\(((?:https?:\/\/|mailto:)(?:(?!&(?:quot|#0?39|lt|gt);)[^\s\)])+)\)/gi, (m, label, url) => {
+      s = s.replace(/\[([^\]]+)\]\(((?:https?:\/\/|mailto:)(?:(?!&(?:quot|#0?39|lt|gt);)(?:[^\s()]|\([^\s()]*\)))+)\)/gi, (m, label, url) => {
         return pushLink(applyEmphasis(label), url);
       });
 
-      s = s.replace(/(^|\s)(https?:\/\/(?:(?!&(?:quot|#0?39|lt|gt);)[^\s<)])+)/gi, (m, sp, url) => {
+      s = s.replace(/(^|[\s(]|&lt;)(https?:\/\/(?:(?!&(?:quot|#0?39|lt|gt);)(?:[^\s<>()]|\([^\s<>()]*\)))+)/gi, (m, sp, url) => {
         const displayUrl = cleanSafeUrl(url);
         const trailing = url.slice(displayUrl.length);
         return `${sp}${pushLink(escapeHtml(displayUrl), url)}${trailing}`;
@@ -452,4 +452,4 @@
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = MarkdownRenderer;
   }
-})(typeof window !== 'undefined' ? window : global);
+})(typeof window !== 'undefined' ? window : globalThis);

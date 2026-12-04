@@ -21,18 +21,49 @@
       .replace(/'/g, '&#039;');
   }
 
+  function isValidYmd(ymd) {
+    if (!ymd || typeof ymd !== 'string') return false;
+    const match = ymd.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!match) return false;
+    const y = parseInt(match[1], 10);
+    const m = parseInt(match[2], 10);
+    const d = parseInt(match[3], 10);
+    if (y < 1000 || m < 1 || m > 12 || d < 1 || d > 31) return false;
+    const dt = new Date(Date.UTC(y, m - 1, d));
+    return dt.getUTCFullYear() === y && dt.getUTCMonth() === (m - 1) && dt.getUTCDate() === d;
+  }
+
   function normalizeYmd(raw) {
     if (!raw || typeof raw !== 'string') return '';
     const trimmed = raw.trim();
-    const iso = trimmed.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+    let candidate = '';
+    const iso = trimmed.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})$/);
     if (iso) {
-      return `${iso[1]}-${iso[2].padStart(2, '0')}-${iso[3].padStart(2, '0')}`;
+      candidate = `${iso[1]}-${iso[2].padStart(2, '0')}-${iso[3].padStart(2, '0')}`;
+    } else {
+      const lat = trimmed.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+      if (lat) {
+        candidate = `${lat[3]}-${lat[2].padStart(2, '0')}-${lat[1].padStart(2, '0')}`;
+      }
     }
-    const lat = trimmed.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
-    if (lat) {
-      return `${lat[3]}-${lat[2].padStart(2, '0')}-${lat[1].padStart(2, '0')}`;
-    }
-    return trimmed;
+    return isValidYmd(candidate) ? candidate : '';
+  }
+
+  function normalizeTimeHm(raw) {
+    if (!raw || typeof raw !== 'string') return '';
+    const m = raw.trim().match(/^(\d{1,2}):(\d{2})(?:\s*(?:hrs?|h))?$/i);
+    if (!m) return '';
+    const hh = parseInt(m[1], 10);
+    const mm = parseInt(m[2], 10);
+    if (hh < 0 || hh > 23 || mm < 0 || mm > 59) return '';
+    return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+  }
+
+  function formatLocalYmd(date = new Date()) {
+    const y = date.getFullYear();
+    const m = String(date.getMonth() + 1).padStart(2, '0');
+    const d = String(date.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
   }
 
   /**
@@ -48,19 +79,24 @@
         const parts = line.split(sep).map(p => p.trim());
         const date = normalizeYmd(parts[0] || '');
         const title = parts[1] || '';
-        const time = parts[2] && /^\d{1,2}:\d{2}/.test(parts[2]) ? parts[2] : '';
+        const time = normalizeTimeHm(parts[2] || '');
         const catGuess = CATEGORIES.find(c => parts.some(p => p.toLowerCase() === c.toLowerCase())) || 'Otro';
-        const location = time ? (parts[3] || '') : (parts[2] && parts[2] !== catGuess ? parts[2] : '');
-        if (/^\d{4}-\d{2}-\d{2}$/.test(date) && title) {
+        let location = '';
+        if (time) {
+          location = (parts[3] && parts[3].toLowerCase() !== catGuess.toLowerCase()) ? parts[3] : '';
+        } else if (parts[2] && parts[2].toLowerCase() !== catGuess.toLowerCase()) {
+          location = parts[2];
+        }
+        if (isValidYmd(date) && title) {
           parsed.push({ title, date, time, location, category: catGuess, description: '' });
         }
         continue;
       }
-      const match = line.match(/^(\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[\/\-]\d{1,2}[\/\-]\d{4})\s*[:\-–]?\s+(.+)$/);
+      const match = line.match(/^(\d{4}[\/\-]\d{1,2}[\/\-]\d{1,2}|\d{1,2}[\/\-]\d{1,2}[\/\-]\d{4})\s*[:\-–]?\s+(.+)$/);
       if (match) {
         const date = normalizeYmd(match[1]);
         const title = match[2].trim();
-        if (/^\d{4}-\d{2}-\d{2}$/.test(date) && title) {
+        if (isValidYmd(date) && title) {
           const catGuess = /misa|eucarist/i.test(title) ? 'Misa'
             : /retiro/i.test(title) ? 'Retiro'
             : /reuni[oó]n|consejo/i.test(title) ? 'Reunión'
@@ -77,28 +113,34 @@
 
   /**
    * Prepara filas de vista previa marcando posibles duplicados frente al calendario actual
+   * y marcando fechas inválidas sin preseleccionarlas.
    */
   function preparePreviewRows(rawEvents, existingEvents = []) {
     const existingKeys = new Set(
-      (Array.isArray(existingEvents) ? existingEvents : []).map(e =>
-        `${normalizeYmd(e?.date || '')}|${(e?.title || '').trim().toLowerCase()}|${(e?.time || '').trim()}`
-      )
+      (Array.isArray(existingEvents) ? existingEvents : []).map(e => {
+        const d = normalizeYmd(e?.date || '');
+        return `${d}|${(e?.title || '').trim().toLowerCase()}|${(e?.time || '').trim()}`;
+      })
     );
     const rows = [];
     const seen = new Set();
     (Array.isArray(rawEvents) ? rawEvents : []).forEach((ev, idx) => {
       if (!ev) return;
-      const date = normalizeYmd(ev.date || '');
+      const rawDate = String(ev.date || '').trim();
+      const date = normalizeYmd(rawDate);
+      const invalidDate = !isValidYmd(date);
       const title = String(ev.title || '').trim();
-      const time = String(ev.time || '').trim();
-      if (!date && !title) return;
+      const time = normalizeTimeHm(String(ev.time || '')) || String(ev.time || '').trim();
+      if (!rawDate && !title) return;
       const key = `${date}|${title.toLowerCase()}|${time}`;
-      const isDuplicate = existingKeys.has(key) || seen.has(key);
-      seen.add(key);
+      const isDuplicate = !invalidDate && (existingKeys.has(key) || seen.has(key));
+      if (!invalidDate && title) seen.add(key);
       rows.push({
         tempId: ev.tempId || `row_${Date.now()}_${idx}`,
-        selected: !isDuplicate,
+        selected: !isDuplicate && !invalidDate && Boolean(title),
         duplicate: isDuplicate,
+        invalidDate,
+        rawDate,
         title,
         date,
         time,
@@ -259,11 +301,13 @@
     }
 
     function updateSummary() {
-      const selectedCount = rows.filter(r => r.selected && r.title && r.date).length;
+      const selectedCount = rows.filter(r => r.selected && r.title.trim() && isValidYmd(r.date)).length;
       const dupCount = rows.filter(r => r.duplicate).length;
+      const invalidCount = rows.filter(r => r.invalidDate || !isValidYmd(r.date)).length;
       if (summaryPill) {
         summaryPill.innerHTML = `<strong>${selectedCount}</strong> de ${rows.length} seleccionados`
-          + (dupCount > 0 ? ` &bull; <span class="text-warning">${dupCount} posible(s) duplicado(s)</span>` : '');
+          + (dupCount > 0 ? ` &bull; <span class="text-warning">${dupCount} posible(s) duplicado(s)</span>` : '')
+          + (invalidCount > 0 ? ` &bull; <span class="text-warning">${invalidCount} fecha(s) inválida(s)</span>` : '');
       }
       if (confirmBtn) {
         confirmBtn.disabled = selectedCount === 0;
@@ -282,7 +326,7 @@
       }
 
       tbody.innerHTML = rows.map((r, idx) => `
-        <tr class="${r.duplicate ? 'is-duplicate' : ''}" data-idx="${idx}">
+        <tr class="${r.duplicate || r.invalidDate ? 'is-duplicate' : ''}" data-idx="${idx}">
           <td><input type="checkbox" class="batch-row-chk" aria-label="Seleccionar evento fila ${idx + 1}" ${r.selected ? 'checked' : ''}></td>
           <td><input type="date" class="batch-input batch-input-date" aria-label="Fecha fila ${idx + 1}" value="${escapeHtml(r.date)}"></td>
           <td><input type="text" class="batch-input batch-input-time" aria-label="Hora fila ${idx + 1}" value="${escapeHtml(r.time)}" placeholder="HH:MM"></td>
@@ -294,9 +338,11 @@
           </td>
           <td><input type="text" class="batch-input batch-input-loc" aria-label="Lugar fila ${idx + 1}" value="${escapeHtml(r.location)}" placeholder="Lugar"></td>
           <td>
-            ${r.duplicate
-              ? '<span class="batch-badge dup">⚠️ Duplicado</span>'
-              : '<span class="batch-badge ok">✨ Nuevo</span>'}
+            ${r.invalidDate
+              ? `<span class="batch-badge dup" title="Fecha inválida: ${escapeHtml(r.rawDate || 'vacía')}">⚠️ Fecha inválida</span>`
+              : r.duplicate
+                ? '<span class="batch-badge dup">⚠️ Duplicado</span>'
+                : '<span class="batch-badge ok">✨ Nuevo</span>'}
           </td>
         </tr>
       `).join('');
@@ -310,7 +356,11 @@
           updateSummary();
         });
         tr.querySelector('.batch-input-date')?.addEventListener('change', (e) => {
-          row.date = e.target.value;
+          const norm = normalizeYmd(e.target.value);
+          row.rawDate = e.target.value;
+          row.date = norm;
+          row.invalidDate = !isValidYmd(norm);
+          if (row.invalidDate) row.selected = false;
           updateSummary();
         });
         tr.querySelector('.batch-input-time')?.addEventListener('input', (e) => { row.time = e.target.value; });
@@ -345,11 +395,11 @@
     backdrop.querySelector('#batch-preview-close-btn')?.addEventListener('click', closeModal);
     backdrop.querySelector('#batch-preview-cancel-btn')?.addEventListener('click', closeModal);
     backdrop.querySelector('#batch-select-new-btn')?.addEventListener('click', () => {
-      rows.forEach(r => { r.selected = !r.duplicate; });
+      rows.forEach(r => { r.selected = !r.duplicate && !r.invalidDate && isValidYmd(r.date); });
       renderTable();
     });
     backdrop.querySelector('#batch-select-all-btn')?.addEventListener('click', () => {
-      rows.forEach(r => { r.selected = true; });
+      rows.forEach(r => { r.selected = !r.invalidDate && isValidYmd(r.date); });
       renderTable();
     });
     backdrop.querySelector('#batch-select-none-btn')?.addEventListener('click', () => {
@@ -357,8 +407,8 @@
       renderTable();
     });
     backdrop.querySelector('#batch-add-row-btn')?.addEventListener('click', () => {
-      const today = new Date().toISOString().slice(0, 10);
-      rows.push({ tempId: 'row_' + Date.now(), selected: true, duplicate: false, title: '', date: today, time: '', location: '', category: 'Otro', description: '' });
+      const today = formatLocalYmd();
+      rows.push({ tempId: 'row_' + Date.now(), selected: true, duplicate: false, invalidDate: false, rawDate: today, title: '', date: today, time: '', location: '', category: 'Otro', description: '' });
       renderTable();
     });
     backdrop.querySelector('#batch-parse-lines-btn')?.addEventListener('click', () => {
@@ -386,7 +436,7 @@
 
     confirmBtn?.addEventListener('click', async () => {
       const selected = rows
-        .filter(r => r.selected && r.title.trim() && /^\d{4}-\d{2}-\d{2}$/.test(r.date.trim()))
+        .filter(r => r.selected && r.title.trim() && isValidYmd(r.date.trim()))
         .map(r => ({
           title: r.title.trim(),
           date: r.date.trim(),
@@ -397,7 +447,7 @@
         }));
 
       if (selected.length === 0) {
-        showToast?.('Verifica que los eventos seleccionados tengan fecha (YYYY-MM-DD) y título.', 'warning');
+        showToast?.('Verifica que los eventos seleccionados tengan fecha válida (AAAA-MM-DD) y título.', 'warning');
         return;
       }
 
@@ -436,6 +486,8 @@
   const PastoralBatchImport = {
     CHUNK_SIZE,
     CATEGORIES,
+    isValidYmd,
+    normalizeYmd,
     parseQuickScheduleLines,
     preparePreviewRows,
     renderPdfPagesAsImages,
