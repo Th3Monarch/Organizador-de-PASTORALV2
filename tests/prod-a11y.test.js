@@ -32,8 +32,8 @@ test('viewport de web/app/index.html permite zoom (sin user-scalable=no ni maxim
   assert(!/maximum-scale\s*=\s*1(\.0)?/i.test(vp), `Viewport no debe bloquear zoom con maximum-scale=1: ${vp}`);
 });
 
-test('styles.css no aplica user-select:none global sobre body y define sección /* === a11y === */ con :focus-visible', () => {
-  const css = read('web/app/styles.css');
+test('styles-base.css no aplica user-select:none global sobre body y define sección /* === a11y === */ con :focus-visible', () => {
+  const css = read('web/app/styles-base.css');
   const htmlBodyMatch = css.match(/html,\s*body\s*\{[\s\S]*?\}/);
   assert(htmlBodyMatch, 'Debe existir regla html, body');
   assert(!/user-select\s*:\s*none/i.test(htmlBodyMatch[0]), 'html, body no debe tener user-select: none global');
@@ -91,8 +91,8 @@ test('controles sin etiqueta visible e icon-buttons en web/app/index.html tienen
   }
 });
 
-test('app.js implementa gestor de foco de modales, Escape universal, teclado en tarjetas y aria-label en tareas', () => {
-  const appJs = read('web/app/app.js');
+test('app-core.js implementa gestor de foco de modales, Escape universal, teclado en tarjetas y aria-label en tareas', () => {
+  const appJs = read('web/app/app-core.js');
   assert(appJs.includes('setupModalAccessibility'), 'app.js debe definir setupModalAccessibility');
   assert(appJs.includes('getModalFocusables'), 'app.js debe implementar focus trap con getModalFocusables');
   assert(appJs.includes('makeKeyboardClickable'), 'app.js debe definir makeKeyboardClickable para tarjetas/ítems');

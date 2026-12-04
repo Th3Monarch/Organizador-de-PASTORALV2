@@ -190,12 +190,12 @@ assert(cardHtml.includes('&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;'))
 assert(cardHtml.includes('&lt;img src=x onerror=alert(1)&gt;'));
 
 // 7. Verificación de integración en web/app/app.js y web/app/styles.css
-const appSrc = fs.readFileSync(path.join(ROOT, 'web/app/app.js'), 'utf8');
+const appSrc = fs.readFileSync(path.join(ROOT, 'web/app/app-core.js'), 'utf8');
 assert(appSrc.includes('customCelebrations: getCustomCelebrations()'), 'app.js debe pasar customCelebrations a getLiturgicalInfo');
 assert(appSrc.includes('resolvedOptions().timeZone'), 'app.js debe pasar tzid del navegador al exportar .ics');
 assert(appSrc.includes('script-editor-save-template-btn'), 'app.js debe conectar Guardar como plantilla');
 
-const cssSrc = fs.readFileSync(path.join(ROOT, 'web/app/styles.css'), 'utf8');
+const cssSrc = fs.readFileSync(path.join(ROOT, 'web/app/styles-base.css'), 'utf8');
 assert(cssSrc.includes('/* === liturgy === */'), 'styles.css debe incluir sección /* === liturgy === */');
 
 console.log('OK: prod-liturgy.test.js pasó todas las aserciones');

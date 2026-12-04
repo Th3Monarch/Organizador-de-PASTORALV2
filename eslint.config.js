@@ -102,6 +102,9 @@ const sharedAppGlobals = {
   PastoralExports: 'readonly',
   PastoralSongData: 'readonly',
   PastoralTemplates: 'readonly',
+  PastoralDocx: 'readonly',
+  PastoralChatExtract: 'readonly',
+  PastoralLoggerUtils: 'readonly',
   module: 'readonly',
   exports: 'readonly',
   require: 'readonly'
@@ -137,7 +140,7 @@ module.exports = [
     ]
   },
   {
-    files: ['renderer/**/*.js', 'web/app/**/*.js', 'web/main.js', 'song-data.js', 'liturgical-templates.js'],
+    files: ['shared/**/*.js', 'renderer/**/*.js', 'web/app/**/*.js', 'web/main.js', 'song-data.js', 'liturgical-templates.js'],
     languageOptions: {
       ecmaVersion: 2022,
       sourceType: 'script',
@@ -188,6 +191,7 @@ module.exports = [
       'import-cronograma.js',
       'eslint.config.js',
       'playwright.config.js',
+      'scripts/**/*.js',
       'tests/**/*.js'
     ],
     languageOptions: {

@@ -279,7 +279,7 @@ check('5. Hoja impresa muestra "Tono: X (Cejilla N)", app.js delega y CSS/parida
   assert(html.includes('>Re<') && html.includes('>La7<'), 'Hoja impresa debe mostrar posiciones transpuestas -2');
 
   // Verificar delegación y cejilla en web/app/app.js
-  const appSrc = fs.readFileSync(path.join(ROOT, 'web/app/app.js'), 'utf8');
+  const appSrc = fs.readFileSync(path.join(ROOT, 'web/app/app-core.js'), 'utf8');
   assert(appSrc.includes('window.PastoralSongData.formatChordNotation'), 'formatChordNotationLocal debe delegar en PastoralSongData');
   assert(appSrc.includes('window.PastoralSongData.transposeChord'), 'transposeSingleChord debe delegar en PastoralSongData');
   assert(appSrc.includes('window.PastoralSongData.parseChordLyrics'), 'parseChordLyricsLocal debe delegar en PastoralSongData');
@@ -287,7 +287,7 @@ check('5. Hoja impresa muestra "Tono: X (Cejilla N)", app.js delega y CSS/parida
   assert(appSrc.includes('(Cejilla ${safeCapo})'), 'printSongSheet debe formatear Tono: X (Cejilla N)');
 
   // Verificar CSS /* === music === */
-  const cssSrc = fs.readFileSync(path.join(ROOT, 'web/app/styles.css'), 'utf8');
+  const cssSrc = fs.readFileSync(path.join(ROOT, 'web/app/styles-base.css'), 'utf8');
   assert(cssSrc.includes('/* === music === */'), 'styles.css debe incluir sección /* === music === */');
   assert(/\.proj-word\s*\{[^}]*white-space:\s*nowrap/.test(cssSrc), '.proj-word debe impedir partir palabras');
   assert(/\.proj-chord-col\s*\{[^}]*display:\s*inline-block/.test(cssSrc), '.proj-chord-col debe usar display: inline-block');

@@ -6,7 +6,9 @@ const CACHE_NAME = 'pastoral-pwa-v2.7.0';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
+  './styles-base.css?v=2.7.0',
   './styles.css?v=2.7.0',
+  './app-core.js?v=2.7.0',
   './app.js?v=2.7.0',
   './pastoral-firebase.js?v=2.7.0',
   './pastoral-undo.js?v=2.7.0',

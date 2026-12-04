@@ -234,7 +234,7 @@ async function run() {
     assert(htmlSrc.includes('id="sidebar-cloud-sync-badge"'), 'Sidebar debe tener insignia de sync');
     assert(htmlSrc.includes('id="mobile-cloud-sync-badge"'), 'Barra superior móvil debe tener insignia de sync');
 
-    const appSrc = fs.readFileSync(path.join(ROOT, 'web/app/app.js'), 'utf8');
+    const appSrc = fs.readFileSync(path.join(ROOT, 'web/app/app-core.js'), 'utf8');
     assert(appSrc.includes('cambios pendientes') && appSrc.includes('Sin conexión') && appSrc.includes('Sincronizado'));
     assert(appSrc.includes('Última sincronización:'));
   }
@@ -246,12 +246,12 @@ async function run() {
       assert(htmlSrc.includes(`data-requires-edit="${col}"`), `index.html debe marcar controles con data-requires-edit="${col}"`);
     }
 
-    const cssSrc = fs.readFileSync(path.join(ROOT, 'web/app/styles.css'), 'utf8');
-    assert(cssSrc.includes('/* === opsui === */'), 'styles.css debe tener sección /* === opsui === */');
-    assert(cssSrc.includes('body[data-ws-role="coro"]'), 'styles.css debe deshabilitar controles para rol coro');
-    assert(cssSrc.includes('body[data-ws-role="catequista"]'), 'styles.css debe deshabilitar controles para rol catequista');
+    const cssSrc = fs.readFileSync(path.join(ROOT, 'web/app/styles-base.css'), 'utf8');
+    assert(cssSrc.includes('/* === opsui === */'), 'styles-base.css debe tener sección /* === opsui === */');
+    assert(cssSrc.includes('body[data-ws-role="coro"]'), 'styles-base.css debe deshabilitar controles para rol coro');
+    assert(cssSrc.includes('body[data-ws-role="catequista"]'), 'styles-base.css debe deshabilitar controles para rol catequista');
 
-    const appSrc = fs.readFileSync(path.join(ROOT, 'web/app/app.js'), 'utf8');
+    const appSrc = fs.readFileSync(path.join(ROOT, 'web/app/app-core.js'), 'utf8');
     assert(appSrc.includes('document.body.dataset.wsRole = ws.role'), 'app.js debe actualizar body.dataset.wsRole');
     assert(appSrc.includes('function canEdit(collection)'), 'app.js debe definir helper canEdit');
     assert(appSrc.includes('Tu rol (Coro) solo puede editar cantos y guiones'), 'app.js debe mostrar tooltip descriptivo para Coro');
