@@ -29,51 +29,118 @@ const LATIN_TO_ANGLO = {
   'Si': 'B'
 };
 
-const CHORD_REGEX = /\[([A-G][b#]?(?:m|maj|min|dim|aug|sus[24]?|[0-9]+|\/[A-G][b#]?)?)\]/g;
+const LATIN_ROOT_LOWER = {
+  'do': 'C',
+  're': 'D',
+  'mi': 'E',
+  'fa': 'F',
+  'sol': 'G',
+  'la': 'A',
+  'si': 'B'
+};
+
+const ENHARMONIC_INDEX = { 'Cb': 11, 'B#': 0, 'E#': 5, 'Fb': 4 };
+
+const NOTE_ROOT_SRC = '(?:Do|Re|Mi|Fa|Sol|La|Si|DO|RE|MI|FA|SOL|LA|SI|[A-G])[b#]?';
+const CHORD_SUFFIX_SRC = '(?:maj|min|dim|aug|mMaj|sus(?:[24])?|add(?:2|4|6|9|11|13)|[mM+°ø]|6\\/9|(?:11|13|[245679])|[b#+-](?:5|9|11|13)|\\((?:maj7|add(?:2|4|6|9|11|13)|[b#+-]?(?:5|7|9|11|13))\\))*';
+const CHORD_CORE_SRC = `${NOTE_ROOT_SRC}${CHORD_SUFFIX_SRC}(?:\\/${NOTE_ROOT_SRC})?`;
+
+const CHORD_REGEX = new RegExp(`\\[(${CHORD_CORE_SRC})\\]`, 'g');
+const CHORD_EXACT_REGEX = new RegExp(`^(${NOTE_ROOT_SRC})(${CHORD_SUFFIX_SRC})(?:\\/(${NOTE_ROOT_SRC}))?$`);
 const SECTION_REGEX = /^\s*\[(CORO|ESTRIBILLO|ESTROFA\s*\d*|PUENTE|INTRO|FINAL|ESTROFA)\]\s*$/i;
+
+/**
+ * Descompone un acorde validado en raíz, sufijo y bajo opcional.
+ */
+function parseChordParts(chord) {
+  if (!chord || typeof chord !== 'string') return null;
+  const trimmed = chord.trim();
+  const match = trimmed.match(CHORD_EXACT_REGEX);
+  if (!match) return null;
+  return {
+    root: match[1],
+    suffix: match[2] || '',
+    bass: match[3] || ''
+  };
+}
+
+/**
+ * Indica si una cadena representa un acorde válido (anglosajón o latino, con compuestos y bajo).
+ */
+function isValidChord(chord) {
+  return Boolean(parseChordParts(chord));
+}
+
+function normalizeRootToAnglo(rootStr) {
+  if (!rootStr) return null;
+  const m = String(rootStr).trim().match(/^(Do|Re|Mi|Fa|Sol|La|Si|DO|RE|MI|FA|SOL|LA|SI|[A-G])([b#]?)$/);
+  if (!m) return null;
+  const base = m[1];
+  const acc = m[2] || '';
+  if (base.length === 1) {
+    return { anglo: base + acc, isLatin: false };
+  }
+  const angloBase = LATIN_ROOT_LOWER[base.toLowerCase()];
+  if (!angloBase) return null;
+  return { anglo: angloBase + acc, isLatin: true };
+}
+
+function transposeSingleNote(noteStr, semitones) {
+  const norm = normalizeRootToAnglo(noteStr);
+  if (!norm) return noteStr;
+  if (!semitones) return noteStr;
+
+  const anglo = norm.anglo;
+  let idx = CHROMATIC_SCALE_SHARPS.indexOf(anglo);
+  if (idx === -1) idx = CHROMATIC_SCALE_FLATS.indexOf(anglo);
+  if (idx === -1 && anglo in ENHARMONIC_INDEX) idx = ENHARMONIC_INDEX[anglo];
+  if (idx === -1) return noteStr;
+
+  let newIdx = (idx + semitones) % 12;
+  if (newIdx < 0) newIdx += 12;
+
+  // Si tiene bemoles originalmente o el acorde resultante suele usar bemoles (respetando sostenidos de origen)
+  const useFlats = anglo.includes('b') || (!anglo.includes('#') && ['F', 'Bb', 'Eb', 'Ab'].includes(CHROMATIC_SCALE_FLATS[newIdx]));
+  const transposedAnglo = useFlats ? CHROMATIC_SCALE_FLATS[newIdx] : CHROMATIC_SCALE_SHARPS[newIdx];
+  if (!norm.isLatin) return transposedAnglo;
+  return (ANGLO_TO_LATIN[transposedAnglo[0]] || transposedAnglo[0]) + transposedAnglo.slice(1);
+}
 
 /**
  * Transpone un acorde individual un número de semitonos (positivo o negativo)
  */
 function transposeChord(chord, semitones) {
   if (!chord || semitones === 0) return chord;
-  const match = chord.match(/^([A-G][b#]?)(.*)$/);
-  if (!match) return chord;
+  const parts = parseChordParts(chord);
+  if (!parts) return chord;
 
-  const root = match[1];
-  const suffix = match[2] || '';
-
-  let idx = CHROMATIC_SCALE_SHARPS.indexOf(root);
-  if (idx === -1) idx = CHROMATIC_SCALE_FLATS.indexOf(root);
-  if (idx === -1) return chord;
-
-  let newIdx = (idx + semitones) % 12;
-  if (newIdx < 0) newIdx += 12;
-
-  // Si tiene bemoles originalmente o el acorde resultante suele usar bemoles
-  const useFlats = root.includes('b') || ['F', 'Bb', 'Eb', 'Ab'].includes(CHROMATIC_SCALE_FLATS[newIdx]);
-  const newRoot = useFlats ? CHROMATIC_SCALE_FLATS[newIdx] : CHROMATIC_SCALE_SHARPS[newIdx];
-
-  // Si tiene un bajo invertido (ej. D/F#)
-  if (suffix.includes('/')) {
-    const parts = suffix.split('/');
-    const rest = parts[0];
-    const bass = transposeChord(parts[1], semitones);
-    return `${newRoot}${rest}/${bass}`;
+  const newRoot = transposeSingleNote(parts.root, semitones);
+  if (parts.bass) {
+    const newBass = transposeSingleNote(parts.bass, semitones);
+    return `${newRoot}${parts.suffix}/${newBass}`;
   }
-
-  return `${newRoot}${suffix}`;
+  return `${newRoot}${parts.suffix}`;
 }
 
 /**
  * Convierte un acorde cifrado a notación latina (Do, Re, Mi...) o americana (C, D, E...)
+ * Reemplaza únicamente la nota raíz y la del bajo, sin alterar letras del sufijo (ej. GM7 -> SolM7).
  */
 function formatChordNotation(chord, notation = 'latin') {
   if (!chord) return '';
-  if (notation === 'anglo') return chord;
-  return chord.replace(/([A-G])([b#]?)/g, (m, note, acc) => {
-    return (ANGLO_TO_LATIN[note] || note) + acc;
-  });
+  const parts = parseChordParts(chord);
+  if (!parts) return chord;
+
+  const formatNote = (noteStr) => {
+    const norm = normalizeRootToAnglo(noteStr);
+    if (!norm) return noteStr;
+    if (notation === 'anglo') return norm.anglo;
+    return (ANGLO_TO_LATIN[norm.anglo[0]] || norm.anglo[0]) + norm.anglo.slice(1);
+  };
+
+  const formattedRoot = formatNote(parts.root);
+  const formattedBass = parts.bass ? `/${formatNote(parts.bass)}` : '';
+  return `${formattedRoot}${parts.suffix}${formattedBass}`;
 }
 
 /**
@@ -85,7 +152,7 @@ function transposeText(text, semitones) {
 }
 
 /**
- * Elimina los acordes y encabezados de sección para dejar solo la letra limpia
+ * Elimina los acordes dejando solo la letra limpia (preserva etiquetas como [CORO], [Bis], [x2])
  */
 function stripChords(text) {
   if (!text) return '';
@@ -125,7 +192,7 @@ function parseChordLyrics(lyricsText, semitones = 0, notation = 'latin') {
     }
 
     // Auto-sanar acordes incrustados dentro de palabras (ej. sem[A7]brando -> [A7]sembrando)
-    const normalizedLine = rawLine.replace(/([a-záéíóúñA-ZÁÉÍÓÚÑ]+)\[([A-G][b#]?[^\]]*)\]([a-záéíóúñA-ZÁÉÍÓÚÑ]+)/g, (_, p1, p2, p3) => '[' + p2 + ']' + p1 + p3);
+    const normalizedLine = rawLine.replace(/([a-záéíóúñA-ZÁÉÍÓÚÑ]+)\[([^\]]+)\]([a-záéíóúñA-ZÁÉÍÓÚÑ]+)/g, (full, p1, p2, p3) => (isValidChord(p2) ? `[${p2}]${p1}${p3}` : full));
 
     // Tokenizar la línea en partes (acorde, texto)
     const tokens = [];
@@ -865,6 +932,9 @@ const PastoralSongData = {
   stripChords,
   formatChordNotation,
   parseChordLyrics,
+  parseChordParts,
+  isValidChord,
+  CHORD_REGEX,
   ANGLO_TO_LATIN,
   LATIN_TO_ANGLO
 };
