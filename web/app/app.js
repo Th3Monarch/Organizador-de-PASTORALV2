@@ -250,6 +250,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     state.deletedIds[String(id)] = Date.now();
   }
 
+  let isProcessingRemoteUpdate = false;
+
   function compactChatForStorage() {
     if (!Array.isArray(state.chat)) return;
     state.chat.forEach(msg => {
@@ -267,12 +269,21 @@ document.addEventListener('DOMContentLoaded', async () => {
     try {
       compactChatForStorage();
       const res = await window.pastoral.saveData(state, !isProcessingRemoteUpdate);
-      if (!res.success) {
-        showToast('Error guardando datos: ' + res.error, 'error');
+      if (!res || !res.success) {
+        const errMsg = (res && res.error) ? res.error : 'Error desconocido';
+        if ((res && res.quotaExceeded) || /almacenamiento lleno|quota/i.test(errMsg)) {
+          showToast('⚠️ ' + errMsg, 'error', 6500);
+        } else {
+          showToast('Error guardando datos: ' + errMsg, 'error');
+        }
       }
     } catch (e) {
       console.error('Error persistiendo:', e);
-      showToast('Error al persistir cambios', 'error');
+      if (e && (e.name === 'QuotaExceededError' || e.name === 'NS_ERROR_DOM_QUOTA_REACHED' || e.code === 22 || /quota|almacenamiento lleno/i.test(e.message || ''))) {
+        showToast('⚠️ Almacenamiento lleno: no hay espacio disponible para guardar los cambios. Libera espacio o exporta un respaldo.', 'error', 6500);
+      } else {
+        showToast('Error al persistir cambios', 'error');
+      }
     }
   }
 
@@ -8286,9 +8297,20 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
       console.log('[Cloud Sync] Recibida actualización remota desde otro dispositivo.');
       const merged = window.pastoralFirebase.mergeStates(state, remoteState);
       state = { ...state, ...merged };
-      window.pastoral.saveData(state, false);
-      renderCurrentView();
-      updateTasksBadge();
+      isProcessingRemoteUpdate = true;
+      try {
+        Promise.resolve(window.pastoral.saveData(state, false)).then((res) => {
+          if (res && !res.success) {
+            showToast('⚠️ ' + (res.error || 'Error guardando actualización remota'), 'error', 6500);
+          }
+        }).catch(() => {});
+        renderCurrentView();
+        updateTasksBadge();
+      } finally {
+        setTimeout(() => {
+          isProcessingRemoteUpdate = false;
+        }, 1000);
+      }
       // La sincronización en segundo plano es transparente y silenciosa cuando todo funciona
     });
 

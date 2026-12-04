@@ -13,6 +13,7 @@ const ASSETS_TO_CACHE = [
   './pastoral-projector.js?v=2.6.0',
   './pastoral-batch-import.js?v=2.6.0',
   './pastoral-exports.js?v=2.6.0',
+  './pastoral-idb-store.js?v=2.6.0',
   './pastoral-pwa-adapter.js?v=2.6.0',
   './markdown.js?v=2.6.0',
   './liturgical.js?v=2.6.0',
