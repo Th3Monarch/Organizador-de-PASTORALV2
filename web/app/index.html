@@ -58,6 +58,7 @@
           <div class="cloud-widget-details">
             <span class="cloud-widget-name" id="sidebar-cloud-name">Modo Local</span>
             <span class="cloud-widget-status" id="sidebar-cloud-status">Toca para conectar</span>
+            <span class="cloud-sync-pill is-disconnected" id="sidebar-cloud-sync-badge" title="Última sincronización: Sin sincronizaciones previas">Modo local</span>
           </div>
         </div>
       </div>
@@ -152,6 +153,7 @@
             <path d="M19.35 10.04C18.67 6.59 15.64 4 12 4 9.11 4 6.6 5.64 5.35 8.04 2.34 8.36 0 10.91 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM19 18H6c-2.21 0-4-1.79-4-4 0-2.05 1.53-3.76 3.56-3.97l1.07-.11.5-.95C8.08 7.14 9.94 6 12 6c2.62 0 4.88 1.86 5.39 4.43l.3 1.5 1.53.11c1.56.1 2.78 1.41 2.78 2.96 0 1.65-1.35 3-3 3z"/>
           </svg>
           <span class="cloud-sync-dot dot-disconnected" id="mobile-cloud-dot"></span>
+          <span class="mobile-cloud-sync-badge is-disconnected" id="mobile-cloud-sync-badge">Modo local</span>
         </button>
         <button class="mobile-icon-btn" id="mobile-palette-btn" title="Colores y Paleta">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M12 3c-4.97 0-9 4.03-9 9 0 2.12.74 4.07 1.97 5.61L4.35 19.4c-.39.39-.39 1.02 0 1.41.39.39 1.02.39 1.41 0l1.9-1.9C9.22 19.64 10.57 20 12 20c4.97 0 9-4.03 9-9s-4.03-9-9-9zm0 15c-3.31 0-6-2.69-6-6s2.69-6 6-6 6 2.69 6 6-2.69 6-6 6z"/></svg>
@@ -435,7 +437,7 @@
                 <svg viewBox="0 0 24 24" width="18" height="18"><path d="M19 4h-1V2h-2v2H8V2H6v2H5c-1.11 0-1.99.9-1.99 2L3 20a2 2 0 0 0 2 2h14c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 16H5V10h14v10z"/></svg>
                 Próximos Eventos
               </h3>
-              <button class="btn btn-sm btn-ghost" id="dash-btn-new-event">+ Agendar</button>
+              <button class="btn btn-sm btn-ghost" id="dash-btn-new-event" data-requires-edit="events">+ Agendar</button>
             </div>
             <div class="dash-list" id="dash-events-list">
               <div class="empty-state-micro">No hay eventos próximos registrados</div>
@@ -449,7 +451,7 @@
                 <svg viewBox="0 0 24 24" width="18" height="18"><path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-9 14l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/></svg>
                 Tareas Pendientes
               </h3>
-              <button class="btn btn-sm btn-ghost" id="dash-btn-new-task">+ Añadir</button>
+              <button class="btn btn-sm btn-ghost" id="dash-btn-new-task" data-requires-edit="tasks">+ Añadir</button>
             </div>
             <div class="dash-list" id="dash-tasks-list">
               <div class="empty-state-micro">Sin tareas pendientes de momento</div>
@@ -464,7 +466,7 @@
               <svg viewBox="0 0 24 24" width="18" height="18"><path d="M14 2H6c-1.1 0-1.99.9-1.99 2L4 20c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z"/></svg>
               Últimas Ideas y Notas
             </h3>
-            <button class="btn btn-sm btn-ghost" id="dash-btn-new-note">+ Nueva Nota</button>
+            <button class="btn btn-sm btn-ghost" id="dash-btn-new-note" data-requires-edit="notes">+ Nueva Nota</button>
           </div>
           <div class="dash-notes-horizontal" id="dash-recent-notes">
             <div class="empty-state-micro">No hay notas recientes guardadas</div>
@@ -484,7 +486,7 @@
           <div class="view-header-actions">
             <!-- Plantillas de Notas -->
             <div class="dropdown-container">
-              <button class="btn btn-secondary" id="notes-template-btn">
+              <button class="btn btn-secondary" id="notes-template-btn" data-requires-edit="notes">
                 <svg viewBox="0 0 24 24" width="16" height="16"><path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-5 14H7v-2h7v2zm3-4H7v-2h10v2zm0-4H7V7h10v2z"/></svg>
                 <span>Plantillas</span>
               </button>
@@ -497,7 +499,7 @@
             </div>
 
             <!-- Botón Desde Imagen (Visión IA) -->
-            <button class="btn btn-secondary btn-ai-action" id="notes-from-image-btn" title="Crea una nota transcribiendo una foto o documento con IA">
+            <button class="btn btn-secondary btn-ai-action" id="notes-from-image-btn" data-requires-edit="notes" title="Crea una nota transcribiendo una foto o documento con IA">
               <svg viewBox="0 0 24 24" width="16" height="16"><path d="M21 19V5c0-1.1-.9-2-2-2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2zM8.5 13.5l2.5 3.01L14.5 12l4.5 6H5l3.5-4.5z"/></svg>
               <span>Desde imagen</span>
             </button>
@@ -512,7 +514,7 @@
               <span>CSV</span>
             </button>
 
-            <button class="btn btn-primary" id="btn-create-note">
+            <button class="btn btn-primary" id="btn-create-note" data-requires-edit="notes">
               <svg viewBox="0 0 24 24" width="16" height="16"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>
               <span>Nueva Nota</span>
             </button>
@@ -546,11 +548,11 @@
             <p class="view-desc">Misas, retiros, convivencias y celebraciones del colegio</p>
           </div>
           <div class="view-header-actions">
-            <button class="btn btn-secondary" id="btn-batch-import-events" title="Importar cronograma o lista de fechas con vista previa editable">
+            <button class="btn btn-secondary" id="btn-batch-import-events" data-requires-edit="events" title="Importar cronograma o lista de fechas con vista previa editable">
               <span>📥 Importar Cronograma</span>
             </button>
             <!-- Plantillas de Celebraciones Católicas Escolares -->
-            <button class="btn btn-secondary" id="btn-event-templates" title="Insertar eventos escolares y litúrgicos típicos con checklist y detalles">
+            <button class="btn btn-secondary" id="btn-event-templates" data-requires-edit="events" title="Insertar eventos escolares y litúrgicos típicos con checklist y detalles">
               <svg viewBox="0 0 24 24" width="16" height="16" fill="#f59e0b"><path d="M12 2L15.09 8.26L22 9.27L17 14.14L18.18 21.02L12 17.77L5.82 21.02L7 14.14L2 9.27L8.91 8.26L12 2Z"/></svg>
               <span>Plantillas Escolares</span>
             </button>
@@ -563,7 +565,7 @@
               <svg viewBox="0 0 24 24" width="16" height="16"><path d="M19 8H5c-1.66 0-3 1.34-3 3v6h4v4h12v-4h4v-6c0-1.66-1.34-3-3-3zm-3 11H8v-5h8v5zm3-7c-.55 0-1-.45-1-1s.45-1 1-1 1 .45 1 1-.45 1-1 1zm-1-9H6v4h12V3z"/></svg>
               <span>PDF</span>
             </button>
-            <button class="btn btn-primary" id="btn-create-event">
+            <button class="btn btn-primary" id="btn-create-event" data-requires-edit="events">
               <svg viewBox="0 0 24 24" width="16" height="16"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>
               <span>Nuevo Evento</span>
             </button>
@@ -639,7 +641,7 @@
           </div>
           <div class="drawer-events-list" id="drawer-events-list"></div>
           <div class="drawer-footer">
-            <button class="btn btn-sm btn-primary" id="drawer-add-event-btn">+ Añadir a este día</button>
+            <button class="btn btn-sm btn-primary" id="drawer-add-event-btn" data-requires-edit="events">+ Añadir a este día</button>
           </div>
         </div>
       </section>
@@ -654,7 +656,7 @@
             <p class="view-desc">Gestión y seguimiento de compromisos, compras y preparativos</p>
           </div>
           <div class="view-header-actions">
-            <button class="btn btn-primary" id="btn-create-task">
+            <button class="btn btn-primary" id="btn-create-task" data-requires-edit="tasks">
               <svg viewBox="0 0 24 24" width="16" height="16"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>
               <span>Nueva Tarea</span>
             </button>
@@ -711,7 +713,7 @@
               <svg viewBox="0 0 24 24" width="16" height="16"><path d="M14 2H6c-1.1 0-1.99.9-1.99 2L4 20c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8l-6-6zm-1 9h-2V7h2v4zm0 6h-2v-2h2v2z"/></svg>
               <span>CSV</span>
             </button>
-            <button class="btn btn-primary" id="btn-create-community-item">
+            <button class="btn btn-primary" id="btn-create-community-item" data-requires-edit="groups">
               <svg viewBox="0 0 24 24" width="16" height="16"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>
               <span id="btn-create-community-label">Nuevo Registro</span>
             </button>
@@ -754,15 +756,15 @@
             <p class="view-subtitle">Organiza, redacta con IA e imprime guiones completos para misas, actos litúrgicos y liturgias de la palabra.</p>
           </div>
           <div class="view-actions">
-            <button class="btn btn-secondary" id="btn-liturgical-templates" title="Ver catálogo de plantillas litúrgicas para el colegio">
+            <button class="btn btn-secondary" id="btn-liturgical-templates" data-requires-edit="liturgicalScripts" title="Ver catálogo de plantillas litúrgicas para el colegio">
               <svg viewBox="0 0 24 24" width="16" height="16" fill="#f59e0b"><path d="M12 2L15.09 8.26L22 9.27L17 14.14L18.18 21.02L12 17.77L5.82 21.02L7 14.14L2 9.27L8.91 8.26L12 2Z"/></svg>
               <span>Plantillas</span>
             </button>
-            <button class="btn btn-secondary" id="btn-ai-create-script" title="Crear guión litúrgico con ayuda del Asistente IA">
+            <button class="btn btn-secondary" id="btn-ai-create-script" data-requires-edit="liturgicalScripts" title="Crear guión litúrgico con ayuda del Asistente IA">
               <svg viewBox="0 0 24 24" width="16" height="16" fill="#f59e0b"><path d="M12 2L13.5 5.5L17 7L13.5 8.5L12 12L10.5 8.5L7 7L10.5 5.5L12 2Z"/></svg>
               <span>Crear con IA</span>
             </button>
-            <button class="btn btn-primary" id="btn-new-script">
+            <button class="btn btn-primary" id="btn-new-script" data-requires-edit="liturgicalScripts">
               <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>
               <span>Nuevo Guión</span>
             </button>
@@ -801,11 +803,11 @@
               <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-5 14H7v-2h7v2zm3-4H7v-2h10v2zm0-4H7V7h10v2z"/></svg>
               <span>Armar Lista de Misa</span>
             </button>
-            <button class="btn btn-secondary" id="btn-reset-default-songs" title="Restaurar el cancionero oficial con secciones y acordes corregidos">
+            <button class="btn btn-secondary" id="btn-reset-default-songs" data-requires-edit="songs" title="Restaurar el cancionero oficial con secciones y acordes corregidos">
               <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M17.65 6.35C16.2 4.9 14.21 4 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08c-.82 2.33-3.04 4-5.65 4-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>
               <span>Restaurar Catálogo</span>
             </button>
-            <button class="btn btn-primary" id="btn-new-song">
+            <button class="btn btn-primary" id="btn-new-song" data-requires-edit="songs">
               <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>
               <span>Nueva Canción</span>
             </button>
@@ -1325,7 +1327,7 @@
               <div class="btn-group">
                 <button class="btn btn-sm btn-secondary" id="btn-create-backup-now">+ Crear copia ahora</button>
                 <button class="btn btn-sm btn-secondary" id="btn-export-backup-file">Exportar archivo...</button>
-                <button class="btn btn-sm btn-secondary" id="btn-import-backup-file">Importar archivo...</button>
+                <button class="btn btn-sm btn-secondary" id="btn-import-backup-file" data-requires-edit="meta">Importar archivo...</button>
                 <button class="btn btn-sm btn-ghost" id="btn-open-data-folder">Abrir carpeta de datos</button>
               </div>
             </div>
@@ -1346,11 +1348,22 @@
             </div>
           </div>
 
+          <!-- Tarjeta: Diagnóstico del Sistema -->
+          <div class="settings-card" id="settings-card-diagnostics">
+            <div class="card-header-flex">
+              <div>
+                <h3 class="settings-card-title">Diagnóstico del Sistema</h3>
+                <p class="settings-card-desc">Descarga un reporte técnico en JSON con estado de caché, almacenamiento, conteos y registro de errores (sin contenido personal ni claves).</p>
+              </div>
+              <button type="button" class="btn btn-sm btn-secondary" id="btn-export-diagnostics">Exportar diagnóstico</button>
+            </div>
+          </div>
+
           <!-- Tarjeta: Zona de Peligro -->
           <div class="settings-card card-danger">
             <h3 class="settings-card-title text-danger">Zona de Peligro</h3>
             <p class="settings-card-desc">Si deseas reiniciar la aplicación por completo, puedes restablecer todos los registros.</p>
-            <button class="btn btn-danger btn-sm" id="btn-wipe-data">Borrar todos los datos y reiniciar</button>
+            <button class="btn btn-danger btn-sm" id="btn-wipe-data" data-requires-edit="meta">Borrar todos los datos y reiniciar</button>
           </div>
 
           <!-- Tarjeta: Acerca de la Aplicación -->
@@ -1643,7 +1656,7 @@
       </div>
       <div class="modal-footer">
         <button class="btn btn-secondary" id="song-editor-cancel-btn">Cancelar</button>
-        <button class="btn btn-primary" id="song-editor-save-btn">Guardar Canción</button>
+        <button class="btn btn-primary" id="song-editor-save-btn" data-requires-edit="songs">Guardar Canción</button>
       </div>
     </div>
   </div>
@@ -1878,7 +1891,7 @@
       </div>
       <div class="modal-footer">
         <button class="btn btn-secondary" id="script-editor-cancel-btn">Cancelar</button>
-        <button class="btn btn-primary" id="script-editor-save-btn">Guardar Guión</button>
+        <button class="btn btn-primary" id="script-editor-save-btn" data-requires-edit="liturgicalScripts">Guardar Guión</button>
       </div>
     </div>
   </div>
@@ -1998,14 +2011,14 @@
             <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M19 8H5c-1.66 0-3 1.34-3 3v6h4v4h12v-4h4v-6c0-1.66-1.34-3-3-3zm-3 11H8v-5h8v5zm3-7c-.55 0-1-.45-1-1s.45-1 1-1 1 .45 1 1-.45 1-1 1zm-1-9H6v4h12V3z"/></svg>
             <span>Imprimir / PDF</span>
           </button>
-          <button class="btn btn-ghost btn-sm text-danger" id="btn-viewer-delete-note" title="Eliminar nota">
+          <button class="btn btn-ghost btn-sm text-danger" id="btn-viewer-delete-note" data-requires-edit="notes" title="Eliminar nota">
             <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
             <span>Eliminar</span>
           </button>
         </div>
         <div class="note-viewer-right-actions">
           <button class="btn btn-secondary" id="btn-viewer-close">Cerrar</button>
-          <button class="btn btn-primary" id="btn-viewer-edit-note">
+          <button class="btn btn-primary" id="btn-viewer-edit-note" data-requires-edit="notes">
             <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04c.39-.39.39-1.02 0-1.41l-2.34-2.34c-.39-.39-1.02-.39-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>
             <span>Editar Nota</span>
           </button>
@@ -2090,7 +2103,7 @@
       </div>
       <div class="modal-footer">
         <button class="btn btn-secondary" id="note-editor-cancel-btn">Cancelar</button>
-        <button class="btn btn-primary" id="note-editor-save-btn">Guardar Nota</button>
+        <button class="btn btn-primary" id="note-editor-save-btn" data-requires-edit="notes">Guardar Nota</button>
       </div>
     </div>
   </div>
@@ -2208,6 +2221,7 @@
   <script src="liturgical-templates.js?v=2.6.0"></script>
   <script src="liturgical.js?v=2.6.0"></script>
   <script src="markdown.js?v=2.6.0"></script>
+  <script src="pastoral-logger.js?v=2.6.0"></script>
   <script src="pastoral-firebase.js?v=2.6.0"></script>
   <script src="pastoral-undo.js?v=2.6.0"></script>
   <script src="pastoral-projector.js?v=2.6.0"></script>

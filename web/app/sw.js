@@ -15,6 +15,7 @@ const ASSETS_TO_CACHE = [
   './pastoral-exports.js?v=2.6.0',
   './pastoral-pwa-adapter.js?v=2.6.0',
   './markdown.js?v=2.6.0',
+  './pastoral-logger.js?v=2.6.0',
   './liturgical.js?v=2.6.0',
   './song-data.js?v=2.6.0',
   './liturgical-templates.js?v=2.6.0',

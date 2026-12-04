@@ -7386,3 +7386,116 @@ body.theme-dark .btn-google-login:hover {
     margin-top: 3px;
   }
 }
+
+/* === opsui === */
+.cloud-sync-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 3px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  width: fit-content;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border: 1px solid transparent;
+}
+
+.cloud-sync-btn {
+  width: auto !important;
+  min-width: 36px;
+  padding: 0 8px !important;
+  gap: 5px;
+}
+
+.mobile-cloud-sync-badge {
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 999px;
+  max-width: 118px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.2;
+}
+
+.cloud-sync-pill.is-synced,
+.mobile-cloud-sync-badge.is-synced {
+  background: rgba(16, 185, 129, 0.14);
+  color: #059669;
+  border-color: rgba(16, 185, 129, 0.3);
+}
+
+.cloud-sync-pill.is-syncing,
+.mobile-cloud-sync-badge.is-syncing,
+.cloud-sync-pill.is-pending,
+.mobile-cloud-sync-badge.is-pending {
+  background: rgba(59, 130, 246, 0.14);
+  color: #2563eb;
+  border-color: rgba(59, 130, 246, 0.3);
+}
+
+.cloud-sync-pill.is-offline,
+.mobile-cloud-sync-badge.is-offline {
+  background: rgba(245, 158, 11, 0.16);
+  color: #b45309;
+  border-color: rgba(245, 158, 11, 0.35);
+}
+
+.cloud-sync-pill.is-disconnected,
+.mobile-cloud-sync-badge.is-disconnected {
+  background: rgba(148, 163, 184, 0.15);
+  color: var(--text-muted);
+  border-color: rgba(148, 163, 184, 0.28);
+}
+
+.cloud-sync-pill.is-error,
+.mobile-cloud-sync-badge.is-error {
+  background: rgba(239, 68, 68, 0.14);
+  color: #dc2626;
+  border-color: rgba(239, 68, 68, 0.3);
+}
+
+body.theme-dark .cloud-sync-pill.is-synced,
+body.theme-dark .mobile-cloud-sync-badge.is-synced {
+  color: #34d399;
+}
+
+body.theme-dark .cloud-sync-pill.is-syncing,
+body.theme-dark .mobile-cloud-sync-badge.is-syncing,
+body.theme-dark .cloud-sync-pill.is-pending,
+body.theme-dark .mobile-cloud-sync-badge.is-pending {
+  color: #60a5fa;
+}
+
+body.theme-dark .cloud-sync-pill.is-offline,
+body.theme-dark .mobile-cloud-sync-badge.is-offline {
+  color: #fbbf24;
+}
+
+body.theme-dark .cloud-sync-pill.is-error,
+body.theme-dark .mobile-cloud-sync-badge.is-error {
+  color: #f87171;
+}
+
+/* RBAC visual por rol de workspace */
+body[data-ws-role="coro"] [data-requires-edit="notes"],
+body[data-ws-role="coro"] [data-requires-edit="events"],
+body[data-ws-role="coro"] [data-requires-edit="tasks"],
+body[data-ws-role="coro"] [data-requires-edit="groups"],
+body[data-ws-role="coro"] [data-requires-edit="persons"],
+body[data-ws-role="coro"] [data-requires-edit="meta"],
+body[data-ws-role="catequista"] [data-requires-edit="songs"],
+body[data-ws-role="catequista"] [data-requires-edit="liturgicalScripts"],
+body[data-ws-role="catequista"] [data-requires-edit="meta"],
+[data-requires-edit].rbac-disabled,
+[data-requires-edit][aria-disabled="true"] {
+  opacity: 0.45 !important;
+  cursor: not-allowed !important;
+  filter: grayscale(0.35);
+}
