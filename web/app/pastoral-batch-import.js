@@ -174,15 +174,20 @@
     const backdrop = document.createElement('div');
     backdrop.id = 'pastoral-batch-preview-modal';
     backdrop.className = 'modal-backdrop';
+    if (typeof backdrop.setAttribute === 'function') {
+      backdrop.setAttribute('role', 'dialog');
+      backdrop.setAttribute('aria-modal', 'true');
+      backdrop.setAttribute('aria-labelledby', 'batch-preview-title');
+    }
     backdrop.style.display = 'flex';
     backdrop.innerHTML = `
       <div class="modal-window modal-xl batch-preview-window">
         <div class="modal-header">
           <div>
-            <h3 class="modal-title">📅 Importar Cronograma &mdash; Vista Previa Interactiva</h3>
+            <h3 class="modal-title" id="batch-preview-title">📅 Importar Cronograma &mdash; Vista Previa Interactiva</h3>
             <small class="batch-source-label" id="batch-preview-subtitle">${escapeHtml(sourceLabel)}</small>
           </div>
-          <button type="button" class="btn btn-icon btn-sm" id="batch-preview-close-btn">&times;</button>
+          <button type="button" class="btn btn-icon btn-sm" id="batch-preview-close-btn" aria-label="Cerrar">&times;</button>
         </div>
 
         <div class="modal-body">
@@ -278,16 +283,16 @@
 
       tbody.innerHTML = rows.map((r, idx) => `
         <tr class="${r.duplicate ? 'is-duplicate' : ''}" data-idx="${idx}">
-          <td><input type="checkbox" class="batch-row-chk" ${r.selected ? 'checked' : ''}></td>
-          <td><input type="date" class="batch-input batch-input-date" value="${escapeHtml(r.date)}"></td>
-          <td><input type="text" class="batch-input batch-input-time" value="${escapeHtml(r.time)}" placeholder="HH:MM"></td>
-          <td><input type="text" class="batch-input batch-input-title" value="${escapeHtml(r.title)}" placeholder="Título del evento"></td>
+          <td><input type="checkbox" class="batch-row-chk" aria-label="Seleccionar evento fila ${idx + 1}" ${r.selected ? 'checked' : ''}></td>
+          <td><input type="date" class="batch-input batch-input-date" aria-label="Fecha fila ${idx + 1}" value="${escapeHtml(r.date)}"></td>
+          <td><input type="text" class="batch-input batch-input-time" aria-label="Hora fila ${idx + 1}" value="${escapeHtml(r.time)}" placeholder="HH:MM"></td>
+          <td><input type="text" class="batch-input batch-input-title" aria-label="Título fila ${idx + 1}" value="${escapeHtml(r.title)}" placeholder="Título del evento"></td>
           <td>
-            <select class="batch-input batch-input-cat">
+            <select class="batch-input batch-input-cat" aria-label="Categoría fila ${idx + 1}">
               ${CATEGORIES.map(c => `<option value="${c}" ${r.category === c ? 'selected' : ''}>${c}</option>`).join('')}
             </select>
           </td>
-          <td><input type="text" class="batch-input batch-input-loc" value="${escapeHtml(r.location)}" placeholder="Lugar"></td>
+          <td><input type="text" class="batch-input batch-input-loc" aria-label="Lugar fila ${idx + 1}" value="${escapeHtml(r.location)}" placeholder="Lugar"></td>
           <td>
             ${r.duplicate
               ? '<span class="batch-badge dup">⚠️ Duplicado</span>'
@@ -320,9 +325,22 @@
       updateSummary();
     }
 
+    function onBatchKeyDown(e) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closeModal();
+      }
+    }
+
     function closeModal() {
+      document.removeEventListener('keydown', onBatchKeyDown);
       backdrop.remove();
     }
+
+    document.addEventListener('keydown', onBatchKeyDown);
+    backdrop.addEventListener('click', (e) => {
+      if (e.target === backdrop) closeModal();
+    });
 
     backdrop.querySelector('#batch-preview-close-btn')?.addEventListener('click', closeModal);
     backdrop.querySelector('#batch-preview-cancel-btn')?.addEventListener('click', closeModal);

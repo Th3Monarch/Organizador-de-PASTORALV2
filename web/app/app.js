@@ -98,6 +98,21 @@ document.addEventListener('DOMContentLoaded', async () => {
   let isGeneratingChat = false;
   let currentStreamAccumulatedText = '';
   let currentStreamStatusText = 'Pensando...';
+
+  function makeKeyboardClickable(el, handler) {
+    if (!el || el.dataset.a11yBound === '1') return;
+    el.dataset.a11yBound = '1';
+    if (!el.hasAttribute('tabindex')) el.setAttribute('tabindex', '0');
+    if (!el.hasAttribute('role')) el.setAttribute('role', 'button');
+    el.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        if (e.target !== el && ['BUTTON', 'INPUT', 'SELECT', 'TEXTAREA', 'A'].includes(e.target.tagName)) return;
+        e.preventDefault();
+        if (typeof handler === 'function') handler(e);
+        else el.click();
+      }
+    });
+  }
   let omnisearchIndex = 0;
   let omnisearchFilteredResults = [];
   let availableModelsCache = [];
@@ -682,7 +697,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       grid.innerHTML = APP_COLOR_PALETTES.map(p => {
         const isActive = currentPalette === p.id;
         return `
-          <div class="palette-card-option ${isActive ? 'active' : ''}" data-palette-id="${p.id}">
+          <div class="palette-card-option ${isActive ? 'active' : ''}" data-palette-id="${p.id}" role="button" tabindex="0" aria-pressed="${isActive ? 'true' : 'false'}">
             <div class="palette-dual-swatch">
               <div class="swatch-pastel" style="background:${p.previewLight};" title="Tono Pastel en Modo Claro">☀️ Pastel</div>
               <div class="swatch-bold" style="background:${p.previewDark};" title="Tono Fuerte en Modo Oscuro">🌙 Fuerte</div>
@@ -709,6 +724,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           const chosen = APP_COLOR_PALETTES.find(x => x.id === palId);
           if (chosen) showToast(`Paleta "${chosen.name}" activada`, 'info');
         });
+        makeKeyboardClickable(card);
       });
     }
 
@@ -828,6 +844,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       const target = card.dataset.goto;
       if (target) switchView(target);
     });
+    makeKeyboardClickable(card);
   });
 
   function switchView(viewName) {
@@ -1057,7 +1074,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         tasksList.innerHTML = pending.map(t => `
           <div class="dash-list-item">
             <div style="display:flex; align-items:center; gap:8px;">
-              <input type="checkbox" class="task-checkbox" data-task-id="${t.id}">
+              <input type="checkbox" class="task-checkbox" data-task-id="${t.id}" aria-label="Completar tarea: ${escapeHtml(t.title)}">
               <span>${escapeHtml(t.title)}</span>
             </div>
             <div style="display:flex; align-items:center; gap:8px;">
@@ -1085,7 +1102,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         notesContainer.innerHTML = '<div class="empty-state-micro">Sin notas registradas aún</div>';
       } else {
         notesContainer.innerHTML = recent.map(n => `
-          <div class="note-card" style="padding:14px; cursor:pointer;" data-open-note="${n.id}">
+          <div class="note-card" style="padding:14px; cursor:pointer;" data-open-note="${n.id}" role="button" tabindex="0">
             <div class="note-card-header">
               <h4 class="note-title" style="font-size:0.95rem;">${escapeHtml(n.title)}</h4>
             </div>
@@ -1103,6 +1120,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             const note = state.notes.find(x => x.id === id);
             if (note) openNoteViewerModal(note);
           });
+          makeKeyboardClickable(el);
         });
       }
     }
@@ -1419,12 +1437,14 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   // Click en el retrato o en el botón para ver imagen ampliada
-  document.getElementById('saint-image-container')?.addEventListener('click', () => {
+  const saintImgContainer = document.getElementById('saint-image-container');
+  saintImgContainer?.addEventListener('click', () => {
     const saint = state.saintOfTheDay;
     if (saint && saint.imageUrl) {
       showSaintImageModal(saint);
     }
   });
+  makeKeyboardClickable(saintImgContainer);
 
   document.getElementById('btn-view-saint-image')?.addEventListener('click', () => {
     const saint = state.saintOfTheDay;
@@ -1948,12 +1968,12 @@ document.addEventListener('DOMContentLoaded', async () => {
       return `
         <div class="note-card" data-note-id="${note.id}">
           <div class="note-card-header">
-            <h3 class="note-title">${escapeHtml(note.title)}</h3>
+            <h3 class="note-title" role="button" tabindex="0">${escapeHtml(note.title)}</h3>
             <div class="note-actions">
-              <button class="btn btn-icon btn-ghost btn-sm edit-note-btn" title="Editar">
+              <button class="btn btn-icon btn-ghost btn-sm edit-note-btn" aria-label="Editar nota ${escapeHtml(note.title)}" title="Editar">
                 <svg viewBox="0 0 24 24" width="16" height="16"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04c.39-.39.39-1.02 0-1.41l-2.34-2.34c-.39-.39-1.02-.39-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>
               </button>
-              <button class="btn btn-icon btn-ghost btn-sm delete-note-btn" title="Eliminar">
+              <button class="btn btn-icon btn-ghost btn-sm delete-note-btn" aria-label="Eliminar nota ${escapeHtml(note.title)}" title="Eliminar">
                 <svg viewBox="0 0 24 24" width="16" height="16"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
               </button>
             </div>
@@ -2010,12 +2030,17 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
 
     container.querySelectorAll('.note-card').forEach(card => {
-      card.addEventListener('click', (e) => {
-        if (e.target.closest('.edit-note-btn') || e.target.closest('.delete-note-btn')) return;
+      const openCardNote = () => {
         const id = card.dataset.noteId;
         const note = state.notes.find(n => String(n.id) === String(id));
         if (note) openNoteViewerModal(note);
+      };
+      card.addEventListener('click', (e) => {
+        if (e.target.closest('.edit-note-btn') || e.target.closest('.delete-note-btn')) return;
+        openCardNote();
       });
+      const titleBtn = card.querySelector('.note-title');
+      makeKeyboardClickable(titleBtn, openCardNote);
     });
   }
 
@@ -2629,6 +2654,7 @@ Encargado de Pastoral                Representante de Profesores`,
     });
 
     dropZone.addEventListener('click', () => fileInput.click());
+    makeKeyboardClickable(dropZone);
 
     fileInput.addEventListener('change', (e) => {
       if (e.target.files && e.target.files[0]) {
@@ -2853,12 +2879,16 @@ Encargado de Pastoral                Representante de Profesores`,
         </div>
       `;
 
+      cell.setAttribute('role', 'button');
+      cell.setAttribute('tabindex', '0');
+      cell.title = `Día ${day}, ${dayEvents.length} evento(s)`;
       cell.addEventListener('click', () => {
         selectedDateStr = dateStr;
         document.querySelectorAll('.cal-day-cell').forEach(c => c.classList.remove('selected'));
         cell.classList.add('selected');
         openDayDetailDrawer(dateStr, dayEvents, litInfo);
       });
+      makeKeyboardClickable(cell);
 
       grid.appendChild(cell);
     }
@@ -3544,9 +3574,9 @@ Encargado de Pastoral                Representante de Profesores`,
       row.className = 'checklist-builder-item';
       row.dataset.id = rowId;
       row.innerHTML = `
-        <input type="checkbox" class="chk-done-input" ${item.done ? 'checked' : ''} title="Marcar como completada">
-        <input type="text" class="chk-text-input" value="${escapeHtml(item.text)}" placeholder="Tarea o preparativo pastoral...">
-        <button type="button" class="btn btn-icon btn-sm btn-ghost btn-del-row" title="Quitar tarea">&times;</button>
+        <input type="checkbox" class="chk-done-input" ${item.done ? 'checked' : ''} aria-label="Marcar preparativo como completado" title="Marcar como completada">
+        <input type="text" class="chk-text-input" value="${escapeHtml(item.text)}" aria-label="Descripción del preparativo" placeholder="Tarea o preparativo pastoral...">
+        <button type="button" class="btn btn-icon btn-sm btn-ghost btn-del-row" aria-label="Quitar preparativo" title="Quitar tarea">&times;</button>
       `;
       row.querySelector('.btn-del-row').addEventListener('click', () => row.remove());
       rowsContainer.appendChild(row);
@@ -3939,7 +3969,7 @@ Encargado de Pastoral                Representante de Profesores`,
       return `
         <div class="task-item ${t.done ? 'completed' : ''}" data-task-id="${t.id}">
           <div class="task-checkbox-wrap">
-            <input type="checkbox" class="task-checkbox" ${t.done ? 'checked' : ''}>
+            <input type="checkbox" class="task-checkbox" aria-label="Completar tarea: ${escapeHtml(t.title)}" ${t.done ? 'checked' : ''}>
           </div>
           <div class="task-content">
             <div class="task-title">${escapeHtml(t.title)}</div>
@@ -3950,10 +3980,10 @@ Encargado de Pastoral                Representante de Profesores`,
             </div>
           </div>
           <div class="task-actions">
-            <button class="btn btn-icon btn-ghost btn-sm edit-task-btn" title="Editar">
+            <button class="btn btn-icon btn-ghost btn-sm edit-task-btn" aria-label="Editar tarea ${escapeHtml(t.title)}" title="Editar">
               <svg viewBox="0 0 24 24" width="16" height="16"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04c.39-.39.39-1.02 0-1.41l-2.34-2.34c-.39-.39-1.02-.39-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>
             </button>
-            <button class="btn btn-icon btn-ghost btn-sm delete-task-btn" title="Eliminar">
+            <button class="btn btn-icon btn-ghost btn-sm delete-task-btn" aria-label="Eliminar tarea ${escapeHtml(t.title)}" title="Eliminar">
               <svg viewBox="0 0 24 24" width="16" height="16"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
             </button>
           </div>
@@ -4173,10 +4203,10 @@ Encargado de Pastoral                Representante de Profesores`,
         <div class="community-card-header">
           <h4 class="community-name">${escapeHtml(g.name)}</h4>
           <div style="display:flex; gap:4px;">
-            <button class="btn btn-icon btn-ghost btn-sm edit-group-btn" title="Editar">
+            <button class="btn btn-icon btn-ghost btn-sm edit-group-btn" aria-label="Editar grupo ${escapeHtml(g.name)}" title="Editar">
               <svg viewBox="0 0 24 24" width="16" height="16"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04c.39-.39.39-1.02 0-1.41l-2.34-2.34c-.39-.39-1.02-.39-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>
             </button>
-            <button class="btn btn-icon btn-ghost btn-sm delete-group-btn" title="Eliminar">
+            <button class="btn btn-icon btn-ghost btn-sm delete-group-btn" aria-label="Eliminar grupo ${escapeHtml(g.name)}" title="Eliminar">
               <svg viewBox="0 0 24 24" width="16" height="16"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
             </button>
           </div>
@@ -4250,10 +4280,10 @@ Encargado de Pastoral                Representante de Profesores`,
         <div class="community-card-header">
           <h4 class="community-name">${escapeHtml(p.name)}</h4>
           <div style="display:flex; gap:4px;">
-            <button class="btn btn-icon btn-ghost btn-sm edit-person-btn" title="Editar">
+            <button class="btn btn-icon btn-ghost btn-sm edit-person-btn" aria-label="Editar persona ${escapeHtml(p.name)}" title="Editar">
               <svg viewBox="0 0 24 24" width="16" height="16"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04c.39-.39.39-1.02 0-1.41l-2.34-2.34c-.39-.39-1.02-.39-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>
             </button>
-            <button class="btn btn-icon btn-ghost btn-sm delete-person-btn" title="Eliminar">
+            <button class="btn btn-icon btn-ghost btn-sm delete-person-btn" aria-label="Eliminar persona ${escapeHtml(p.name)}" title="Eliminar">
               <svg viewBox="0 0 24 24" width="16" height="16"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
             </button>
           </div>
@@ -4592,7 +4622,7 @@ Encargado de Pastoral                Representante de Profesores`,
               <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/></svg>
               <span>Copiar</span>
             </button>
-            <button class="btn btn-sm btn-ghost btn-delete-script text-danger" data-id="${s.id}" title="Eliminar guión">
+            <button class="btn btn-sm btn-ghost btn-delete-script text-danger" data-id="${s.id}" aria-label="Eliminar guión ${escapeHtml(s.title)}" title="Eliminar guión">
               <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
             </button>
           </div>
@@ -4750,9 +4780,9 @@ Encargado de Pastoral                Representante de Profesores`,
 
     container.innerHTML = petitions.map((p, idx) => `
       <div class="petition-item-row" data-index="${idx}">
-        <input type="text" class="petition-intent-input form-control" style="flex:2;" value="${escapeHtml(p.intention || '')}" placeholder="Intención...">
-        <input type="text" class="petition-resp-input form-control" style="flex:1;" value="${escapeHtml(p.response || 'Te lo pedimos, Señor.')}" placeholder="Respuesta...">
-        <button type="button" class="btn btn-icon btn-sm text-danger btn-remove-pet">&times;</button>
+        <input type="text" class="petition-intent-input form-control" style="flex:2;" value="${escapeHtml(p.intention || '')}" aria-label="Intención ${idx + 1}" placeholder="Intención...">
+        <input type="text" class="petition-resp-input form-control" style="flex:1;" value="${escapeHtml(p.response || 'Te lo pedimos, Señor.')}" aria-label="Respuesta ${idx + 1}" placeholder="Respuesta...">
+        <button type="button" class="btn btn-icon btn-sm text-danger btn-remove-pet" aria-label="Quitar petición ${idx + 1}">&times;</button>
       </div>
     `).join('');
 
@@ -4769,9 +4799,9 @@ Encargado de Pastoral                Representante de Profesores`,
     const div = document.createElement('div');
     div.className = 'petition-item-row';
     div.innerHTML = `
-      <input type="text" class="petition-intent-input form-control" style="flex:2;" placeholder="Intención...">
-      <input type="text" class="petition-resp-input form-control" style="flex:1;" value="Te lo pedimos, Señor." placeholder="Respuesta...">
-      <button type="button" class="btn btn-icon btn-sm text-danger btn-remove-pet">&times;</button>
+      <input type="text" class="petition-intent-input form-control" style="flex:2;" aria-label="Intención de petición" placeholder="Intención...">
+      <input type="text" class="petition-resp-input form-control" style="flex:1;" value="Te lo pedimos, Señor." aria-label="Respuesta de petición" placeholder="Respuesta...">
+      <button type="button" class="btn btn-icon btn-sm text-danger btn-remove-pet" aria-label="Quitar petición">&times;</button>
     `;
     div.querySelector('.btn-remove-pet').addEventListener('click', () => div.remove());
     container.appendChild(div);
@@ -4790,9 +4820,9 @@ Encargado de Pastoral                Representante de Profesores`,
 
     container.innerHTML = offerings.map((o, idx) => `
       <div class="offering-item-row" data-index="${idx}">
-        <input type="text" class="offering-item-input form-control" style="flex:1;" value="${escapeHtml(o.item || '')}" placeholder="Signo u ofrenda...">
-        <input type="text" class="offering-mean-input form-control" style="flex:2;" value="${escapeHtml(o.meaning || '')}" placeholder="Significado escolar/pastoral...">
-        <button type="button" class="btn btn-icon btn-sm text-danger btn-remove-off">&times;</button>
+        <input type="text" class="offering-item-input form-control" style="flex:1;" value="${escapeHtml(o.item || '')}" aria-label="Signo u ofrenda ${idx + 1}" placeholder="Signo u ofrenda...">
+        <input type="text" class="offering-mean-input form-control" style="flex:2;" value="${escapeHtml(o.meaning || '')}" aria-label="Significado de ofrenda ${idx + 1}" placeholder="Significado escolar/pastoral...">
+        <button type="button" class="btn btn-icon btn-sm text-danger btn-remove-off" aria-label="Quitar ofrenda ${idx + 1}">&times;</button>
       </div>
     `).join('');
 
@@ -4809,9 +4839,9 @@ Encargado de Pastoral                Representante de Profesores`,
     const div = document.createElement('div');
     div.className = 'offering-item-row';
     div.innerHTML = `
-      <input type="text" class="offering-item-input form-control" style="flex:1;" placeholder="Signo u ofrenda...">
-      <input type="text" class="offering-mean-input form-control" style="flex:2;" placeholder="Significado escolar/pastoral...">
-      <button type="button" class="btn btn-icon btn-sm text-danger btn-remove-off">&times;</button>
+      <input type="text" class="offering-item-input form-control" style="flex:1;" aria-label="Signo u ofrenda" placeholder="Signo u ofrenda...">
+      <input type="text" class="offering-mean-input form-control" style="flex:2;" aria-label="Significado de ofrenda" placeholder="Significado escolar/pastoral...">
+      <button type="button" class="btn btn-icon btn-sm text-danger btn-remove-off" aria-label="Quitar ofrenda">&times;</button>
     `;
     div.querySelector('.btn-remove-off').addEventListener('click', () => div.remove());
     container.appendChild(div);
@@ -5488,7 +5518,7 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
         const keyDisplay = formatChordNotationLocal(s.key || 'C', songNotation);
 
         return `
-          <div class="song-card-item ${isActive ? 'active' : ''}" data-id="${s.id}">
+          <div class="song-card-item ${isActive ? 'active' : ''}" data-id="${s.id}" role="button" tabindex="0" aria-pressed="${isActive ? 'true' : 'false'}">
             <div style="flex:1; min-width:0;">
               <div class="song-card-title">${escapeHtml(s.title)}</div>
               <div class="song-card-author">${escapeHtml(s.author || 'Tradicional Católico')}</div>
@@ -5511,6 +5541,7 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
           lastCapoSongKey = getSongCapoSessionKey(clickedSong);
           renderSongbookView();
         });
+        makeKeyboardClickable(item);
       });
     }
 
@@ -5629,10 +5660,10 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
             <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M19 8H5c-1.66 0-3 1.34-3 3v6h4v4h12v-4h4v-6c0-1.66-1.34-3-3-3zm-3 11H8v-5h8v5zm3-7c-.55 0-1-.45-1-1s.45-1 1-1 1 .45 1 1-.45 1-1 1zm-1-9H6v4h12V3z"/></svg>
             <span>Imprimir</span>
           </button>
-          <button class="btn btn-sm btn-ghost" id="btn-copy-active-song" title="Copiar letra al portapapeles">
+          <button class="btn btn-sm btn-ghost" id="btn-copy-active-song" aria-label="Copiar letra al portapapeles" title="Copiar letra al portapapeles">
             <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/></svg>
           </button>
-          <button class="btn btn-sm btn-ghost text-danger" id="btn-delete-active-song" title="Eliminar canto del catálogo">
+          <button class="btn btn-sm btn-ghost text-danger" id="btn-delete-active-song" aria-label="Eliminar canto del catálogo" title="Eliminar canto del catálogo">
             <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
           </button>
         </div>
@@ -5662,7 +5693,7 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
             <option value="6"${safeCapo === 6 ? ' selected' : ''}>Cejilla 6</option>
             <option value="7"${safeCapo === 7 ? ' selected' : ''}>Cejilla 7</option>
           </select>
-          <button class="btn btn-sm btn-ghost" id="btn-save-song-capo" title="Guardar cejilla en este canto">💾</button>
+          <button class="btn btn-sm btn-ghost" id="btn-save-song-capo" aria-label="Guardar cejilla en este canto" title="Guardar cejilla en este canto">💾</button>
         </div>
 
         <!-- Grupo 2: Sistema de Notación -->
@@ -5694,7 +5725,7 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
       ${chordsPaletteHtml}
 
       <!-- Contenedor con la hoja del canto -->
-      <div class="song-sheet-viewer" style="font-size: ${songFontSize}px;">
+      <div class="song-sheet-viewer" tabindex="0" aria-label="Letra y acordes del canto" style="font-size: ${songFontSize}px;">
         ${lyricsHtml}
       </div>
     `;
@@ -6027,6 +6058,12 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
 
   document.getElementById('btn-open-mass-repertoire')?.addEventListener('click', () => {
     openMassRepertoireModal();
+  });
+
+  document.getElementById('mass-repertoire-modal')?.addEventListener('click', (e) => {
+    if (e.target.id === 'mass-repertoire-modal') {
+      e.currentTarget.style.display = 'none';
+    }
   });
 
   document.getElementById('repertoire-modal-close-btn')?.addEventListener('click', () => {
@@ -8019,6 +8056,166 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
 
   quickSearchBtn?.addEventListener('click', openOmnisearch);
 
+  // ========================================================
+  // GESTOR DE ACCESIBILIDAD PARA MODALES (FOCUS TRAP & ESC)
+  // ========================================================
+
+  const MODAL_A11Y_SELECTOR = '.modal-backdrop, #pastoral-projector-overlay, #cal-day-drawer';
+  const openModalStack = [];
+  let lastOutsideModalFocus = null;
+
+  function isModalElementVisible(el) {
+    if (!el || !el.isConnected) return false;
+    if (el.id === 'pastoral-projector-overlay') return true;
+    if (el.style.display === 'none') return false;
+    const inlineDisp = el.style.display;
+    if (inlineDisp && inlineDisp !== 'none') return true;
+    return getComputedStyle(el).display !== 'none';
+  }
+
+  function getModalFocusables(modal) {
+    if (!modal) return [];
+    const candidates = modal.querySelectorAll(
+      'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])'
+    );
+    return Array.from(candidates).filter((el) => {
+      if (el.closest('[hidden]')) return false;
+      const style = getComputedStyle(el);
+      if (style.display === 'none' || style.visibility === 'hidden') return false;
+      if (el.offsetParent === null && style.position !== 'fixed' && el.getClientRects().length === 0) return false;
+      const closedDetails = el.closest('details:not([open])');
+      if (closedDetails && !el.closest('summary')) return false;
+      return true;
+    });
+  }
+
+  function focusModalInitial(modal) {
+    if (!modal || !isModalElementVisible(modal)) return;
+    if (modal.contains(document.activeElement) && document.activeElement !== modal) return;
+    const focusables = getModalFocusables(modal);
+    if (focusables.length > 0) {
+      focusables[0].focus();
+    } else {
+      if (!modal.hasAttribute('tabindex')) modal.setAttribute('tabindex', '-1');
+      modal.focus();
+    }
+  }
+
+  function closeModalElement(modal) {
+    if (!modal) return;
+    if (modal.id === 'omnisearch-modal') {
+      closeOmnisearch();
+    } else if (modal.id === 'generic-modal') {
+      closeGenericModal();
+    } else if (modal.id === 'note-viewer-modal' && typeof closeNoteViewerModal === 'function') {
+      closeNoteViewerModal();
+    } else if (modal.id === 'cal-day-drawer' && typeof closeDayDetailDrawer === 'function') {
+      closeDayDetailDrawer();
+    } else if (modal.id === 'pastoral-batch-preview-modal') {
+      const closeBtn = modal.querySelector('#batch-preview-close-btn');
+      if (closeBtn) closeBtn.click();
+      else modal.remove();
+    } else if (modal.id === 'pastoral-projector-overlay') {
+      const closeBtn = modal.querySelector('#proj-close-btn');
+      if (closeBtn) closeBtn.click();
+      else modal.remove();
+    } else {
+      modal.style.display = 'none';
+    }
+  }
+
+  function syncModalStack() {
+    let closedEntry = null;
+    for (let i = openModalStack.length - 1; i >= 0; i--) {
+      if (!isModalElementVisible(openModalStack[i].modal)) {
+        const removed = openModalStack.splice(i, 1)[0];
+        if (!closedEntry) closedEntry = removed;
+      }
+    }
+
+    const visibleModals = Array.from(document.querySelectorAll(MODAL_A11Y_SELECTOR)).filter(isModalElementVisible);
+    let newlyOpened = null;
+    visibleModals.forEach((modal) => {
+      if (!openModalStack.some(entry => entry.modal === modal)) {
+        const prevTop = openModalStack.length > 0 ? openModalStack[openModalStack.length - 1] : null;
+        let trigger = null;
+        if (prevTop) {
+          trigger = (prevTop.lastFocused && prevTop.lastFocused.isConnected) ? prevTop.lastFocused : prevTop.trigger;
+        } else {
+          const active = document.activeElement;
+          if (lastOutsideModalFocus && lastOutsideModalFocus.isConnected && !modal.contains(lastOutsideModalFocus)) {
+            trigger = lastOutsideModalFocus;
+          } else if (active && active !== document.body && !modal.contains(active)) {
+            trigger = active;
+          }
+        }
+        openModalStack.push({ modal, trigger, lastFocused: null });
+        newlyOpened = modal;
+      }
+    });
+
+    if (newlyOpened) {
+      requestAnimationFrame(() => focusModalInitial(newlyOpened));
+    } else if (closedEntry) {
+      if (openModalStack.length > 0) {
+        const topEntry = openModalStack[openModalStack.length - 1];
+        const target = (topEntry.lastFocused && topEntry.lastFocused.isConnected && topEntry.modal.contains(topEntry.lastFocused))
+          ? topEntry.lastFocused
+          : null;
+        requestAnimationFrame(() => {
+          if (target) target.focus();
+          else focusModalInitial(topEntry.modal);
+        });
+      } else if (closedEntry.trigger && closedEntry.trigger.isConnected) {
+        const restoreTarget = closedEntry.trigger;
+        requestAnimationFrame(() => {
+          if (openModalStack.length === 0 && restoreTarget.isConnected) {
+            try { restoreTarget.focus(); } catch (_) {}
+          }
+        });
+      }
+    }
+  }
+
+  function setupModalAccessibility() {
+    document.addEventListener('focusin', (e) => {
+      const target = e.target;
+      if (!(target instanceof HTMLElement)) return;
+      const topEntry = openModalStack.length > 0 ? openModalStack[openModalStack.length - 1] : null;
+      if (topEntry && topEntry.modal.contains(target)) {
+        topEntry.lastFocused = target;
+      } else if (!target.closest(MODAL_A11Y_SELECTOR)) {
+        lastOutsideModalFocus = target;
+      }
+    }, true);
+
+    const attrObserver = new MutationObserver(() => syncModalStack());
+    document.querySelectorAll(MODAL_A11Y_SELECTOR).forEach((el) => {
+      attrObserver.observe(el, { attributes: true, attributeFilter: ['style', 'class'] });
+    });
+
+    const bodyObserver = new MutationObserver((mutations) => {
+      let relevant = false;
+      for (const m of mutations) {
+        for (const node of m.addedNodes) {
+          if (node.nodeType === 1 && (node.matches?.(MODAL_A11Y_SELECTOR) || node.querySelector?.(MODAL_A11Y_SELECTOR))) {
+            relevant = true;
+          }
+        }
+        for (const node of m.removedNodes) {
+          if (node.nodeType === 1 && (node.matches?.(MODAL_A11Y_SELECTOR) || node.querySelector?.(MODAL_A11Y_SELECTOR))) {
+            relevant = true;
+          }
+        }
+      }
+      if (relevant) syncModalStack();
+    });
+    bodyObserver.observe(document.body, { childList: true });
+    syncModalStack();
+  }
+
+  setupModalAccessibility();
+
   window.addEventListener('keydown', (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault();
@@ -8027,7 +8224,42 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
       } else {
         openOmnisearch();
       }
+      syncModalStack();
+    } else if (e.key === 'Tab') {
+      syncModalStack();
+      if (openModalStack.length === 0) return;
+      const topModal = openModalStack[openModalStack.length - 1].modal;
+      const focusables = getModalFocusables(topModal);
+      if (focusables.length === 0) {
+        e.preventDefault();
+        if (!topModal.hasAttribute('tabindex')) topModal.setAttribute('tabindex', '-1');
+        topModal.focus();
+        return;
+      }
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      if (e.shiftKey) {
+        if (document.activeElement === first || !topModal.contains(document.activeElement)) {
+          e.preventDefault();
+          last.focus();
+        }
+      } else if (document.activeElement === last || !topModal.contains(document.activeElement)) {
+        e.preventDefault();
+        first.focus();
+      }
     } else if (e.key === 'Escape') {
+      syncModalStack();
+      if (openModalStack.length > 0) {
+        const topModal = openModalStack[openModalStack.length - 1].modal;
+        if (topModal.id === 'pastoral-projector-overlay') {
+          requestAnimationFrame(syncModalStack);
+          return;
+        }
+        e.preventDefault();
+        closeModalElement(topModal);
+        syncModalStack();
+        return;
+      }
       if (omnisearchModal && omnisearchModal.style.display === 'flex') closeOmnisearch();
       if (typeof closeDayDetailDrawer === 'function') closeDayDetailDrawer();
       if (genericModal && genericModal.style.display === 'flex') closeGenericModal();
@@ -8039,11 +8271,13 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
         'note-editor-modal', 'from-image-modal', 'daily-readings-modal',
         'morning-prayer-modal', 'event-templates-modal', 'event-announcement-modal',
         'script-editor-modal', 'liturgical-templates-modal', 'song-editor-modal',
-        'welcome-modal', 'cloud-auth-modal', 'models-browser-modal'
+        'mass-repertoire-modal', 'welcome-modal', 'cloud-sync-modal', 'models-browser-modal'
       ].forEach(mid => {
         const m = document.getElementById(mid);
         if (m && m.style.display && m.style.display !== 'none') m.style.display = 'none';
       });
+      const batchModal = document.getElementById('pastoral-batch-preview-modal');
+      if (batchModal) batchModal.remove();
     }
   });
 
@@ -8138,7 +8372,7 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
 
   function renderOmnisearchItems() {
     omnisearchResults.innerHTML = omnisearchFilteredResults.map((item, idx) => `
-      <div class="omnisearch-item ${idx === omnisearchIndex ? 'active' : ''}" data-idx="${idx}">
+      <div class="omnisearch-item ${idx === omnisearchIndex ? 'active' : ''}" data-idx="${idx}" role="button" tabindex="0">
         <span class="omnisearch-item-type">${item.type}</span>
         <span class="omnisearch-item-title">${escapeHtml(item.title)}</span>
       </div>
@@ -8149,6 +8383,7 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
         const idx = parseInt(el.dataset.idx, 10);
         executeOmnisearchItem(idx);
       });
+      makeKeyboardClickable(el);
     });
   }
 
@@ -8983,12 +9218,17 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
     const closeModal = () => { if (modal) modal.style.display = 'none'; };
 
     // Listeners para abrir modal
-    document.getElementById('sidebar-cloud-widget')?.addEventListener('click', openModal);
+    const sidebarCloudWidget = document.getElementById('sidebar-cloud-widget');
+    sidebarCloudWidget?.addEventListener('click', openModal);
+    makeKeyboardClickable(sidebarCloudWidget);
     document.getElementById('mobile-cloud-sync-btn')?.addEventListener('click', openModal);
 
     // Cerrar modal
     document.getElementById('cloud-sync-modal-close-btn')?.addEventListener('click', closeModal);
     document.getElementById('cloud-sync-modal-ok-btn')?.addEventListener('click', closeModal);
+    modal?.addEventListener('click', (e) => {
+      if (e.target === modal) closeModal();
+    });
     document.getElementById('modal-link-to-settings')?.addEventListener('click', (e) => {
       e.preventDefault();
       closeModal();

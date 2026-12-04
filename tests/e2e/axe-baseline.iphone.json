@@ -1,37 +1,4 @@
 {
   "project": "iphone",
-  "violations": [
-    {
-      "id": "color-contrast",
-      "impact": "serious",
-      "help": "Elements must meet minimum color contrast ratio thresholds",
-      "nodes": 8,
-      "targets": [
-        "#mobile-cloud-sync-badge",
-        "#pwa-banner-instructions",
-        "#pwa-banner-instructions > em",
-        "#dash-liturgical-upcoming",
-        ".ios-nav-item[data-view=\"liturgical-scripts\"] > span"
-      ]
-    },
-    {
-      "id": "label",
-      "impact": "critical",
-      "help": "Form elements must have labels",
-      "nodes": 2,
-      "targets": [
-        "input[data-task-id=\"task-seed-1\"]",
-        "input[data-task-id=\"task-seed-2\"]"
-      ]
-    },
-    {
-      "id": "meta-viewport",
-      "impact": "moderate",
-      "help": "Zooming and scaling must not be disabled",
-      "nodes": 1,
-      "targets": [
-        "meta[name=\"viewport\"]"
-      ]
-    }
-  ]
+  "violations": []
 }
