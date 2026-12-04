@@ -561,6 +561,61 @@ const TOOLS_DEFINITIONS = [
         }
       }
     }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'search_records',
+      description: 'Busca en el 100% de los registros almacenados (notas, eventos, tareas, grupos, personas con sus sacramentos, cantos y guiones), útil cuando hay muchos datos o necesitas filtrar por texto o rango de fechas.',
+      parameters: {
+        type: 'object',
+        properties: {
+          module: {
+            type: 'string',
+            enum: ['all', 'notes', 'events', 'tasks', 'groups', 'persons', 'songs', 'liturgicalScripts'],
+            description: 'Módulo donde buscar. Usa "all" para búsqueda global.'
+          },
+          query: { type: 'string', description: 'Texto o palabra clave a buscar (nombre, sacramento, tag, tema, letra, fecha).' },
+          dateFrom: { type: 'string', description: 'Opcional YYYY-MM-DD para filtrar eventos/tareas desde esta fecha.' },
+          dateTo: { type: 'string', description: 'Opcional YYYY-MM-DD para filtrar eventos/tareas hasta esta fecha.' },
+          limit: { type: 'integer', description: 'Máximo de resultados a devolver (por defecto 25, máx. 50).' }
+        }
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'preview_batch_events',
+      description: 'Prepara una vista previa interactiva editable de múltiples eventos de cronograma antes de guardarlos en el calendario, permitiendo al usuario revisar, editar fechas o desmarcar filas.',
+      parameters: {
+        type: 'object',
+        properties: {
+          sourceLabel: { type: 'string', description: 'Nombre o descripción del cronograma de origen.' },
+          events: {
+            type: 'array',
+            description: 'Lista de eventos extraídos para mostrar en la vista previa interactiva.',
+            items: {
+              type: 'object',
+              properties: {
+                title: { type: 'string', description: 'Nombre o título del evento' },
+                date: { type: 'string', description: 'Fecha en formato YYYY-MM-DD' },
+                time: { type: 'string', description: 'Hora en formato HH:MM (opcional)' },
+                location: { type: 'string', description: 'Lugar del evento (opcional)' },
+                category: {
+                  type: 'string',
+                  enum: ['Misa', 'Retiro', 'Reunión', 'Campaña', 'Formación', 'Convivencia', 'Otro'],
+                  description: 'Categoría litúrgica o pastoral'
+                },
+                description: { type: 'string', description: 'Detalles o notas' }
+              },
+              required: ['title', 'date', 'category']
+            }
+          }
+        },
+        required: ['events']
+      }
+    }
   }
 ];
 
@@ -601,12 +656,19 @@ class CloudManager {
     return clean;
   }
 
+  getLocalDateYMD(date = new Date()) {
+    const y = date.getFullYear();
+    const m = String(date.getMonth() + 1).padStart(2, '0');
+    const d = String(date.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+
   /**
    * Genera el prompt de sistema enriquecido con el carisma dominicano y contexto en tiempo real.
    */
   buildSystemPrompt(appContext = {}) {
     const {
-      todayStr = new Date().toISOString().split('T')[0],
+      todayStr = this.getLocalDateYMD(),
       liturgicalSeason = 'Tiempo Ordinario',
       liturgicalColor = 'Verde',
       upcomingFeast = '',
@@ -665,6 +727,8 @@ REGLAS DE IDENTIDAD Y ESTILO:
    Cuando el usuario te entregue un cronograma, calendario, lista de fechas o archivo con múltiples actividades para agregar a la agenda:
    * NUNCA pienses en voz alta en inglés ni transcribas el documento antes de actuar.
    * Invoca directamente la herramienta \`batch_create_events\` enviando la lista completa de eventos estructurados con su fecha (YYYY-MM-DD), título y categoría litúrgica ("Misa", "Retiro", "Reunión", "Campaña", "Formación", "Convivencia", "Otro").
+   * Si el usuario pide explícitamente previsualizar, revisar o confirmar antes de guardar el lote de un cronograma, usa \`preview_batch_events\` con la lista completa para mostrar la tabla editable en pantalla.
+   * Si necesitas buscar registros que no aparezcan en el resumen superior (o filtrar personas por sacramento, eventos por rango de fechas, etc.), usa \`search_records\`.
    * Hazlo en un único llamado para registrar todas las actividades a la vez de forma limpia y veloz.
    * ASIGNACIÓN DE AÑO EN CRONOGRAMAS ESCOLARES: En un año escolar (ej: 2026-2027), los meses de Septiembre a Diciembre corresponden al inicio del ciclo (2026), y Enero en adelante a 2027. NO traslades Septiembre ni Octubre al año siguiente.
 
@@ -774,10 +838,11 @@ ${personsList.length ? personsList.map(p => `  * [ID: ${p.id}] "${p.name}" (Rol:
    * Obtiene modelos disponibles según el proveedor configurado.
    */
   async getAvailableModels({ provider = 'openrouter', apiKey }) {
+    const cleanKey = (apiKey || '').trim();
     if (provider === 'gemini') {
-      const url = `${this.geminiBaseUrl}/models?key=${apiKey}`;
+      const url = `${this.geminiBaseUrl}/models?key=${encodeURIComponent(cleanKey)}`;
       const res = await fetch(url, {
-        headers: { 'x-goog-api-key': apiKey }
+        headers: { 'x-goog-api-key': cleanKey }
       });
       if (!res.ok) {
         throw new Error(`Error al listar modelos Gemini (${res.status})`);
@@ -800,7 +865,7 @@ ${personsList.length ? personsList.map(p => `  * [ID: ${p.id}] "${p.name}" (Rol:
     // OpenRouter
     const url = `${this.openRouterBaseUrl}/models`;
     const res = await fetch(url, {
-      headers: { 'Authorization': `Bearer ${apiKey}` }
+      headers: { 'Authorization': `Bearer ${cleanKey}` }
     });
     if (!res.ok) {
       throw new Error(`Error obteniendo modelos OpenRouter (${res.status})`);
@@ -819,6 +884,10 @@ ${personsList.length ? personsList.map(p => `  * [ID: ${p.id}] "${p.name}" (Rol:
    * Analiza una imagen usando visión artificial para crear una nota estructurada.
    */
   async analyzeImageForNote({ provider = 'openrouter', apiKey, model, imageDataUrl, instructions = '' }) {
+    const cleanKey = (apiKey || '').trim();
+    if (!cleanKey) {
+      throw new Error('Configura tu Clave de API en Ajustes antes de analizar imágenes.');
+    }
     const promptText = `Analiza con cuidado la imagen adjunta (que puede ser un afiche, documento, apuntes de reunión, foto de pizarra, horario o lista pastoral).
 Extrae la información relevante y genera una nota estructurada en formato JSON estricto con los siguientes campos:
 {
@@ -835,7 +904,7 @@ Responde ÚNICAMENTE con el bloque JSON válido, sin explicaciones antes ni desp
       const targetModel = this.normalizeGeminiModel(model);
       const { mimeType, base64Data } = this.parseDataUrl(imageDataUrl);
 
-      const url = `${this.geminiBaseUrl}/models/${targetModel}:generateContent?key=${apiKey}`;
+      const url = `${this.geminiBaseUrl}/models/${targetModel}:generateContent?key=${encodeURIComponent(cleanKey)}`;
       const payload = {
         contents: [
           {
@@ -852,14 +921,14 @@ Responde ÚNICAMENTE con el bloque JSON válido, sin explicaciones antes ni desp
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'x-goog-api-key': apiKey
+          'x-goog-api-key': cleanKey
         },
         body: JSON.stringify(payload)
       });
 
       if (!res.ok) {
         const errText = await res.text().catch(() => '');
-        throw new Error(`Error Gemini Vision (${res.status}): ${this.extractErrorMessage(errText)}`);
+        throw new Error(`Error Gemini Vision (${res.status}): ${this.extractErrorMessage(errText, res.status)}`);
       }
 
       const data = await res.json();
@@ -885,7 +954,7 @@ Responde ÚNICAMENTE con el bloque JSON válido, sin explicaciones antes ni desp
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${apiKey}`,
+          'Authorization': `Bearer ${cleanKey}`,
           'HTTP-Referer': 'https://github.com/pastoral-organizer',
           'X-Title': 'Organizador Pastoral Desktop'
         },
@@ -894,7 +963,7 @@ Responde ÚNICAMENTE con el bloque JSON válido, sin explicaciones antes ni desp
 
       if (!res.ok) {
         const errText = await res.text().catch(() => '');
-        throw new Error(`Error OpenRouter Vision (${res.status}): ${this.extractErrorMessage(errText)}`);
+        throw new Error(`Error OpenRouter Vision (${res.status}): ${this.extractErrorMessage(errText, res.status)}`);
       }
 
       const data = await res.json();
@@ -907,25 +976,27 @@ Responde ÚNICAMENTE con el bloque JSON válido, sin explicaciones antes ni desp
   /**
    * Genera texto directo sin herramientas ni streaming (útil para resúmenes o enriquecimiento hagiográfico).
    */
-  async generateDirectText({ provider = 'gemini', apiKey, model, prompt }) {
-    if (!apiKey) return '';
+  async generateDirectText({ provider = 'gemini', apiKey, model, prompt, temperature = 0.7 }) {
+    const cleanKey = (apiKey || '').trim();
+    if (!cleanKey) return '';
     try {
       if (provider === 'gemini') {
         const targetModel = this.normalizeGeminiModel(model);
-        const url = `${this.geminiBaseUrl}/models/${targetModel}:generateContent?key=${apiKey}`;
+        const url = `${this.geminiBaseUrl}/models/${targetModel}:generateContent?key=${encodeURIComponent(cleanKey)}`;
         const payload = {
           contents: [
             {
               role: 'user',
               parts: [{ text: prompt }]
             }
-          ]
+          ],
+          generationConfig: { temperature }
         };
         const res = await fetch(url, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            'x-goog-api-key': apiKey
+            'x-goog-api-key': cleanKey
           },
           body: JSON.stringify(payload)
         });
@@ -937,13 +1008,17 @@ Responde ÚNICAMENTE con el bloque JSON válido, sin explicaciones antes ni desp
         const url = `${this.openRouterBaseUrl}/chat/completions`;
         const payload = {
           model: targetModel,
-          messages: [{ role: 'user', content: prompt }]
+          messages: [{ role: 'user', content: prompt }],
+          temperature
         };
+        if (targetModel === 'openrouter/free') {
+          payload.models = ['openrouter/free', 'google/gemma-4-31b-it:free', 'minimax/minimax-m3.1-flash:free'];
+        }
         const res = await fetch(url, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            'Authorization': `Bearer ${apiKey}`,
+            'Authorization': `Bearer ${cleanKey}`,
             'HTTP-Referer': 'https://github.com/pastoral-organizer',
             'X-Title': 'Organizador Pastoral Desktop'
           },
@@ -969,10 +1044,69 @@ Responde ÚNICAMENTE con el bloque JSON válido, sin explicaciones antes ni desp
     const content = await this.generateDirectText({
       provider: cloudSettings.provider || 'gemini',
       apiKey: cloudSettings.apiKey,
-      model: cloudSettings.model || 'gemini-flash-latest',
+      model: cloudSettings.model || 'gemini-2.5-flash',
+      temperature,
       prompt
     });
     return { content };
+  }
+
+  parseToolArguments(rawArgsStr) {
+    if (!rawArgsStr) return { args: {}, parseError: null };
+    if (typeof rawArgsStr === 'object') return { args: rawArgsStr, parseError: null };
+    const trimmed = String(rawArgsStr).trim();
+    if (!trimmed) return { args: {}, parseError: null };
+    try {
+      return { args: JSON.parse(trimmed), parseError: null };
+    } catch (firstErr) {
+      // Intento seguro de rescatar eventos completos si batch_create_events fue truncado por límite de tokens
+      const eventsIdx = trimmed.indexOf('"events"');
+      const arrStart = eventsIdx !== -1 ? trimmed.indexOf('[', eventsIdx) : -1;
+      if (arrStart !== -1) {
+        let inString = false;
+        let escaped = false;
+        let depth = 0;
+        let objStart = -1;
+        let lastObjEnd = -1;
+        for (let i = arrStart + 1; i < trimmed.length; i++) {
+          const ch = trimmed[i];
+          if (escaped) { escaped = false; continue; }
+          if (ch === '\\' && inString) { escaped = true; continue; }
+          if (ch === '"') { inString = !inString; continue; }
+          if (inString) continue;
+          if (ch === '{') {
+            if (depth === 0) objStart = i;
+            depth++;
+          } else if (ch === '}') {
+            depth--;
+            if (depth === 0 && objStart !== -1) {
+              lastObjEnd = i;
+              objStart = -1;
+            }
+          }
+        }
+        if (lastObjEnd > arrStart) {
+          const salvagedJson = trimmed.slice(0, lastObjEnd + 1) + ']}';
+          try {
+            const recovered = JSON.parse(salvagedJson);
+            if (Array.isArray(recovered.events) && recovered.events.length > 0) {
+              return { args: { ...recovered, _partialRecovered: true }, parseError: null };
+            }
+          } catch (_) {}
+        }
+      }
+      return { args: null, parseError: firstErr.message };
+    }
+  }
+
+  normalizeToolName(rawName) {
+    const clean = (rawName || '').trim();
+    const candidates = TOOLS_DEFINITIONS.map(t => t.function.name)
+      .concat(['reschedule_event', 'cancel_event']);
+    const exact = candidates.find(n => clean === n);
+    if (exact) return exact;
+    const byLongest = [...candidates].sort((a, b) => b.length - a.length);
+    return byLongest.find(n => clean.startsWith(n) || clean.includes(n)) || clean;
   }
 
   /**
@@ -991,15 +1125,16 @@ Responde ÚNICAMENTE con el bloque JSON válido, sin explicaciones antes ni desp
    * Implementación de streaming y function calling para Google Gemini Oficial.
    */
   async streamChatGemini({ apiKey, model, messages, appContext, signal, onChunk, onStatus, onToolExecute }) {
-    if (!apiKey) throw new Error('No se ha configurado la Clave de API de Google AI Studio.');
+    const cleanKey = (apiKey || '').trim();
+    if (!cleanKey) throw new Error('No se ha configurado la Clave de API de Google AI Studio.');
 
     const targetModel = this.normalizeGeminiModel(model);
     const systemPrompt = this.buildSystemPrompt(appContext);
-    const endpoint = `${this.geminiBaseUrl}/models/${targetModel}:streamGenerateContent?key=${apiKey}&alt=sse`;
+    const endpoint = `${this.geminiBaseUrl}/models/${targetModel}:streamGenerateContent?key=${encodeURIComponent(cleanKey)}&alt=sse`;
 
     // Convertir historial a formato Gemini contents
     const contents = [];
-    for (const msg of messages) {
+    for (const msg of (messages || [])) {
       if (msg.role === 'system') continue;
       const role = msg.role === 'assistant' ? 'model' : 'user';
       const parts = [];
@@ -1044,13 +1179,15 @@ Responde ÚNICAMENTE con el bloque JSON válido, sin explicaciones antes ni desp
       stepCount++;
       if (signal?.aborted) throw new Error('Operación cancelada por el usuario.');
 
+      onStatus?.(stepCount === 1 ? 'Pensando...' : 'Procesando resultado...');
+
       const useTools = this.hasActionIntent(messages);
       const payload = {
         systemInstruction: { parts: [{ text: systemPrompt }] },
         contents,
         generationConfig: {
           temperature: 0.7,
-          maxOutputTokens: 5000
+          maxOutputTokens: 8192
         }
       };
 
@@ -1062,7 +1199,7 @@ Responde ÚNICAMENTE con el bloque JSON válido, sin explicaciones antes ni desp
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'x-goog-api-key': apiKey
+          'x-goog-api-key': cleanKey
         },
         body: JSON.stringify(payload),
         signal
@@ -1070,7 +1207,7 @@ Responde ÚNICAMENTE con el bloque JSON válido, sin explicaciones antes ni desp
 
       if (!res.ok) {
         const errText = await res.text().catch(() => '');
-        throw new Error(`Error de Google Gemini (${res.status}): ${this.extractErrorMessage(errText)}`);
+        throw new Error(`Error de Google Gemini (${res.status}): ${this.extractErrorMessage(errText, res.status)}`);
       }
 
       // Procesar SSE stream de Gemini
@@ -1078,7 +1215,9 @@ Responde ÚNICAMENTE con el bloque JSON válido, sin explicaciones antes ni desp
       const decoder = new TextDecoder('utf-8');
       let buffer = '';
       let accumulatedText = '';
+      let stepSpacingAdded = false;
       const toolCalls = [];
+      const rawModelParts = [];
 
       while (true) {
         const { value, done } = await reader.read();
@@ -1092,40 +1231,55 @@ Responde ÚNICAMENTE con el bloque JSON válido, sin explicaciones antes ni desp
           const trimmed = line.trim();
           if (!trimmed || !trimmed.startsWith('data: ')) continue;
           const jsonStr = trimmed.slice(6);
+          let parsed;
           try {
-            const parsed = JSON.parse(jsonStr);
-            const candidate = parsed.candidates?.[0];
-            const parts = candidate?.content?.parts;
-            if (Array.isArray(parts)) {
-              for (const p of parts) {
-                if (p.text) {
-                  accumulatedText += p.text;
-                  onChunk?.(p.text);
+            parsed = JSON.parse(jsonStr);
+          } catch (_) {
+            continue;
+          }
+          if (parsed.error) {
+            throw new Error(`Error de Google Gemini: ${parsed.error.message || JSON.stringify(parsed.error)}`);
+          }
+          const candidate = parsed.candidates?.[0];
+          const parts = candidate?.content?.parts;
+          if (Array.isArray(parts)) {
+            for (const p of parts) {
+              rawModelParts.push(p);
+              if (p.text) {
+                if (!stepSpacingAdded && stepCount > 1 && lastAccumulatedText && !lastAccumulatedText.endsWith('\n')) {
+                  onChunk?.('\n\n');
+                  lastAccumulatedText += '\n\n';
                 }
-                if (p.functionCall) {
-                  toolCalls.push(p.functionCall);
-                }
+                stepSpacingAdded = true;
+                accumulatedText += p.text;
+                lastAccumulatedText += p.text;
+                onChunk?.(p.text);
+              }
+              if (p.functionCall) {
+                toolCalls.push(p.functionCall);
               }
             }
-          } catch (_) {}
+          }
         }
       }
 
       // Si no hubo llamadas a herramientas, la respuesta terminó
       if (toolCalls.length === 0) {
-        return { role: 'assistant', content: accumulatedText };
+        const reply = accumulatedText.trim() || lastAccumulatedText.trim() || 'He procesado tu consulta. ¿En qué más puedo apoyarte?';
+        return { role: 'assistant', content: reply };
       }
 
-      // Hay tool calls: agregar respuesta del modelo
+      // Preservar partes originales del modelo (incluyendo texto y thoughtSignature si aplica)
       contents.push({
         role: 'model',
-        parts: toolCalls.map(tc => ({ functionCall: tc }))
+        parts: rawModelParts.length > 0 ? rawModelParts : toolCalls.map(tc => ({ functionCall: tc }))
       });
 
       // Ejecutar cada función y añadir la functionResponse
       for (const tc of toolCalls) {
-        const fnName = tc.name;
-        const fnArgs = tc.args || {};
+        const rawFnName = tc.name;
+        const fnName = this.normalizeToolName(rawFnName);
+        const fnArgs = (tc.args && typeof tc.args === 'object') ? tc.args : {};
 
         onStatus?.(`Ejecutando acción: ${this.formatToolActionName(fnName)}...`);
 
@@ -1145,7 +1299,7 @@ Responde ÚNICAMENTE con el bloque JSON válido, sin explicaciones antes ni desp
           role: 'function',
           parts: [{
             functionResponse: {
-              name: fnName,
+              name: rawFnName || fnName,
               response: resultData
             }
           }]
@@ -1153,15 +1307,20 @@ Responde ÚNICAMENTE con el bloque JSON válido, sin explicaciones antes ni desp
       }
     }
 
-    return { role: 'assistant', content: 'He completado las acciones solicitadas.' };
+    return {
+      role: 'assistant',
+      content: lastAccumulatedText.trim() || 'He completado las acciones solicitadas.'
+    };
   }
 
   /**
    * Implementación de streaming y function calling para OpenRouter / OpenAI.
    */
   async streamChatOpenRouter({ apiKey, model, baseUrl, messages, appContext, signal, onChunk, onStatus, onToolExecute }) {
-    if (!apiKey) throw new Error('No se ha configurado la Clave de API de OpenRouter.');
+    const cleanKey = (apiKey || '').trim();
+    if (!cleanKey) throw new Error('No se ha configurado la Clave de API de OpenRouter.');
 
+    const isOpenRouterEndpoint = !baseUrl || baseUrl.includes('openrouter.ai');
     const endpoint = (baseUrl || this.openRouterBaseUrl).replace(/\/$/, '') + '/chat/completions';
     const targetModel = model || this.defaultOpenRouterModel;
     const systemPrompt = this.buildSystemPrompt(appContext);
@@ -1217,30 +1376,31 @@ Responde ÚNICAMENTE con el bloque JSON válido, sin explicaciones antes ni desp
 
       // Fallbacks automáticos en caso de saturación/429 (OpenRouter permite un máximo estricto de 3 modelos)
       const primaryModel = targetModel || 'openrouter/free';
-      
+
       // Si se requieren herramientas de base de datos, priorizar modelos que soporten function calling:
-      const effectiveModel = (useTools && primaryModel === 'openrouter/free')
+      const effectiveModel = (isOpenRouterEndpoint && useTools && primaryModel === 'openrouter/free')
         ? 'minimax/minimax-m3.1-flash:free'
         : primaryModel;
 
-      const fallbackPool = [
-        effectiveModel,
-        'minimax/minimax-m3.1-flash:free',
-        'google/gemma-4-31b-it:free',
-        'openrouter/free'
-      ];
-      const fallbackModels = fallbackPool
-        .filter((m, i, arr) => m && arr.indexOf(m) === i)
-        .slice(0, 3);
-
       const payload = {
         model: effectiveModel,
-        models: fallbackModels,
         messages: conversation,
         stream: true,
         temperature: 0.7,
-        max_tokens: 5000
+        max_tokens: 8192
       };
+
+      if (isOpenRouterEndpoint) {
+        const fallbackPool = [
+          effectiveModel,
+          'minimax/minimax-m3.1-flash:free',
+          'google/gemma-4-31b-it:free',
+          'openrouter/free'
+        ];
+        payload.models = fallbackPool
+          .filter((m, i, arr) => m && arr.indexOf(m) === i)
+          .slice(0, 3);
+      }
 
       if (useTools) {
         payload.tools = TOOLS_DEFINITIONS;
@@ -1251,7 +1411,7 @@ Responde ÚNICAMENTE con el bloque JSON válido, sin explicaciones antes ni desp
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${apiKey}`,
+          'Authorization': `Bearer ${cleanKey}`,
           'HTTP-Referer': 'https://github.com/pastoral-organizer',
           'X-Title': 'Organizador Pastoral Desktop'
         },
@@ -1261,13 +1421,14 @@ Responde ÚNICAMENTE con el bloque JSON válido, sin explicaciones antes ni desp
 
       if (!res.ok) {
         const errText = await res.text().catch(() => '');
-        throw new Error(`Error OpenRouter (${res.status}): ${this.extractErrorMessage(errText)}`);
+        throw new Error(`Error OpenRouter (${res.status}): ${this.extractErrorMessage(errText, res.status)}`);
       }
 
       const reader = res.body.getReader();
       const decoder = new TextDecoder('utf-8');
       let buffer = '';
       let accumulatedText = '';
+      let stepSpacingAdded = false;
       const toolCallsMap = new Map();
 
       while (true) {
@@ -1281,43 +1442,54 @@ Responde ÚNICAMENTE con el bloque JSON válido, sin explicaciones antes ni desp
         for (const line of lines) {
           const trimmed = line.trim();
           if (!trimmed || trimmed === 'data: [DONE]' || !trimmed.startsWith('data: ')) continue;
+          let parsed;
           try {
-            const parsed = JSON.parse(trimmed.slice(6));
-            const delta = parsed.choices?.[0]?.delta;
-            if (!delta) continue;
+            parsed = JSON.parse(trimmed.slice(6));
+          } catch (_) {
+            continue;
+          }
+          if (parsed.error) {
+            throw new Error(`Error OpenRouter: ${parsed.error.message || JSON.stringify(parsed.error)}`);
+          }
+          const delta = parsed.choices?.[0]?.delta;
+          if (!delta) continue;
 
-            if (delta.content) {
-              accumulatedText += delta.content;
-              lastAccumulatedText += delta.content;
-              onChunk?.(delta.content);
+          if (delta.content) {
+            if (!stepSpacingAdded && stepCount > 1 && lastAccumulatedText && !lastAccumulatedText.endsWith('\n')) {
+              onChunk?.('\n\n');
+              lastAccumulatedText += '\n\n';
             }
+            stepSpacingAdded = true;
+            accumulatedText += delta.content;
+            lastAccumulatedText += delta.content;
+            onChunk?.(delta.content);
+          }
 
-            if (delta.tool_calls && Array.isArray(delta.tool_calls)) {
-              for (const tc of delta.tool_calls) {
-                const idx = tc.index ?? 0;
-                if (!toolCallsMap.has(idx)) {
-                  toolCallsMap.set(idx, {
-                    id: tc.id || `call_${Date.now()}_${idx}`,
-                    name: tc.function?.name || '',
-                    arguments: tc.function?.arguments || ''
-                  });
-                } else {
-                  const existing = toolCallsMap.get(idx);
-                  if (tc.id) existing.id = tc.id;
-                  if (tc.function?.name) {
-                    if (!existing.name) {
-                      existing.name = tc.function.name;
-                    } else if (existing.name !== tc.function.name && !existing.name.endsWith(tc.function.name)) {
-                      existing.name += tc.function.name;
-                    }
+          if (delta.tool_calls && Array.isArray(delta.tool_calls)) {
+            for (const tc of delta.tool_calls) {
+              const idx = tc.index ?? 0;
+              if (!toolCallsMap.has(idx)) {
+                toolCallsMap.set(idx, {
+                  id: tc.id || `call_${Date.now()}_${idx}`,
+                  name: tc.function?.name || '',
+                  arguments: tc.function?.arguments || ''
+                });
+              } else {
+                const existing = toolCallsMap.get(idx);
+                if (tc.id) existing.id = tc.id;
+                if (tc.function?.name) {
+                  if (!existing.name) {
+                    existing.name = tc.function.name;
+                  } else if (existing.name !== tc.function.name && !existing.name.endsWith(tc.function.name)) {
+                    existing.name += tc.function.name;
                   }
-                  if (tc.function?.arguments) {
-                    existing.arguments += tc.function.arguments;
-                  }
+                }
+                if (tc.function?.arguments) {
+                  existing.arguments += tc.function.arguments;
                 }
               }
             }
-          } catch (_) {}
+          }
         }
       }
 
@@ -1339,14 +1511,20 @@ Responde ÚNICAMENTE con el bloque JSON válido, sin explicaciones antes ni desp
       });
 
       for (const tc of toolCallsArray) {
-        let fnName = (tc.function?.name || '').trim();
-        let fnArgs = {};
-        try { fnArgs = JSON.parse(tc.function.arguments); } catch (e) { fnArgs = {}; }
+        const fnName = this.normalizeToolName(tc.function?.name);
+        const { args: fnArgs, parseError } = this.parseToolArguments(tc.function?.arguments);
 
-        // Normalizar nombre de herramienta por si el proveedor lo envía con repeticiones o prefijos
-        const matchedTool = TOOLS_DEFINITIONS.find(t => fnName === t.function.name || fnName.startsWith(t.function.name) || fnName.includes(t.function.name));
-        if (matchedTool) {
-          fnName = matchedTool.function.name;
+        if (parseError) {
+          conversation.push({
+            role: 'tool',
+            tool_call_id: tc.id,
+            name: fnName,
+            content: JSON.stringify({
+              success: false,
+              error: `Argumentos JSON inválidos o truncados (${parseError}). Por favor divide la operación en lotes más pequeños (máx. 20 elementos por llamada) e intenta de nuevo.`
+            })
+          });
+          continue;
         }
 
         onStatus?.(`Ejecutando: ${this.formatToolActionName(fnName)}...`);
@@ -1490,9 +1668,15 @@ Responde ÚNICAMENTE con el bloque JSON válido, sin explicaciones antes ni desp
       edit_note: 'Modificar nota pastoral',
       delete_note: 'Eliminar nota pastoral',
       batch_create_events: 'Registrar lote de eventos en calendario',
+      preview_batch_events: 'Preparar vista previa de cronograma',
+      search_records: 'Buscar registros en la base pastoral',
       create_event: 'Registrar evento en calendario',
       edit_event: 'Modificar evento del calendario',
+      reschedule_event: 'Reprogramar evento del calendario',
       delete_event: 'Eliminar evento del calendario',
+      cancel_event: 'Cancelar evento del calendario',
+      toggle_event_checklist_item: 'Actualizar checklist de evento',
+      generate_event_announcement: 'Redactar circular o convocatoria',
       create_task: 'Crear tarea',
       edit_task: 'Actualizar tarea',
       delete_task: 'Eliminar tarea',
@@ -1503,7 +1687,12 @@ Responde ÚNICAMENTE con el bloque JSON válido, sin explicaciones antes ni desp
       edit_person: 'Actualizar ficha de persona',
       delete_person: 'Eliminar persona del directorio',
       create_song: 'Añadir canto al cancionero',
-      create_liturgical_script: 'Crear guión litúrgico'
+      edit_song: 'Editar canto del cancionero',
+      delete_song: 'Eliminar canto del cancionero',
+      create_liturgical_script: 'Crear guión litúrgico',
+      edit_liturgical_script: 'Actualizar guión litúrgico',
+      delete_liturgical_script: 'Eliminar guión litúrgico',
+      get_daily_gospel_and_saint: 'Consultar Evangelio y Santo del día'
     };
     return map[name] || name;
   }

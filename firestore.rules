@@ -1,0 +1,740 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Assumed Data Model / Modelo de Datos Asumido
+    // ===============================================================
+    //
+    // Collection: users
+    // Document ID: {userId} (must match request.auth.uid)
+    // Fields:
+    //   - uid: string (optional, <= 128, must equal userId if present; immutable)
+    //   - displayName: string (optional, <= 120)
+    //   - email: string (optional, valid email or empty, <= 254)
+    //   - photoURL: string (optional, http/https URL or empty, <= 500)
+    //   - activeWorkspaceId: string | null (optional, <= 128)
+    //   - workspaceIds: list (optional, <= 50 entries)
+    //   - workspaces: map (optional, <= 50 entries)
+    //   - settings: map (optional, must NOT contain cloud.apiKey)
+    //   - lastSeenAt: timestamp (optional)
+    //   - createdAt: timestamp (optional, immutable on update)
+    //   - updatedAt: timestamp (required)
+    //
+    // Subcollection: users/{userId}/pastoralData
+    // Document ID: {docId} in ['mainState', 'meta', 'notes', 'events', 'tasks',
+    //                          'groups', 'persons', 'songs', 'liturgicalScripts']
+    // Fields (meta):
+    //   - settings: map (optional; settings.cloud MUST NOT include apiKey)
+    //   - deletedIds: map (optional, <= 5000 keys)
+    //   - customSongs: list (optional, <= 1000 items)
+    //   - customTemplates: list (optional, <= 200 items)
+    //   - state: map (optional compatibility wrapper; only settings, deletedIds,
+    //     customSongs, customTemplates allowed - no large entity blobs or apiKey)
+    //   - updatedAt: timestamp (required)
+    //   - createdAt, updatedBy, writerClientId, writerUid, lastDevice, version, schemaVersion (optional)
+    // Fields (notes | events | tasks | groups | persons | songs | liturgicalScripts):
+    //   - collection: string (optional, must match docId if present)
+    //   - items: list (bounded by domain)
+    //   - <docId> / people / customSongs / customTemplates: list (optional compatibility)
+    //   - state: map (optional migration wrapper, restricted to matching domain keys)
+    //   - deletedIds: map (optional, <= 5000 keys)
+    //   - updatedAt: timestamp (required)
+    //   - createdAt, updatedBy, writerClientId, writerUid, lastDevice, version, schemaVersion (optional)
+    // Fields (mainState - legacy/full state):
+    //   - state: map (required; allowed keys: deletedIds, notes, events, tasks,
+    //     groups, persons, people, songs, liturgicalScripts, settings, customSongs,
+    //     customTemplates; settings.cloud MUST NOT include apiKey)
+    //   - updatedAt: timestamp (required)
+    //   - createdAt, updatedBy, writerClientId, writerUid, lastDevice, version, schemaVersion (optional)
+    //
+    // Collection: workspaces
+    // Document ID: {workspaceId}
+    // Fields:
+    //   - name: string (required, 1..120 chars)
+    //   - schoolName: string (optional, <= 120 chars)
+    //   - description: string (optional, <= 500 chars)
+    //   - ownerUid: string (required, 1..128 chars; equals auth.uid on create, immutable)
+    //   - members: map (required, 1..100 entries; uid -> role in ['coordinador', 'catequista', 'coro'];
+    //                   ownerUid MUST remain in members as 'coordinador')
+    //   - memberNames: map (optional, <= 100 entries; uid -> displayName string)
+    //   - inviteCodeUsed: string (optional, 6..64 chars, validated on invite redemption)
+    //   - createdAt: timestamp (required, immutable on update)
+    //   - updatedAt: timestamp (required)
+    //
+    // Subcollection: workspaces/{workspaceId}/pastoralData
+    // Document ID: {docId} in ['mainState', 'meta', 'notes', 'events', 'tasks',
+    //                          'groups', 'persons', 'songs', 'liturgicalScripts']
+    // Access by role:
+    //   - read: any workspace member (incluye lectura/migración de mainState)
+    //   - 'coordinador': create/update/delete any allowed docId (incl. meta y mainState)
+    //   - 'catequista': create/update notes, events, tasks, groups, persons (no meta ni mainState)
+    //   - 'coro': create/update songs, liturgicalScripts (no meta, mainState ni otros módulos)
+    //
+    // Subcollection: workspaces/{workspaceId}/invites
+    // Document ID: {inviteCode} (6..64 alphanumeric/_/- chars)
+    // Access: coordinador of workspaceId only (permite listar y revocar códigos del colegio)
+    //
+    // Collection: workspaceInvites
+    // Document ID: {inviteCode} (6..64 alphanumeric/_/- chars)
+    // Access:
+    //   - list: DENIED (previene enumeración de códigos de invitación)
+    //   - get: usuarios autenticados solo si active == true y vigente, o coordinador del workspace
+    //   - create/delete: coordinador del workspace únicamente
+    //   - update: coordinador del workspace, o incremento atómico de usedCount al unirse en batch
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions / Funciones Auxiliares
+    // ===============================================================
+
+    // Verificar si el usuario está autenticado
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Verificar propiedad por ruta {userId}
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Verificar propiedad por campo uid del documento existente
+    function isDocOwner() {
+      return isAuthenticated() && 'uid' in resource.data && request.auth.uid == resource.data.uid;
+    }
+
+    // Asegurar que uid (si existe) coincida con request.auth.uid al crear
+    function uidUnchanged() {
+      return !('uid' in request.resource.data) ||
+             request.resource.data.uid == request.auth.uid;
+    }
+
+    // Asegurar que uid no cambie en actualizaciones
+    function uidNotModified() {
+      return !('uid' in request.resource.data) ||
+             !('uid' in resource.data) ||
+             request.resource.data.uid == resource.data.uid;
+    }
+
+    // Verificar campos obligatorios en request.resource.data
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    // Verificar que no existan campos no permitidos
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    // Proteger campos inmutables durante update
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // Validar longitud de un campo string obligatorio en request.resource.data
+    function validStringLength(field, minLen, maxLen) {
+      return request.resource.data[field] is string &&
+             request.resource.data[field].size() >= minLen &&
+             request.resource.data[field].size() <= maxLen;
+    }
+
+    // Validar campo string opcional en request.resource.data
+    function isValidOptionalString(field, minLen, maxLen) {
+      return !(field in request.resource.data) ||
+             (request.resource.data[field] is string &&
+              request.resource.data[field].size() >= minLen &&
+              request.resource.data[field].size() <= maxLen);
+    }
+
+    // Validar string por valor directo (para mapas anidados)
+    function isValidStrVal(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    // Validar URL http/https
+    function isValidUrl(url) {
+      return url is string &&
+             url.size() <= 500 &&
+             (url.matches('^https://.*') || url.matches('^http://.*'));
+    }
+
+    // Validar formato de correo electrónico
+    function isValidEmail(email) {
+      return email is string &&
+             email.size() <= 254 &&
+             email.matches('^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$');
+    }
+
+    // Validar lista con límite de elementos
+    function isValidList(listVal, maxSize) {
+      return listVal is list && listVal.size() <= maxSize;
+    }
+
+    // Validar mapa con claves permitidas
+    function isValidMap(mapData, allowedKeys) {
+      return mapData is map && mapData.keys().hasOnly(allowedKeys);
+    }
+
+    // Verificar que createdAt (si existía) sea inmutable en update
+    function createdAtUnchangedIfPresent() {
+      return !('createdAt' in resource.data) ||
+             ('createdAt' in request.resource.data &&
+              request.resource.data.createdAt == resource.data.createdAt);
+    }
+
+    // ===============================================================
+    // Domain Validators / Validadores de Dominio
+    // ===============================================================
+
+    // Documentos permitidos dentro de pastoralData/{docId}
+    function isAllowedPastoralDocId(docId) {
+      return docId in [
+        'mainState',
+        'meta',
+        'notes',
+        'events',
+        'tasks',
+        'groups',
+        'persons',
+        'songs',
+        'liturgicalScripts'
+      ];
+    }
+
+    // Roles válidos dentro de un espacio escolar colaborativo
+    function isValidRole(role) {
+      return role in ['coordinador', 'catequista', 'coro'];
+    }
+
+    // Validar configuración cloud IA: NUNCA permitir almacenar apiKey en Firestore
+    function isValidCloudSettings(cloud) {
+      return cloud is map &&
+             cloud.size() <= 5 &&
+             cloud.keys().hasOnly(['provider', 'model', 'enabled']) &&
+             !('apiKey' in cloud) &&
+             (!('provider' in cloud) || isValidStrVal(cloud.provider, 0, 32)) &&
+             (!('model' in cloud) || isValidStrVal(cloud.model, 0, 120)) &&
+             (!('enabled' in cloud) || cloud.enabled is bool);
+    }
+
+    // Validar objeto settings (personal o institucional) sin apiKey y con tamaños acotados
+    function isValidSettingsMap(s) {
+      return s is map &&
+             s.size() <= 20 &&
+             s.keys().hasOnly([
+               'pastorName',
+               'schoolName',
+               'theme',
+               'colorPalette',
+               'customColor',
+               'backgroundStyle',
+               'showWelcome',
+               'notifications',
+               'reminderDaysBefore',
+               'workspace',
+               'cloud',
+               'chordNotation',
+               'language'
+             ]) &&
+             !('apiKey' in s) &&
+             (!('pastorName' in s) || isValidStrVal(s.pastorName, 0, 120)) &&
+             (!('schoolName' in s) || isValidStrVal(s.schoolName, 0, 120)) &&
+             (!('theme' in s) || s.theme in ['light', 'dark']) &&
+             (!('colorPalette' in s) || isValidStrVal(s.colorPalette, 1, 32)) &&
+             (!('customColor' in s) || isValidStrVal(s.customColor, 1, 32)) &&
+             (!('backgroundStyle' in s) || s.backgroundStyle in ['tinted', 'neutral']) &&
+             (!('showWelcome' in s) || s.showWelcome is bool) &&
+             (!('notifications' in s) || s.notifications is bool) &&
+             (!('reminderDaysBefore' in s) || (s.reminderDaysBefore is int && s.reminderDaysBefore >= 0 && s.reminderDaysBefore <= 60)) &&
+             (!('workspace' in s) || s.workspace == null || (s.workspace is map && s.workspace.size() <= 5 && !('apiKey' in s.workspace))) &&
+             (!('chordNotation' in s) || s.chordNotation in ['latin', 'anglo']) &&
+             (!('language' in s) || isValidStrVal(s.language, 2, 16)) &&
+             (!('cloud' in s) || isValidCloudSettings(s.cloud));
+    }
+
+    // Validar metadatos de sincronización comunes en documentos de pastoralData
+    function isValidSyncMetadata(data) {
+      return (!('createdAt' in data) || data.createdAt is timestamp) &&
+             (!('updatedBy' in data) || (isValidStrVal(data.updatedBy, 1, 128) && data.updatedBy == request.auth.uid)) &&
+             (!('writerUid' in data) || (isValidStrVal(data.writerUid, 1, 128) && data.writerUid == request.auth.uid)) &&
+             (!('writerClientId' in data) || isValidStrVal(data.writerClientId, 1, 128)) &&
+             (!('lastDevice' in data) || isValidStrVal(data.lastDevice, 0, 120)) &&
+             (!('version' in data) || isValidStrVal(data.version, 1, 32)) &&
+             (!('schemaVersion' in data) || data.schemaVersion is int || isValidStrVal(data.schemaVersion, 1, 16));
+    }
+
+    // Validador de documento raíz de usuario: users/{userId}
+    function isValidUserDoc(data, userId) {
+      return data.keys().hasAll(['updatedAt']) &&
+             data.keys().hasOnly([
+               'uid',
+               'displayName',
+               'email',
+               'photoURL',
+               'activeWorkspaceId',
+               'workspaceIds',
+               'workspaces',
+               'settings',
+               'lastSeenAt',
+               'createdAt',
+               'updatedAt'
+             ]) &&
+             data.updatedAt is timestamp &&
+             (!('createdAt' in data) || data.createdAt is timestamp) &&
+             (!('lastSeenAt' in data) || data.lastSeenAt is timestamp) &&
+             (!('uid' in data) || data.uid == userId) &&
+             (!('displayName' in data) || isValidStrVal(data.displayName, 0, 120)) &&
+             (!('email' in data) || data.email == '' || isValidEmail(data.email)) &&
+             (!('photoURL' in data) || data.photoURL == '' || isValidUrl(data.photoURL)) &&
+             (!('activeWorkspaceId' in data) || data.activeWorkspaceId == null || isValidStrVal(data.activeWorkspaceId, 0, 128)) &&
+             (!('workspaceIds' in data) || isValidList(data.workspaceIds, 50)) &&
+             (!('workspaces' in data) || (data.workspaces is map && data.workspaces.size() <= 50)) &&
+             (!('settings' in data) || isValidSettingsMap(data.settings));
+    }
+
+    // Validador de estado completo legado: pastoralData/mainState
+    function isValidMainStateDoc(data) {
+      return data.keys().hasAll(['state', 'updatedAt']) &&
+             data.keys().hasOnly([
+               'state',
+               'updatedAt',
+               'createdAt',
+               'updatedBy',
+               'writerUid',
+               'writerClientId',
+               'lastDevice',
+               'version',
+               'schemaVersion'
+             ]) &&
+             data.updatedAt is timestamp &&
+             isValidSyncMetadata(data) &&
+             data.state is map &&
+             data.state.keys().hasOnly([
+               'deletedIds',
+               'notes',
+               'events',
+               'tasks',
+               'groups',
+               'persons',
+               'people',
+               'songs',
+               'liturgicalScripts',
+               'settings',
+               'customSongs',
+               'customTemplates'
+             ]) &&
+             (!('deletedIds' in data.state) || (data.state.deletedIds is map && data.state.deletedIds.size() <= 5000)) &&
+             (!('notes' in data.state) || isValidList(data.state.notes, 2000)) &&
+             (!('events' in data.state) || isValidList(data.state.events, 2000)) &&
+             (!('tasks' in data.state) || isValidList(data.state.tasks, 2000)) &&
+             (!('groups' in data.state) || isValidList(data.state.groups, 500)) &&
+             (!('persons' in data.state) || isValidList(data.state.persons, 2000)) &&
+             (!('people' in data.state) || isValidList(data.state.people, 2000)) &&
+             (!('songs' in data.state) || isValidList(data.state.songs, 1000)) &&
+             (!('liturgicalScripts' in data.state) || isValidList(data.state.liturgicalScripts, 500)) &&
+             (!('customSongs' in data.state) || isValidList(data.state.customSongs, 1000)) &&
+             (!('customTemplates' in data.state) || isValidList(data.state.customTemplates, 200)) &&
+             (!('settings' in data.state) || isValidSettingsMap(data.state.settings));
+    }
+
+    // Validador de metadatos: pastoralData/meta (rechaza blobs ajenos y prohíbe cloud.apiKey)
+    function isValidMetaDoc(data) {
+      return data.keys().hasAll(['updatedAt']) &&
+             data.keys().hasOnly([
+               'settings',
+               'deletedIds',
+               'customSongs',
+               'customTemplates',
+               'state',
+               'updatedAt',
+               'createdAt',
+               'updatedBy',
+               'writerUid',
+               'writerClientId',
+               'lastDevice',
+               'version',
+               'schemaVersion'
+             ]) &&
+             ('settings' in data || 'deletedIds' in data || 'customSongs' in data || 'customTemplates' in data || 'state' in data) &&
+             data.updatedAt is timestamp &&
+             isValidSyncMetadata(data) &&
+             (!('settings' in data) || isValidSettingsMap(data.settings)) &&
+             (!('deletedIds' in data) || (data.deletedIds is map && data.deletedIds.size() <= 5000)) &&
+             (!('customSongs' in data) || isValidList(data.customSongs, 1000)) &&
+             (!('customTemplates' in data) || isValidList(data.customTemplates, 200)) &&
+             (!('state' in data) || (
+               data.state is map &&
+               data.state.keys().hasOnly(['settings', 'deletedIds', 'customSongs', 'customTemplates']) &&
+               (!('settings' in data.state) || isValidSettingsMap(data.state.settings)) &&
+               (!('deletedIds' in data.state) || (data.state.deletedIds is map && data.state.deletedIds.size() <= 5000)) &&
+               (!('customSongs' in data.state) || isValidList(data.state.customSongs, 1000)) &&
+               (!('customTemplates' in data.state) || isValidList(data.state.customTemplates, 200))
+             ));
+    }
+
+    // Validador modular para colecciones específicas de pastoralData/{docId}
+    function isValidDomainCollectionDoc(docId, data) {
+      return data.keys().hasAll(['updatedAt']) &&
+             data.updatedAt is timestamp &&
+             isValidSyncMetadata(data) &&
+             (!('collection' in data) || data.collection == docId) &&
+             (!('deletedIds' in data) || (data.deletedIds is map && data.deletedIds.size() <= 5000)) &&
+             (
+               (docId == 'notes' &&
+                 data.keys().hasOnly(['collection', 'items', 'notes', 'deletedIds', 'state', 'updatedAt', 'createdAt', 'updatedBy', 'writerUid', 'writerClientId', 'lastDevice', 'version', 'schemaVersion']) &&
+                 ('items' in data || 'notes' in data || 'deletedIds' in data || 'state' in data) &&
+                 (!('items' in data) || isValidList(data.items, 2000)) &&
+                 (!('notes' in data) || isValidList(data.notes, 2000)) &&
+                 (!('state' in data) || (data.state is map && data.state.keys().hasOnly(['items', 'notes', 'deletedIds']) && (!('items' in data.state) || isValidList(data.state.items, 2000)) && (!('notes' in data.state) || isValidList(data.state.notes, 2000)) && (!('deletedIds' in data.state) || (data.state.deletedIds is map && data.state.deletedIds.size() <= 5000))))) ||
+               (docId == 'events' &&
+                 data.keys().hasOnly(['collection', 'items', 'events', 'deletedIds', 'state', 'updatedAt', 'createdAt', 'updatedBy', 'writerUid', 'writerClientId', 'lastDevice', 'version', 'schemaVersion']) &&
+                 ('items' in data || 'events' in data || 'deletedIds' in data || 'state' in data) &&
+                 (!('items' in data) || isValidList(data.items, 2000)) &&
+                 (!('events' in data) || isValidList(data.events, 2000)) &&
+                 (!('state' in data) || (data.state is map && data.state.keys().hasOnly(['items', 'events', 'deletedIds']) && (!('items' in data.state) || isValidList(data.state.items, 2000)) && (!('events' in data.state) || isValidList(data.state.events, 2000)) && (!('deletedIds' in data.state) || (data.state.deletedIds is map && data.state.deletedIds.size() <= 5000))))) ||
+               (docId == 'tasks' &&
+                 data.keys().hasOnly(['collection', 'items', 'tasks', 'deletedIds', 'state', 'updatedAt', 'createdAt', 'updatedBy', 'writerUid', 'writerClientId', 'lastDevice', 'version', 'schemaVersion']) &&
+                 ('items' in data || 'tasks' in data || 'deletedIds' in data || 'state' in data) &&
+                 (!('items' in data) || isValidList(data.items, 2000)) &&
+                 (!('tasks' in data) || isValidList(data.tasks, 2000)) &&
+                 (!('state' in data) || (data.state is map && data.state.keys().hasOnly(['items', 'tasks', 'deletedIds']) && (!('items' in data.state) || isValidList(data.state.items, 2000)) && (!('tasks' in data.state) || isValidList(data.state.tasks, 2000)) && (!('deletedIds' in data.state) || (data.state.deletedIds is map && data.state.deletedIds.size() <= 5000))))) ||
+               (docId == 'groups' &&
+                 data.keys().hasOnly(['collection', 'items', 'groups', 'deletedIds', 'state', 'updatedAt', 'createdAt', 'updatedBy', 'writerUid', 'writerClientId', 'lastDevice', 'version', 'schemaVersion']) &&
+                 ('items' in data || 'groups' in data || 'deletedIds' in data || 'state' in data) &&
+                 (!('items' in data) || isValidList(data.items, 500)) &&
+                 (!('groups' in data) || isValidList(data.groups, 500)) &&
+                 (!('state' in data) || (data.state is map && data.state.keys().hasOnly(['items', 'groups', 'deletedIds']) && (!('items' in data.state) || isValidList(data.state.items, 500)) && (!('groups' in data.state) || isValidList(data.state.groups, 500)) && (!('deletedIds' in data.state) || (data.state.deletedIds is map && data.state.deletedIds.size() <= 5000))))) ||
+               (docId == 'persons' &&
+                 data.keys().hasOnly(['collection', 'items', 'persons', 'people', 'deletedIds', 'state', 'updatedAt', 'createdAt', 'updatedBy', 'writerUid', 'writerClientId', 'lastDevice', 'version', 'schemaVersion']) &&
+                 ('items' in data || 'persons' in data || 'people' in data || 'deletedIds' in data || 'state' in data) &&
+                 (!('items' in data) || isValidList(data.items, 2000)) &&
+                 (!('persons' in data) || isValidList(data.persons, 2000)) &&
+                 (!('people' in data) || isValidList(data.people, 2000)) &&
+                 (!('state' in data) || (data.state is map && data.state.keys().hasOnly(['items', 'persons', 'people', 'deletedIds']) && (!('items' in data.state) || isValidList(data.state.items, 2000)) && (!('persons' in data.state) || isValidList(data.state.persons, 2000)) && (!('people' in data.state) || isValidList(data.state.people, 2000)) && (!('deletedIds' in data.state) || (data.state.deletedIds is map && data.state.deletedIds.size() <= 5000))))) ||
+               (docId == 'songs' &&
+                 data.keys().hasOnly(['collection', 'items', 'songs', 'customSongs', 'deletedIds', 'state', 'updatedAt', 'createdAt', 'updatedBy', 'writerUid', 'writerClientId', 'lastDevice', 'version', 'schemaVersion']) &&
+                 ('items' in data || 'songs' in data || 'customSongs' in data || 'deletedIds' in data || 'state' in data) &&
+                 (!('items' in data) || isValidList(data.items, 1000)) &&
+                 (!('songs' in data) || isValidList(data.songs, 1000)) &&
+                 (!('customSongs' in data) || isValidList(data.customSongs, 1000)) &&
+                 (!('state' in data) || (data.state is map && data.state.keys().hasOnly(['items', 'songs', 'customSongs', 'deletedIds']) && (!('items' in data.state) || isValidList(data.state.items, 1000)) && (!('songs' in data.state) || isValidList(data.state.songs, 1000)) && (!('customSongs' in data.state) || isValidList(data.state.customSongs, 1000)) && (!('deletedIds' in data.state) || (data.state.deletedIds is map && data.state.deletedIds.size() <= 5000))))) ||
+               (docId == 'liturgicalScripts' &&
+                 data.keys().hasOnly(['collection', 'items', 'liturgicalScripts', 'customTemplates', 'deletedIds', 'state', 'updatedAt', 'createdAt', 'updatedBy', 'writerUid', 'writerClientId', 'lastDevice', 'version', 'schemaVersion']) &&
+                 ('items' in data || 'liturgicalScripts' in data || 'customTemplates' in data || 'deletedIds' in data || 'state' in data) &&
+                 (!('items' in data) || isValidList(data.items, 500)) &&
+                 (!('liturgicalScripts' in data) || isValidList(data.liturgicalScripts, 500)) &&
+                 (!('customTemplates' in data) || isValidList(data.customTemplates, 200)) &&
+                 (!('state' in data) || (data.state is map && data.state.keys().hasOnly(['items', 'liturgicalScripts', 'customTemplates', 'deletedIds']) && (!('items' in data.state) || isValidList(data.state.items, 500)) && (!('liturgicalScripts' in data.state) || isValidList(data.state.liturgicalScripts, 500)) && (!('customTemplates' in data.state) || isValidList(data.state.customTemplates, 200)) && (!('deletedIds' in data.state) || (data.state.deletedIds is map && data.state.deletedIds.size() <= 5000)))))
+             );
+    }
+
+    // Despachador unificado de validación para pastoralData/{docId}
+    function isValidPastoralDoc(docId, data) {
+      return isAllowedPastoralDocId(docId) && (
+        (docId == 'mainState' && isValidMainStateDoc(data)) ||
+        (docId == 'meta' && isValidMetaDoc(data)) ||
+        (docId in ['notes', 'events', 'tasks', 'groups', 'persons', 'songs', 'liturgicalScripts'] &&
+          isValidDomainCollectionDoc(docId, data))
+      );
+    }
+
+    // ===============================================================
+    // Workspace & Invite Helpers / Espacios Escolares e Invitaciones
+    // ===============================================================
+
+    function isValidInviteCodeFormat(code) {
+      return code is string && code.matches('^[A-Za-z0-9_-]{6,64}$');
+    }
+
+    // Validador de documento raíz: workspaces/{workspaceId}
+    function isValidWorkspaceDoc(data) {
+      return data.keys().hasAll(['name', 'ownerUid', 'members', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly([
+               'name',
+               'schoolName',
+               'description',
+               'ownerUid',
+               'members',
+               'memberNames',
+               'inviteCodeUsed',
+               'createdAt',
+               'updatedAt'
+             ]) &&
+             isValidStrVal(data.name, 1, 120) &&
+             (!('schoolName' in data) || isValidStrVal(data.schoolName, 0, 120)) &&
+             (!('description' in data) || isValidStrVal(data.description, 0, 500)) &&
+             isValidStrVal(data.ownerUid, 1, 128) &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp &&
+             data.members is map &&
+             data.members.size() >= 1 &&
+             data.members.size() <= 100 &&
+             data.members.values().hasOnly(['coordinador', 'catequista', 'coro']) &&
+             data.ownerUid in data.members &&
+             data.members[data.ownerUid] == 'coordinador' &&
+             (!('memberNames' in data) || (data.memberNames is map && data.memberNames.size() <= 100)) &&
+             (!('inviteCodeUsed' in data) || isValidInviteCodeFormat(data.inviteCodeUsed));
+    }
+
+    // Verificar pertenencia al espacio escolar
+    function isWorkspaceMember(workspaceId) {
+      return isAuthenticated() &&
+             exists(/databases/$(database)/documents/workspaces/$(workspaceId)) &&
+             request.auth.uid in get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.members;
+    }
+
+    // Obtener rol del usuario en el espacio (llamar solo tras verificar isWorkspaceMember)
+    function getWorkspaceRole(workspaceId) {
+      return get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.members.get(request.auth.uid, '');
+    }
+
+    // Verificar si el usuario es coordinador del espacio
+    function isWorkspaceCoordinator(workspaceId) {
+      return isWorkspaceMember(workspaceId) && getWorkspaceRole(workspaceId) == 'coordinador';
+    }
+
+    // Control de escritura por rol dentro de workspaces/{workspaceId}/pastoralData/{docId}
+    function canWriteWorkspacePastoralDoc(workspaceId, docId) {
+      return isWorkspaceMember(workspaceId) && (
+        getWorkspaceRole(workspaceId) == 'coordinador' ||
+        (getWorkspaceRole(workspaceId) == 'catequista' &&
+          docId in ['notes', 'events', 'tasks', 'groups', 'persons']) ||
+        (getWorkspaceRole(workspaceId) == 'coro' &&
+          docId in ['songs', 'liturgicalScripts'])
+      );
+    }
+
+    // Validar documento de invitación (subcolección o índice top-level)
+    function isValidWorkspaceInviteDoc(data, expectedWorkspaceId) {
+      return data.keys().hasAll(['workspaceId', 'role', 'active', 'createdAt']) &&
+             data.keys().hasOnly([
+               'workspaceId',
+               'workspaceName',
+               'role',
+               'active',
+               'createdBy',
+               'createdAt',
+               'updatedAt',
+               'expiresAt',
+               'maxUses',
+               'usedCount'
+             ]) &&
+             isValidStrVal(data.workspaceId, 1, 128) &&
+             (expectedWorkspaceId == null || data.workspaceId == expectedWorkspaceId) &&
+             (!('workspaceName' in data) || isValidStrVal(data.workspaceName, 0, 120)) &&
+             isValidRole(data.role) &&
+             data.active is bool &&
+             (!('createdBy' in data) || isValidStrVal(data.createdBy, 1, 128)) &&
+             data.createdAt is timestamp &&
+             (!('updatedAt' in data) || data.updatedAt is timestamp) &&
+             (!('expiresAt' in data) || data.expiresAt is timestamp) &&
+             (!('maxUses' in data) || (data.maxUses is int && data.maxUses >= 1 && data.maxUses <= 1000)) &&
+             (!('usedCount' in data) || (data.usedCount is int && data.usedCount >= 0 && data.usedCount <= 1000));
+    }
+
+    // Verificar que una invitación esté activa, vigente y con usos disponibles
+    function isActiveUnexpiredInvite(inviteData) {
+      return inviteData.active == true &&
+             (!('expiresAt' in inviteData) || inviteData.expiresAt > request.time) &&
+             (!('maxUses' in inviteData) || !('usedCount' in inviteData) || inviteData.usedCount < inviteData.maxUses);
+    }
+
+    // Verificar coincidencia entre el documento de invitación y la unión al workspace
+    function isInviteMatchingWorkspaceJoin(inviteData, workspaceId) {
+      return inviteData.workspaceId == workspaceId &&
+             isActiveUnexpiredInvite(inviteData) &&
+             isValidRole(inviteData.role) &&
+             request.resource.data.members[request.auth.uid] == inviteData.role;
+    }
+
+    // Validar que durante el alta por invitación, memberNames (si cambia) solo agregue/actualice al propio uid
+    function isValidMemberNamesJoinChange() {
+      return !('memberNames' in request.resource.data.diff(resource.data).affectedKeys()) || (
+        'memberNames' in request.resource.data &&
+        request.resource.data.memberNames is map &&
+        request.resource.data.memberNames.size() <= 100 &&
+        (
+          (!('memberNames' in resource.data) &&
+           request.resource.data.memberNames.keys().hasOnly([request.auth.uid])) ||
+          ('memberNames' in resource.data &&
+           resource.data.memberNames is map &&
+           request.resource.data.memberNames.diff(resource.data.memberNames).affectedKeys().hasOnly([request.auth.uid]))
+        ) &&
+        (!(request.auth.uid in request.resource.data.memberNames) ||
+         isValidStrVal(request.resource.data.memberNames[request.auth.uid], 0, 120))
+      );
+    }
+
+    // Permitir unirse a workspaces/{workspaceId} usando un token válido de workspaceInvites/{code}
+    // Requiere incluir inviteCodeUsed en request.resource.data y solo añade request.auth.uid a members (y opcionalmente memberNames)
+    function isValidInviteJoinUpdate(workspaceId) {
+      let code = request.resource.data.get('inviteCodeUsed', '');
+      return isAuthenticated() &&
+             !(request.auth.uid in resource.data.members) &&
+             request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members', 'memberNames', 'updatedAt', 'inviteCodeUsed']) &&
+             request.resource.data.members.diff(resource.data.members).affectedKeys().hasOnly([request.auth.uid]) &&
+             isValidMemberNamesJoinChange() &&
+             'inviteCodeUsed' in request.resource.data &&
+             isValidInviteCodeFormat(code) &&
+             exists(/databases/$(database)/documents/workspaceInvites/$(code)) &&
+             isInviteMatchingWorkspaceJoin(
+               get(/databases/$(database)/documents/workspaceInvites/$(code)).data,
+               workspaceId
+             );
+    }
+
+    // Permitir incremento atómico de usedCount en batch al canjear una invitación
+    function isValidInviteRedemptionCounterUpdate() {
+      let wsPath = /databases/$(database)/documents/workspaces/$(resource.data.workspaceId);
+      return isAuthenticated() &&
+             isActiveUnexpiredInvite(resource.data) &&
+             'usedCount' in resource.data &&
+             request.resource.data.diff(resource.data).affectedKeys().hasOnly(['usedCount', 'active', 'updatedAt']) &&
+             request.resource.data.usedCount == resource.data.usedCount + 1 &&
+             (!('maxUses' in resource.data) || request.resource.data.usedCount <= resource.data.maxUses) &&
+             (
+               request.resource.data.active == resource.data.active ||
+               (request.resource.data.active == false && 'maxUses' in resource.data && request.resource.data.usedCount == resource.data.maxUses)
+             ) &&
+             exists(wsPath) &&
+             !(request.auth.uid in get(wsPath).data.members) &&
+             getAfter(wsPath).data.members.get(request.auth.uid, '') == resource.data.role;
+    }
+
+    // ===============================================================
+    // 1. Personal User Sync / Sincronización Personal por Usuario
+    // ===============================================================
+
+    match /users/{userId} {
+      // Sin listado global de usuarios (protección de PII); acceso estricto al propietario
+      allow get: if isOwner(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+                       uidUnchanged() &&
+                       isValidUserDoc(request.resource.data, userId);
+
+      allow update: if isOwner(userId) &&
+                       uidNotModified() &&
+                       createdAtUnchangedIfPresent() &&
+                       isValidUserDoc(request.resource.data, userId);
+
+      allow delete: if isOwner(userId);
+
+      match /pastoralData/{docId} {
+        allow read: if isOwner(userId) && isAllowedPastoralDocId(docId);
+
+        allow create: if isOwner(userId) &&
+                         isValidPastoralDoc(docId, request.resource.data);
+
+        allow update: if isOwner(userId) &&
+                         createdAtUnchangedIfPresent() &&
+                         isValidPastoralDoc(docId, request.resource.data);
+
+        allow delete: if isOwner(userId) && isAllowedPastoralDocId(docId);
+      }
+    }
+
+    // ===============================================================
+    // 2. Collaborative School Workspaces / Espacios Escolares
+    // ===============================================================
+
+    match /workspaces/{workspaceId} {
+      // Lectura permitida únicamente para miembros actuales (soporta get y queries por members.<uid> u ownerUid)
+      allow read: if isAuthenticated() && (
+        request.auth.uid == resource.data.ownerUid ||
+        request.auth.uid in resource.data.members ||
+        resource.data.members[request.auth.uid] in ['coordinador', 'catequista', 'coro']
+      );
+
+      // Creación: creador debe ser ownerUid y coordinador inicial
+      allow create: if isAuthenticated() &&
+                       isValidWorkspaceDoc(request.resource.data) &&
+                       request.resource.data.ownerUid == request.auth.uid &&
+                       request.resource.data.members[request.auth.uid] == 'coordinador';
+
+      // Actualización: coordinador existente (preservando ownerUid y rol coordinador del owner)
+      // o nuevo colaborador uniéndose estrictamente mediante código de invitación activo (inviteCodeUsed)
+      allow update: if isAuthenticated() &&
+                       areImmutableFieldsUnchanged(['ownerUid', 'createdAt']) &&
+                       isValidWorkspaceDoc(request.resource.data) && (
+                         (request.auth.uid in resource.data.members &&
+                          resource.data.members.get(request.auth.uid, '') == 'coordinador') ||
+                         isValidInviteJoinUpdate(workspaceId)
+                       );
+
+      // Eliminación: exclusivamente el dueño original del espacio escolar
+      allow delete: if isAuthenticated() &&
+                       request.auth.uid == resource.data.ownerUid;
+
+      // Datos pastorales compartidos del colegio por rol
+      match /pastoralData/{docId} {
+        allow read: if isAllowedPastoralDocId(docId) && isWorkspaceMember(workspaceId);
+
+        allow create: if isValidPastoralDoc(docId, request.resource.data) &&
+                         canWriteWorkspacePastoralDoc(workspaceId, docId);
+
+        allow update: if createdAtUnchangedIfPresent() &&
+                         isValidPastoralDoc(docId, request.resource.data) &&
+                         canWriteWorkspacePastoralDoc(workspaceId, docId);
+
+        allow delete: if isAllowedPastoralDocId(docId) && isWorkspaceCoordinator(workspaceId);
+      }
+
+      // Invitaciones internas administradas y listadas exclusivamente por coordinadores
+      match /invites/{inviteCode} {
+        allow read: if isWorkspaceCoordinator(workspaceId);
+
+        allow create: if isWorkspaceCoordinator(workspaceId) &&
+                         isValidInviteCodeFormat(inviteCode) &&
+                         (!('createdBy' in request.resource.data) || request.resource.data.createdBy == request.auth.uid) &&
+                         isValidWorkspaceInviteDoc(request.resource.data, workspaceId);
+
+        allow update: if isWorkspaceCoordinator(workspaceId) &&
+                         areImmutableFieldsUnchanged(['workspaceId', 'createdBy', 'createdAt']) &&
+                         isValidWorkspaceInviteDoc(request.resource.data, workspaceId);
+
+        allow delete: if isWorkspaceCoordinator(workspaceId);
+      }
+    }
+
+    // Índice superior de códigos de invitación para unión directa por código (sin listado)
+    match /workspaceInvites/{inviteCode} {
+      allow list: if false;
+
+      allow get: if isAuthenticated() &&
+                    resource != null && (
+                      isActiveUnexpiredInvite(resource.data) ||
+                      isWorkspaceCoordinator(resource.data.workspaceId)
+                    );
+
+      allow create: if isAuthenticated() &&
+                       isValidInviteCodeFormat(inviteCode) &&
+                       'workspaceId' in request.resource.data &&
+                       isValidStrVal(request.resource.data.workspaceId, 1, 128) &&
+                       isWorkspaceCoordinator(request.resource.data.workspaceId) &&
+                       (!('createdBy' in request.resource.data) || request.resource.data.createdBy == request.auth.uid) &&
+                       isValidWorkspaceInviteDoc(request.resource.data, null);
+
+      allow update: if isAuthenticated() &&
+                       areImmutableFieldsUnchanged(['workspaceId', 'createdBy', 'createdAt']) &&
+                       isValidWorkspaceInviteDoc(request.resource.data, resource.data.workspaceId) && (
+                         isWorkspaceCoordinator(resource.data.workspaceId) ||
+                         isValidInviteRedemptionCounterUpdate()
+                       );
+
+      allow delete: if isAuthenticated() &&
+                       isWorkspaceCoordinator(resource.data.workspaceId);
+    }
+
+    // ===============================================================
+    // 3. Default Deny-All Fallback / Denegación por Defecto
+    // ===============================================================
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

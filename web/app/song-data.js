@@ -52,7 +52,7 @@ function transposeChord(chord, semitones) {
 
   // Si tiene bemoles originalmente o el acorde resultante suele usar bemoles
   const useFlats = root.includes('b') || ['F', 'Bb', 'Eb', 'Ab'].includes(CHROMATIC_SCALE_FLATS[newIdx]);
-  const newRoot = useFlats ? CHROMATIC_FLATS[newIdx] : CHROMATIC_SCALE_SHARPS[newIdx];
+  const newRoot = useFlats ? CHROMATIC_SCALE_FLATS[newIdx] : CHROMATIC_SCALE_SHARPS[newIdx];
 
   // Si tiene un bajo invertido (ej. D/F#)
   if (suffix.includes('/')) {

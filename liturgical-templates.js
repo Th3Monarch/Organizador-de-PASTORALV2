@@ -253,6 +253,13 @@ const DEFAULT_LITURGICAL_TEMPLATES = [
   }
 ];
 
-module.exports = {
+const PastoralTemplates = {
   DEFAULT_LITURGICAL_TEMPLATES
 };
+
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = PastoralTemplates;
+}
+if (typeof window !== 'undefined') {
+  window.PastoralTemplates = PastoralTemplates;
+}

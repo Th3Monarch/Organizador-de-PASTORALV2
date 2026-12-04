@@ -4,14 +4,44 @@
  */
 
 document.addEventListener('DOMContentLoaded', () => {
-  initThreeJSScene();
+  try {
+    initThreeJSScene();
+  } catch (webglErr) {
+    console.warn('[Pastoral Web] WebGL no disponible, continuando en modo ligero:', webglErr);
+  }
   initMockupTabs();
   initSongTransposerDemo();
   initPrayerGeneratorDemo();
   initPaletteSwitcher();
   initThemeToggle();
   initMobileMenu();
+  initScriptExportDemo();
+  initPromptChipsDemo();
 });
+
+function initPromptChipsDemo() {
+  document.querySelectorAll('.prompt-chip[data-demo-prompt]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      if (typeof window.setDemoPrompt === 'function') {
+        window.setDemoPrompt(btn.getAttribute('data-demo-prompt'));
+      }
+    });
+  });
+}
+
+function initScriptExportDemo() {
+  const btn = document.getElementById('landing-export-script-demo-btn');
+  if (!btn) return;
+  btn.addEventListener('click', () => {
+    const orig = btn.innerHTML;
+    btn.disabled = true;
+    btn.textContent = '✓ Guión listo para imprimir o guardar PDF';
+    setTimeout(() => {
+      btn.innerHTML = orig;
+      btn.disabled = false;
+    }, 2600);
+  });
+}
 
 // ========================================================
 // 1. ESCENA 3D CON THREE.JS (WebGL Canvas)
@@ -30,6 +60,13 @@ function initThreeJSScene() {
   const container = document.getElementById('webgl-container');
   if (!container || typeof THREE === 'undefined') return;
 
+  try {
+    renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
+  } catch (err) {
+    console.warn('[Pastoral Web] No se pudo inicializar WebGLRenderer:', err);
+    return;
+  }
+
   // 1. Escena y Niebla Atmosférica
   scene = new THREE.Scene();
   scene.fog = new THREE.FogExp2(0x090d16, 0.0016);
@@ -44,7 +81,6 @@ function initThreeJSScene() {
   camera.position.set(0, 0, 36);
 
   // 3. Renderer
-  renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -292,35 +328,37 @@ function initMouseInteractions(container) {
   let targetCamX = 0;
   let targetCamY = 0;
 
-  // Parallax suave al mover el ratón
+  // Parallax suave al mover el ratón (desactivado durante el arrastre para no interferir)
   window.addEventListener('mousemove', (e) => {
+    if (isDragging) return;
     const normX = (e.clientX - window.innerWidth / 2) / (window.innerWidth / 2);
     const normY = (e.clientY - window.innerHeight / 2) / (window.innerHeight / 2);
 
     targetCamX = normX * 4;
     targetCamY = -normY * 3;
 
-    camera.position.x += (targetCamX - camera.position.x) * 0.05;
-    camera.position.y += (targetCamY - camera.position.y) * 0.05;
-    camera.lookAt(0, 0, 0);
+    if (camera) {
+      camera.position.x += (targetCamX - camera.position.x) * 0.05;
+      camera.position.y += (targetCamY - camera.position.y) * 0.05;
+      camera.lookAt(0, 0, 0);
+    }
 
-    // Mover luz primaria con el cursor
-    primaryPointLight.position.x = 16 + normX * 10;
-    primaryPointLight.position.y = 18 - normY * 10;
+    if (primaryPointLight) {
+      primaryPointLight.position.x = 16 + normX * 10;
+      primaryPointLight.position.y = 18 - normY * 10;
+    }
   });
 
-  // Arrastrar libremente el objeto 3D con el ratón o pantalla táctil
-  window.addEventListener('mousedown', (e) => {
-    // Si hace clic en un botón interactivo, no activar drag del 3D
-    if (e.target.closest('button, a, input, select, .mockup-window-header')) return;
+  const handleDragStart = (x, y, target) => {
+    if (target && target.closest('button, a, input, select, .mockup-window-header')) return;
     isDragging = true;
-    prevMousePos = { x: e.clientX, y: e.clientY };
-  });
+    prevMousePos = { x, y };
+  };
 
-  window.addEventListener('mousemove', (e) => {
-    if (!isDragging) return;
-    const deltaX = e.clientX - prevMousePos.x;
-    const deltaY = e.clientY - prevMousePos.y;
+  const handleDragMove = (x, y) => {
+    if (!isDragging || !centralGroup) return;
+    const deltaX = x - prevMousePos.x;
+    const deltaY = y - prevMousePos.y;
 
     rotationVelocity.y = deltaX * 0.008;
     rotationVelocity.x = deltaY * 0.008;
@@ -328,12 +366,25 @@ function initMouseInteractions(container) {
     centralGroup.rotation.y += rotationVelocity.y;
     centralGroup.rotation.x += rotationVelocity.x;
 
-    prevMousePos = { x: e.clientX, y: e.clientY };
-  });
+    prevMousePos = { x, y };
+  };
 
-  window.addEventListener('mouseup', () => {
-    isDragging = false;
-  });
+  window.addEventListener('mousedown', (e) => handleDragStart(e.clientX, e.clientY, e.target));
+  window.addEventListener('mousemove', (e) => handleDragMove(e.clientX, e.clientY));
+  window.addEventListener('mouseup', () => { isDragging = false; });
+
+  // Soporte táctil para rotación 3D en dispositivos móviles
+  window.addEventListener('touchstart', (e) => {
+    if (e.touches && e.touches.length === 1) {
+      handleDragStart(e.touches[0].clientX, e.touches[0].clientY, e.target);
+    }
+  }, { passive: true });
+  window.addEventListener('touchmove', (e) => {
+    if (e.touches && e.touches.length === 1) {
+      handleDragMove(e.touches[0].clientX, e.touches[0].clientY);
+    }
+  }, { passive: true });
+  window.addEventListener('touchend', () => { isDragging = false; }, { passive: true });
 
   // Botones de cambio de modelo 3D
   document.querySelectorAll('.btn-3d-mode').forEach(btn => {

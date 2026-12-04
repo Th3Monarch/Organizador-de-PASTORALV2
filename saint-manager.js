@@ -171,13 +171,27 @@ function downloadImageAsDataUrl(imageUrl, redirectCount = 0) {
         return resolve(null);
       }
 
+      const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
       const chunks = [];
-      res.on('data', (chunk) => chunks.push(chunk));
+      let totalBytes = 0;
+      let abortedTooLarge = false;
+      res.on('data', (chunk) => {
+        totalBytes += chunk.length;
+        if (totalBytes > MAX_IMAGE_BYTES) {
+          abortedTooLarge = true;
+          req.destroy();
+          return;
+        }
+        chunks.push(chunk);
+      });
       res.on('end', () => {
+        if (abortedTooLarge) return resolve(null);
         try {
           const buffer = Buffer.concat(chunks);
           if (buffer.length < 50) return resolve(null);
-          const contentType = res.headers['content-type'] || 'image/jpeg';
+          const rawCt = res.headers['content-type'] || 'image/jpeg';
+          const contentType = rawCt.split(';')[0].trim() || 'image/jpeg';
+          if (!contentType.startsWith('image/')) return resolve(null);
           const dataUrl = `data:${contentType};base64,${buffer.toString('base64')}`;
           resolve(dataUrl);
         } catch (_) {
@@ -502,7 +516,8 @@ Devuelve EXCLUSIVAMENTE un objeto JSON válido con esta estructura:
     const rawResponse = await cloudManager.generateDirectText({
       provider: cloudSettings.provider || 'gemini',
       apiKey: cloudSettings.apiKey,
-      model: cloudSettings.model || 'gemini-flash-latest',
+      model: cloudSettings.model || 'gemini-2.5-flash',
+      temperature: 0.5,
       prompt
     });
 

@@ -52,7 +52,7 @@ function transposeChord(chord, semitones) {
 
   // Si tiene bemoles originalmente o el acorde resultante suele usar bemoles
   const useFlats = root.includes('b') || ['F', 'Bb', 'Eb', 'Ab'].includes(CHROMATIC_SCALE_FLATS[newIdx]);
-  const newRoot = useFlats ? CHROMATIC_FLATS[newIdx] : CHROMATIC_SCALE_SHARPS[newIdx];
+  const newRoot = useFlats ? CHROMATIC_SCALE_FLATS[newIdx] : CHROMATIC_SCALE_SHARPS[newIdx];
 
   // Si tiene un bajo invertido (ej. D/F#)
   if (suffix.includes('/')) {
@@ -858,7 +858,7 @@ su [A7] nombre es [D]Jesús.`
   }
 ];
 
-module.exports = {
+const PastoralSongData = {
   DEFAULT_SONGS,
   transposeChord,
   transposeText,
@@ -868,3 +868,10 @@ module.exports = {
   ANGLO_TO_LATIN,
   LATIN_TO_ANGLO
 };
+
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = PastoralSongData;
+}
+if (typeof window !== 'undefined') {
+  window.PastoralSongData = PastoralSongData;
+}

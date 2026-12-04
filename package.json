@@ -1,11 +1,12 @@
 {
   "name": "organizador-pastoral",
-  "version": "2.5.23",
+  "version": "2.6.0",
   "description": "Organizador de escritorio para la pastoral de un colegio católico con asistente de IA integrado",
   "main": "main.js",
   "author": "Manuel Guia",
   "license": "MIT",
   "scripts": {
+    "test": "node tests/run-all.js",
     "start": "electron .",
     "dist": "electron-builder",
     "dist:portable": "electron-builder --win portable",

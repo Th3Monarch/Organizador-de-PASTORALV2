@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self' data: blob: https:; img-src 'self' data: blob: https: http:; style-src 'self' 'unsafe-inline' https:; font-src 'self' data: https:; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://apis.google.com https://*.firebaseapp.com https://*.googleapis.com https://accounts.google.com https://cdnjs.cloudflare.com; worker-src 'self' blob:; frame-src 'self' https: https://*.firebaseapp.com https://accounts.google.com; connect-src 'self' https: wss:;">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' data: blob: https:; img-src 'self' data: blob: https:; style-src 'self' 'unsafe-inline' https:; font-src 'self' data: https:; script-src 'self' https://www.gstatic.com https://apis.google.com https://*.firebaseapp.com https://*.googleapis.com https://accounts.google.com https://cdnjs.cloudflare.com; worker-src 'self' blob:; frame-src 'self' https: https://*.firebaseapp.com https://accounts.google.com; object-src 'none'; base-uri 'self'; connect-src 'self' https: wss:;">
   <title>Organizador Pastoral - Web & iOS PWA</title>
   
   <!-- PWA & iOS Safari Meta Tags -->
@@ -22,7 +22,7 @@
   <link rel="icon" type="image/png" sizes="512x512" href="icons/icon-512.png">
   <link rel="shortcut icon" href="icons/icon-192.png">
 
-  <link rel="stylesheet" href="styles.css?v=2.5.23">
+  <link rel="stylesheet" href="styles.css?v=2.6.0">
 </head>
 <body class="theme-light">
   <!-- Layout Principal de la Aplicación -->
@@ -423,6 +423,9 @@
           </div>
         </div>
 
+        <!-- Alerta de Preparativos Pendientes (Checklist próximos eventos) -->
+        <div class="dash-prep-card" id="dash-prep-alerts" style="display:none;"></div>
+
         <!-- Fila de Contenido Dividido: Próximos Eventos y Tareas Pendientes -->
         <div class="dashboard-split-row">
           <!-- Columna: Próximos Eventos -->
@@ -543,6 +546,9 @@
             <p class="view-desc">Misas, retiros, convivencias y celebraciones del colegio</p>
           </div>
           <div class="view-header-actions">
+            <button class="btn btn-secondary" id="btn-batch-import-events" title="Importar cronograma o lista de fechas con vista previa editable">
+              <span>📥 Importar Cronograma</span>
+            </button>
             <!-- Plantillas de Celebraciones Católicas Escolares -->
             <button class="btn btn-secondary" id="btn-event-templates" title="Insertar eventos escolares y litúrgicos típicos con checklist y detalles">
               <svg viewBox="0 0 24 24" width="16" height="16" fill="#f59e0b"><path d="M12 2L15.09 8.26L22 9.27L17 14.14L18.18 21.02L12 17.77L5.82 21.02L7 14.14L2 9.27L8.91 8.26L12 2Z"/></svg>
@@ -1130,6 +1136,12 @@
                 <span>Activar avisos y notificaciones del sistema de escritorio</span>
               </label>
             </div>
+            <div class="form-row-2" style="margin-top:12px;">
+              <div class="form-group" style="margin-bottom:0;">
+                <label for="settings-reminder-days">Anticipación de alertas de preparativos antes de un evento (días):</label>
+                <input type="number" id="settings-reminder-days" min="0" max="60" value="3" style="max-width:140px;">
+              </div>
+            </div>
           </div>
 
           <!-- Tarjeta: Asistente de IA (Gemini / OpenRouter) -->
@@ -1221,6 +1233,59 @@
               </div>
             </div>
 
+            <!-- Panel Colaborativo: Espacio del Colegio (Opcional) -->
+            <div class="workspace-card-box" id="workspace-panel-settings">
+              <div class="workspace-card-header">
+                <div>
+                  <strong>🏫 Espacio Compartido del Colegio</strong>
+                  <div class="workspace-status-line" id="ws-status-label">Modo activo: Nube Personal</div>
+                </div>
+                <span class="workspace-role-pill" id="ws-active-role-pill" style="display:none;"></span>
+              </div>
+
+              <div id="ws-personal-controls" class="workspace-controls-grid">
+                <div class="workspace-action-col">
+                  <label for="ws-create-name">Crear nuevo espacio escolar (como Coordinador):</label>
+                  <div class="input-with-button">
+                    <input type="text" id="ws-create-name" placeholder="ej: Pastoral Colegio Santo Domingo">
+                    <button type="button" class="btn btn-primary btn-sm" id="btn-ws-create">Crear</button>
+                  </div>
+                </div>
+                <div class="workspace-action-col">
+                  <label for="ws-join-code">O unirme con un código de invitación:</label>
+                  <div class="input-with-button">
+                    <input type="text" id="ws-join-code" placeholder="PAS-XXXXXX-XXXX" style="text-transform:uppercase;">
+                    <button type="button" class="btn btn-secondary btn-sm" id="btn-ws-join">Unirme</button>
+                  </div>
+                </div>
+              </div>
+
+              <div id="ws-active-controls" style="display:none;">
+                <div class="workspace-invite-row" id="ws-coordinator-invites" style="display:none;">
+                  <label for="ws-invite-role">Invitar colaborador con rol:</label>
+                  <div class="input-with-button" style="flex-wrap:wrap;">
+                    <select id="ws-invite-role" style="max-width:220px;">
+                      <option value="catequista">Catequista (Eventos, Notas, Tareas, Comunidad)</option>
+                      <option value="coro">Coro / Liturgia (Cantos y Guiones)</option>
+                      <option value="coordinador">Co-Coordinador (Acceso completo)</option>
+                    </select>
+                    <button type="button" class="btn btn-secondary btn-sm" id="btn-ws-gen-invite">Generar código</button>
+                  </div>
+                  <div id="ws-generated-code-wrap" class="workspace-code-result" style="display:none;">
+                    <span>Código activo: <strong id="ws-generated-code-text"></strong></span>
+                    <button type="button" class="btn btn-ghost btn-sm" id="btn-ws-copy-invite">Copiar</button>
+                  </div>
+                </div>
+                <div id="ws-members-wrap" class="workspace-members-wrap" style="display:none;">
+                  <strong style="font-size:0.82rem; display:block; margin-bottom:6px;">Equipo Pastoral Conectado:</strong>
+                  <div id="ws-members-list"></div>
+                </div>
+                <div style="margin-top:10px; display:flex; justify-content:flex-end;">
+                  <button type="button" class="btn btn-ghost btn-sm text-danger" id="btn-ws-leave">Volver a mi Espacio Personal</button>
+                </div>
+              </div>
+            </div>
+
             <!-- Panel Desplegable: Credenciales de Firebase -->
             <details class="settings-details-box" id="firebase-config-details">
               <summary style="font-weight:600; cursor:pointer; color:var(--text-secondary); margin-bottom:12px;">
@@ -1298,7 +1363,7 @@
               </div>
               <div class="about-info">
                 <h4>Organizador Pastoral Web & PWA</h4>
-                <p>Versión 2.5.23 &bull; Sincronización en la Nube con Google & Firebase &bull; Modo Offline-First</p>
+                <p>Versión 2.6.0 &bull; Sincronización en la Nube con Google & Firebase &bull; Modo Offline-First</p>
                 <p class="about-author">Desarrollado con dedicación pastoral por <strong>Manuel Guia</strong></p>
                 <p class="about-motto"><em>"Veritas" &bull; "Contemplari et contemplata aliis tradere"</em></p>
               </div>
@@ -1629,6 +1694,7 @@
       </div>
       <div class="modal-footer">
         <button class="btn btn-secondary" id="repertoire-copy-btn">Copiar Lista</button>
+        <button class="btn btn-secondary" id="repertoire-projector-btn" title="Presentar lista completa en Proyector o Atril">🎤 Modo Misa / Proyector</button>
         <button class="btn btn-primary" id="repertoire-print-btn">
           <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M19 8H5c-1.66 0-3 1.34-3 3v6h4v4h12v-4h4v-6c0-1.66-1.34-3-3-3zm-3 11H8v-5h8v5zm3-7c-.55 0-1-.45-1-1s.45-1 1-1 1 .45 1 1-.45 1-1 1zm-1-9H6v4h12V3z"/></svg>
           <span>Imprimir Hoja de Cantos</span>
@@ -2074,6 +2140,10 @@
         </div>
 
         <div id="modal-cloud-connected-actions" style="display:none;">
+          <div id="modal-workspace-banner" class="workspace-modal-banner">
+            <span id="modal-workspace-status">Espacio activo: Personal</span>
+            <button type="button" class="btn btn-ghost btn-sm" id="modal-btn-open-workspace-settings">🏫 Gestionar Colegio</button>
+          </div>
           <div style="display:flex; gap:10px; flex-direction:column;">
             <button type="button" class="btn btn-primary" id="modal-btn-force-sync" style="width:100%; justify-content:center;">
               <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M17.65 6.35C16.2 4.9 14.21 4 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08c-.82 2.33-3.04 4-5.65 4-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>
@@ -2131,15 +2201,19 @@
   <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore-compat.js"></script>
 
   <!-- PDF.js local para extracción client-side de documentos PDF sin depender de parsers remotos de IA -->
-  <script src="pdf.min.js?v=2.5.23"></script>
+  <script src="pdf.min.js?v=2.6.0"></script>
 
-  <!-- Scripts: Datos Litúrgicos, Adaptador PWA iOS, Firebase Sync y Lógica de la Aplicación -->
-  <script src="song-data.js?v=2.5.23"></script>
-  <script src="liturgical-templates.js?v=2.5.23"></script>
-  <script src="liturgical.js?v=2.5.23"></script>
-  <script src="markdown.js?v=2.5.23"></script>
-  <script src="pastoral-firebase.js?v=2.5.23"></script>
-  <script src="pastoral-pwa-adapter.js?v=2.5.23"></script>
-  <script src="app.js?v=2.5.23"></script>
+  <!-- Scripts: Datos Litúrgicos, Adaptador PWA iOS, Módulos Modulares, Firebase Sync y Aplicación -->
+  <script src="song-data.js?v=2.6.0"></script>
+  <script src="liturgical-templates.js?v=2.6.0"></script>
+  <script src="liturgical.js?v=2.6.0"></script>
+  <script src="markdown.js?v=2.6.0"></script>
+  <script src="pastoral-firebase.js?v=2.6.0"></script>
+  <script src="pastoral-undo.js?v=2.6.0"></script>
+  <script src="pastoral-projector.js?v=2.6.0"></script>
+  <script src="pastoral-batch-import.js?v=2.6.0"></script>
+  <script src="pastoral-exports.js?v=2.6.0"></script>
+  <script src="pastoral-pwa-adapter.js?v=2.6.0"></script>
+  <script src="app.js?v=2.6.0"></script>
 </body>
 </html>

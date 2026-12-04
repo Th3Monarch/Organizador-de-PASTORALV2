@@ -27,6 +27,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       backgroundStyle: 'tinted',
       showWelcome: true,
       notifications: true,
+      reminderDaysBefore: 3,
+      workspace: { id: '', name: '', role: 'coordinador' },
       cloud: {
         apiKey: '',
         model: 'openrouter/free'
@@ -34,15 +36,52 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   };
 
+  let undoManager = null;
+  function initUndoSupport() {
+    if (!window.PastoralUndo || typeof window.PastoralUndo.createUndoManager !== 'function') return;
+    undoManager = window.PastoralUndo.createUndoManager({
+      notify: (msg, type) => showToast(msg, type || 'info'),
+      onRestore: async (entry) => {
+        if (!entry || !entry.module || !entry.item) return;
+        if (state.deletedIds && entry.item.id) {
+          delete state.deletedIds[String(entry.item.id)];
+        }
+        (entry.extraDeletedIds || []).forEach(did => {
+          if (state.deletedIds) delete state.deletedIds[String(did)];
+        });
+        if (!Array.isArray(state[entry.module])) state[entry.module] = [];
+        const targetIdx = Math.min(Math.max(0, entry.index || 0), state[entry.module].length);
+        state[entry.module].splice(targetIdx, 0, entry.item);
+        await persistData();
+        if (window.pastoralFirebase && typeof window.pastoralFirebase.pushState === 'function') {
+          window.pastoralFirebase.pushState(state, true);
+        }
+        updateTasksBadge();
+        renderCurrentView();
+        renderDashboard();
+      }
+    });
+    undoManager.bindKeyboardShortcut();
+  }
+  initUndoSupport();
+
+  function recordUndoDelete(moduleName, item, index, label) {
+    if (undoManager && item) {
+      undoManager.pushAndNotify({ module: moduleName, item, index, label: label || item.title || item.name || 'Elemento' });
+    }
+  }
+
   // Variables de control de UI
   let currentView = 'dashboard';
   let activeTagFilter = null;
   let calendarYear = new Date().getFullYear();
   let calendarMonth = new Date().getMonth(); // 0..11
-  let selectedDateStr = new Date().toISOString().split('T')[0];
+  let selectedDateStr = formatDateYMD(new Date());
   let calendarViewMode = 'month'; // 'month' | 'agenda'
   let activeEventCategoryFilter = 'all'; // 'all' o nombre de categoría
-  let currentChatImages = []; // Array de dataURLs (máx 4)
+  let currentChatImages = []; // Array de dataURLs / archivos
+  let pendingChatAttachments = 0;
+  let morningPrayerReqSeq = 0;
   let isGeneratingChat = false;
   let currentStreamAccumulatedText = '';
   let currentStreamStatusText = 'Pensando...';
@@ -134,6 +173,38 @@ document.addEventListener('DOMContentLoaded', async () => {
       // Notificar eventos de hoy si las notificaciones están activas
       checkTodayNotifications();
 
+      // Enrutamiento PWA por hash (#events, #songs, #ai) y Share Target
+      const applyPwaUrlRoute = () => {
+        const hashMap = {
+          '#events': 'events', '#calendario': 'events',
+          '#notes': 'notes', '#notas': 'notes',
+          '#tasks': 'tasks', '#tareas': 'tasks',
+          '#songs': 'songbook', '#songbook': 'songbook', '#cancionero': 'songbook',
+          '#ai': 'ai-chat', '#ai-chat': 'ai-chat',
+          '#scripts': 'liturgical-scripts', '#liturgical-scripts': 'liturgical-scripts',
+          '#community': 'community', '#comunidad': 'community',
+          '#settings': 'settings', '#ajustes': 'settings'
+        };
+        const targetView = hashMap[(window.location.hash || '').toLowerCase()];
+        if (targetView) switchView(targetView);
+
+        try {
+          const sp = new URLSearchParams(window.location.search);
+          const sharedParts = [sp.get('title'), sp.get('text'), sp.get('url')].filter(Boolean);
+          if (sharedParts.length > 0) {
+            switchView('ai-chat');
+            const ta = document.getElementById('chat-textarea');
+            if (ta) {
+              ta.value = sharedParts.join('\n\n');
+              ta.focus();
+            }
+            window.history.replaceState({}, document.title, window.location.pathname + (window.location.hash || ''));
+          }
+        } catch (_) {}
+      };
+      applyPwaUrlRoute();
+      window.addEventListener('hashchange', applyPwaUrlRoute);
+
     } catch (err) {
       console.error('Error inicializando app:', err);
       showToast('Error cargando los datos guardados: ' + err.message, 'error');
@@ -179,9 +250,23 @@ document.addEventListener('DOMContentLoaded', async () => {
     state.deletedIds[String(id)] = Date.now();
   }
 
+  function compactChatForStorage() {
+    if (!Array.isArray(state.chat)) return;
+    state.chat.forEach(msg => {
+      if (msg && Array.isArray(msg.content)) {
+        msg.content.forEach(part => {
+          if (part && part.type === 'file_url' && part.file_url && part.file_url.extractedText && part.file_url.extractedText.trim() && part.file_url.url) {
+            part.file_url.url = '';
+          }
+        });
+      }
+    });
+  }
+
   async function persistData() {
     try {
-      const res = await window.pastoral.saveData(state);
+      compactChatForStorage();
+      const res = await window.pastoral.saveData(state, !isProcessingRemoteUpdate);
       if (!res.success) {
         showToast('Error guardando datos: ' + res.error, 'error');
       }
@@ -843,10 +928,69 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (statTasks) statTasks.textContent = tasksCount;
     if (statPersons) statPersons.textContent = personsCount;
 
+    // 4.5. Alerta de Preparativos Pendientes (Checklist dentro de N días configurados)
+    const prepAlertsEl = document.getElementById('dash-prep-alerts');
+    if (prepAlertsEl) {
+      const todayStrPrep = formatDateYMD(now);
+      const reminderDays = Math.min(60, Math.max(0, parseInt(state.settings?.reminderDaysBefore ?? 3, 10) || 0));
+      const todayMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+      const urgentPrepEvents = (state.events || []).filter(e => {
+        if (!e || !e.date || e.date < todayStrPrep || !Array.isArray(e.checklist)) return false;
+        const pendingItems = e.checklist.filter(c => c && !c.done);
+        if (pendingItems.length === 0) return false;
+        const [yy, mm, dd] = e.date.split('-').map(Number);
+        const evTime = new Date(yy, (mm || 1) - 1, dd || 1).getTime();
+        const diffDays = Math.round((evTime - todayMidnight) / 86400000);
+        return diffDays >= 0 && diffDays <= reminderDays;
+      }).sort((a, b) => a.date.localeCompare(b.date));
+
+      if (urgentPrepEvents.length === 0) {
+        prepAlertsEl.style.display = 'none';
+        prepAlertsEl.innerHTML = '';
+      } else {
+        prepAlertsEl.style.display = 'block';
+        prepAlertsEl.innerHTML = `
+          <div class="dash-prep-header">
+            <h3>⏳ Preparativos Pendientes (${urgentPrepEvents.length})</h3>
+            <small style="color:var(--text-muted);">Próximos ${reminderDays} día(s)</small>
+          </div>
+          <div class="dash-prep-list">
+            ${urgentPrepEvents.slice(0, 6).map(ev => {
+              const totalChk = ev.checklist.length;
+              const pendChk = ev.checklist.filter(c => !c.done);
+              const [yy, mm, dd] = ev.date.split('-').map(Number);
+              const diffDays = Math.round((new Date(yy, (mm || 1) - 1, dd || 1).getTime() - todayMidnight) / 86400000);
+              const whenLabel = diffDays === 0 ? '¡HOY!' : (diffDays === 1 ? 'Mañana' : `En ${diffDays} días`);
+              return `
+                <div class="dash-prep-item">
+                  <div class="dash-prep-item-top">
+                    <strong>${escapeHtml(ev.title)}</strong>
+                    <span class="dash-prep-badge">${whenLabel}</span>
+                  </div>
+                  <div style="font-size:0.78rem; color:var(--text-muted);">
+                    ${pendChk.length} de ${totalChk} preparativos sin marcar: ${escapeHtml(pendChk.slice(0, 2).map(c => c.text).join(', '))}${pendChk.length > 2 ? '...' : ''}
+                  </div>
+                  <div>
+                    <button type="button" class="btn btn-sm btn-ghost dash-open-prep-btn" data-date="${ev.date}">Revisar checklist →</button>
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        `;
+        prepAlertsEl.querySelectorAll('.dash-open-prep-btn').forEach(btn => {
+          btn.addEventListener('click', () => {
+            switchView('events');
+            openDayDetailDrawer(btn.dataset.date);
+          });
+        });
+      }
+    }
+
     // 5. Próximos eventos inmediatos (los siguientes 5 eventos desde hoy)
     const eventsList = document.getElementById('dash-events-list');
     if (eventsList) {
-      const todayStr = now.toISOString().split('T')[0];
+      const todayStr = formatDateYMD(now);
       const futureEvents = (state.events || [])
         .filter(e => e.date >= todayStr)
         .sort((a, b) => a.date.localeCompare(b.date))
@@ -999,7 +1143,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   function isSaintCacheValid(cache) {
     if (!cache || !cache.dateKey || !cache.name || !cache.history) return false;
     // Si la caché carece de foto, invalidar para cargar de inmediato el retrato de arte sacro
-    if (!cache.imageUrl) {
+    if (cache.imageUrl === undefined) {
       return false;
     }
     // Si contiene entidades sin decodificar
@@ -1221,7 +1365,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const bodyHtml = `
       <div style="text-align: center; padding: 6px 0;">
         <div style="max-height: 440px; overflow: hidden; border-radius: 12px; margin-bottom: 14px; background: rgba(0,0,0,0.3); box-shadow: 0 8px 24px rgba(0,0,0,0.3); display: flex; align-items: center; justify-content: center; border: 1px solid var(--border-color);">
-          <img src="${escapeHtml(saint.imageUrl)}" referrerpolicy="no-referrer" alt="${escapeHtml(cleanName)}" style="max-width: 100%; max-height: 440px; object-fit: contain; display: block; border-radius: 12px;" onerror="this.onerror=null; this.parentElement.innerHTML='<p style=\\'color:var(--text-muted); padding:30px;\\'>No se pudo cargar la imagen en alta resolución.</p>';" />
+          <img id="saint-modal-preview-img" src="${escapeHtml(saint.imageUrl)}" referrerpolicy="no-referrer" alt="${escapeHtml(cleanName)}" style="max-width: 100%; max-height: 440px; object-fit: contain; display: block; border-radius: 12px;" />
         </div>
         <h4 style="margin: 0 0 6px 0; color: var(--text-primary); font-size: 1.15rem; font-weight: 700;">${escapeHtml(cleanName)}</h4>
         <p style="margin: 0; color: var(--text-muted); font-size: 0.88rem; font-style: italic;">${escapeHtml(cleanTitle)}</p>
@@ -1232,6 +1376,14 @@ document.addEventListener('DOMContentLoaded', async () => {
       bodyHtml,
       onSave: () => true
     });
+    const modalImg = document.getElementById('saint-modal-preview-img');
+    if (modalImg) {
+      modalImg.addEventListener('error', () => {
+        if (modalImg.parentElement) {
+          modalImg.parentElement.innerHTML = '<p style="color:var(--text-muted); padding:30px;">No se pudo cargar la imagen en alta resolución.</p>';
+        }
+      });
+    }
     if (genericModalSaveBtn) {
       genericModalSaveBtn.style.display = 'none';
     }
@@ -1496,6 +1648,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   // Modal: Oración de la Mañana Escolar
   async function openMorningPrayerModal(audience = activePrayerAudience, forceRegen = false) {
     activePrayerAudience = audience;
+    const reqSeq = ++morningPrayerReqSeq;
     const modal = document.getElementById('morning-prayer-modal');
     if (!modal) return;
 
@@ -1518,10 +1671,13 @@ document.addEventListener('DOMContentLoaded', async () => {
     try {
       const res = await window.pastoral.readings.generateMorningPrayer({
         audience,
-        gospel: state.dailyReadings?.gospel
+        gospel: state.dailyReadings?.gospel,
+        force: forceRegen
       });
 
-      if (res && res.success && res.prayer) {
+      if (reqSeq !== morningPrayerReqSeq) return;
+
+      if (res && res.success && res.prayer && typeof res.prayer === 'object') {
         currentPrayerData = res.prayer;
         const p = res.prayer;
 
@@ -1588,55 +1744,85 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   });
 
+  async function exportPrintAreaToPdf(htmlContent, filename, successMsg = 'Documento PDF generado correctamente') {
+    const printArea = document.getElementById('print-area');
+    if (!printArea || !htmlContent) return;
+
+    printArea.innerHTML = htmlContent;
+
+    // Esperar 2 frames para asegurar reflujo completo de estilos @media print antes de capturar
+    await new Promise(resolve => {
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => requestAnimationFrame(resolve));
+      } else {
+        setTimeout(resolve, 32);
+      }
+    });
+
+    let cleaned = false;
+    const cleanup = () => {
+      if (cleaned) return;
+      cleaned = true;
+      printArea.innerHTML = '';
+    };
+
+    const scheduleAfterPrintCleanup = () => {
+      const onAfterPrint = () => {
+        window.removeEventListener('afterprint', onAfterPrint);
+        cleanup();
+      };
+      window.addEventListener('afterprint', onAfterPrint);
+      setTimeout(() => {
+        window.removeEventListener('afterprint', onAfterPrint);
+        cleanup();
+      }, 60000);
+    };
+
+    if (window.pastoral && typeof window.pastoral.printToPdf === 'function') {
+      try {
+        const res = await window.pastoral.printToPdf(filename);
+        if (res && res.canceled) {
+          cleanup();
+          return;
+        }
+        if (res && res.isBrowserPrint) {
+          scheduleAfterPrintCleanup();
+          return;
+        }
+        if (res && res.success) {
+          showToast(successMsg, 'success');
+          cleanup();
+          return;
+        }
+        if (res && res.error) {
+          showToast(`Error al exportar PDF: ${res.error}`, 'error');
+          cleanup();
+          return;
+        }
+      } catch (e) {
+        // Fallback a window.print() si el puente nativo falla
+      }
+    }
+
+    scheduleAfterPrintCleanup();
+    window.print();
+  }
+
   // Imprimir hoja de oración para la sala de clases
-  document.getElementById('prayer-modal-print-btn')?.addEventListener('click', () => {
+  document.getElementById('prayer-modal-print-btn')?.addEventListener('click', async () => {
     if (!currentPrayerData) return;
     const p = currentPrayerData;
-    const printArea = document.getElementById('print-area');
-    if (!printArea) return;
-
-    const schoolName = state.settings.schoolName || 'Colegio Católico';
-    const now = new Date();
-    const dateFormatted = now.toLocaleDateString('es-ES', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
-
-    printArea.innerHTML = `
-      <div style="font-family: Arial, sans-serif; padding: 30px; max-width: 750px; margin: 0 auto; color: #111;">
-        <div style="text-align: center; border-bottom: 2px solid #b45309; padding-bottom: 12px; margin-bottom: 20px;">
-          <h3 style="margin: 0; color: #b45309; font-size: 1.1rem; text-transform: uppercase;">${escapeHtml(schoolName)} • Pastoral Escolar</h3>
-          <h1 style="margin: 8px 0; font-size: 1.6rem; color: #111;">${escapeHtml(cleanSaintText(p.title))}</h1>
-          <p style="margin: 0; font-size: 0.9rem; color: #666; font-style: italic;">${dateFormatted}</p>
-        </div>
-
-        <p style="text-align: center; font-style: italic; font-weight: bold; color: #b45309; margin-bottom: 16px;">
-          ${escapeHtml(cleanSaintText(p.signOfCross || 'En el nombre del Padre, y del Hijo y del Espíritu Santo. Amén.'))}
-        </p>
-
-        ${p.gospelEcho ? `
-          <div style="background: #f8fafc; border-left: 4px solid #3b82f6; padding: 12px 16px; margin-bottom: 18px; font-style: italic; font-size: 1rem;">
-            «${escapeHtml(cleanSaintText(p.gospelEcho))}»
-          </div>
-        ` : ''}
-
-        <div style="font-size: 1.05rem; line-height: 1.7; margin-bottom: 20px;">
-          ${(p.reflection || '').split('\n\n').map(para => `<p style="margin-bottom: 12px;">${escapeHtml(cleanSaintText(para))}</p>`).join('')}
-        </div>
-
-        ${Array.isArray(p.petitions) && p.petitions.length > 0 ? `
-          <div style="background: #fffbeb; border: 1px solid #fde68a; padding: 14px 18px; border-radius: 8px; margin-bottom: 20px;">
-            <h4 style="margin: 0 0 10px 0; color: #b45309; font-size: 1rem;">Peticiones de nuestra comunidad:</h4>
-            <ul style="margin: 0; padding-left: 20px; line-height: 1.6; font-size: 1rem;">
-              ${p.petitions.map(pet => `<li>${escapeHtml(cleanSaintText(pet))} (<em>R: Te lo pedimos, Señor</em>)</li>`).join('')}
-            </ul>
-          </div>
-        ` : ''}
-
-        <p style="text-align: center; font-weight: bold; font-size: 1.05rem; color: #111; margin-top: 24px;">
-          ${escapeHtml(cleanSaintText(p.closing || 'Padre Nuestro... Amén.'))}
-        </p>
-      </div>
-    `;
-
-    window.print();
+    const html = window.PastoralExports
+      ? window.PastoralExports.buildPrayerPrintHtml(p, {
+          schoolName: state.settings.schoolName || 'Colegio Católico',
+          cleanTextFn: cleanSaintText
+        })
+      : '';
+    if (!html) return;
+    const safeName = window.PastoralExports
+      ? window.PastoralExports.sanitizePdfFilename('oracion-', p.title, 'manana')
+      : 'oracion-manana.pdf';
+    await exportPrintAreaToPdf(html, safeName, 'PDF de oración generado correctamente');
   });
 
   // Comprobación periódica cada 30 min por si cambia el día mientras la app sigue abierta
@@ -1753,10 +1939,12 @@ document.addEventListener('DOMContentLoaded', async () => {
         const note = state.notes.find(n => String(n.id) === String(id));
         openConfirmModal({
           title: 'Eliminar Nota',
-          message: `¿Deseas eliminar permanentemente la nota "${note ? escapeHtml(note.title) : ''}"?`,
+          message: `¿Deseas eliminar permanentemente la nota "${note ? note.title : ''}"?`,
           confirmText: 'Eliminar',
           confirmBtnClass: 'btn-danger',
           onConfirm: () => {
+            const idx = state.notes.findIndex(n => String(n.id) === String(id));
+            const snapshot = idx !== -1 ? state.notes[idx] : null;
             markDeleted(id);
             state.notes = state.notes.filter(n => String(n.id) !== String(id));
             persistData();
@@ -1765,7 +1953,8 @@ document.addEventListener('DOMContentLoaded', async () => {
             }
             renderNotes();
             renderDashboard();
-            showToast('Nota eliminada con éxito', 'info');
+            if (snapshot) recordUndoDelete('notes', snapshot, idx, snapshot.title || 'Nota');
+            else showToast('Nota eliminada con éxito', 'info');
           }
         });
       });
@@ -1844,7 +2033,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   function loadNoteTemplate(type) {
-    const today = new Date().toISOString().split('T')[0];
+    const today = formatDateYMD(new Date());
     let noteData = {
       title: '',
       body: '',
@@ -2014,7 +2203,7 @@ Encargado de Pastoral                Representante de Profesores`,
     if (!note || !note.body) return;
 
     let currentIdx = 0;
-    const newBody = note.body.replace(/^(\s*[-*+]\s+\[)([ xX])(\]\s+.*)$/gm, (match, prefix, checkChar, rest) => {
+    const newBody = note.body.replace(/^(\s*(?:[-*+]|\d+[.)])\s+\[)([ xX])(\](?:\s.*)?)$/gm, (match, prefix, checkChar, rest) => {
       if (currentIdx === targetTaskIdx) {
         currentIdx++;
         return `${prefix}${isChecked ? 'x' : ' '}${rest}`;
@@ -2047,37 +2236,13 @@ Encargado de Pastoral                Representante de Profesores`,
 
   document.getElementById('btn-viewer-export-pdf')?.addEventListener('click', async () => {
     const note = (state.notes || []).find(n => n.id === currentViewingNoteId);
-    if (!note) return;
-    const printArea = document.getElementById('print-area');
-    if (!printArea) return;
-
-    printArea.innerHTML = `
-      <div style="font-family: 'Segoe UI', system-ui, sans-serif; padding: 32px; max-width: 800px; margin: 0 auto; color: #1e293b;">
-        <div style="border-bottom: 2px solid #d97706; padding-bottom: 12px; margin-bottom: 20px;">
-          <div style="font-size: 0.85rem; color: #d97706; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px;">
-            ${escapeHtml(state.settings.schoolName || 'Pastoral Escolar')} &bull; Nota Pastoral
-          </div>
-          <h1 style="margin: 6px 0; color: #0f172a; font-size: 1.8rem;">${escapeHtml(note.title)}</h1>
-          <div style="font-size: 0.82rem; color: #64748b; margin-top: 4px;">
-            Fecha: ${note.updatedAt ? note.updatedAt.split('T')[0] : (note.createdAt ? note.createdAt.split('T')[0] : '')}
-            ${note.tags && note.tags.length ? ` &bull; Etiquetas: ${escapeHtml(note.tags.join(', '))}` : ''}
-          </div>
-        </div>
-        <div class="note-markdown-view markdown-body" style="line-height: 1.7; font-size: 1rem;">
-          ${window.renderMarkdown(note.body)}
-        </div>
-        <div style="margin-top: 40px; border-top: 1px solid #e2e8f0; padding-top: 12px; font-size: 0.75rem; color: #94a3b8; text-align: center;">
-          Organizador Pastoral Escolar &bull; Manuel Guia
-        </div>
-      </div>
-    `;
-
-    try {
-      await window.pastoral.printToPdf(`nota-${(note.title || 'pastoral').toLowerCase().replace(/[^a-z0-9]/gi, '_')}.pdf`);
-      showToast('Documento PDF generado correctamente', 'success');
-    } catch (e) {
-      window.print();
-    }
+    if (!note || !window.PastoralExports) return;
+    const html = window.PastoralExports.buildNotePrintHtml(note, {
+      schoolName: state.settings.schoolName || 'Pastoral Escolar',
+      renderMarkdown: window.renderMarkdown
+    });
+    const safeName = window.PastoralExports.sanitizePdfFilename('nota-', note.title, 'pastoral');
+    await exportPrintAreaToPdf(html, safeName, 'Documento PDF generado correctamente');
   });
 
   document.getElementById('btn-viewer-delete-note')?.addEventListener('click', () => {
@@ -2087,10 +2252,12 @@ Encargado de Pastoral                Representante de Profesores`,
     closeNoteViewerModal();
     openConfirmModal({
       title: 'Eliminar Nota',
-      message: `¿Deseas eliminar permanentemente la nota "${note ? escapeHtml(note.title) : ''}"?`,
+      message: `¿Deseas eliminar permanentemente la nota "${note ? note.title : ''}"?`,
       confirmText: 'Eliminar',
       confirmBtnClass: 'btn-danger',
       onConfirm: () => {
+        const idx = state.notes.findIndex(n => String(n.id) === String(id));
+        const snapshot = idx !== -1 ? state.notes[idx] : null;
         markDeleted(id);
         state.notes = state.notes.filter(n => String(n.id) !== String(id));
         persistData();
@@ -2099,7 +2266,8 @@ Encargado de Pastoral                Representante de Profesores`,
         }
         renderNotes();
         renderDashboard();
-        showToast('Nota eliminada con éxito', 'info');
+        if (snapshot) recordUndoDelete('notes', snapshot, idx, snapshot.title || 'Nota');
+        else showToast('Nota eliminada con éxito', 'info');
       }
     });
   });
@@ -2368,33 +2536,16 @@ Encargado de Pastoral                Representante de Profesores`,
 
   // Exportar Notas a PDF con Renderizado Markdown Completo
   document.getElementById('notes-export-pdf-btn')?.addEventListener('click', async () => {
-    const printArea = document.getElementById('print-area');
-    if (!printArea) return;
-
-    printArea.innerHTML = `
-      <div style="font-family: 'Segoe UI', system-ui, sans-serif; padding: 24px;">
-        <h1 style="color: #0f172a; border-bottom: 2px solid #d97706; padding-bottom: 8px;">
-          ${escapeHtml(state.settings.schoolName || 'Pastoral Escolar')} - Registro de Ideas y Notas
-        </h1>
-        <p style="color: #64748b; font-size: 0.9rem;">Generado el ${new Date().toLocaleDateString('es-ES')}</p>
-        <div style="margin-top: 24px;">
-          ${state.notes.map(n => `
-            <div style="margin-bottom: 24px; border: 1px solid #e2e8f0; border-radius: 8px; padding: 18px; background: #ffffff;">
-              <h3 style="margin: 0 0 6px 0; color: #0f172a; font-size: 1.25rem;">${escapeHtml(n.title)}</h3>
-              <div style="font-size: 0.8rem; color: #d97706; margin-bottom: 12px; font-weight: 600;">${(n.tags || []).join(' &bull; ')}</div>
-              <div class="note-markdown-view markdown-body" style="font-size: 0.92rem; line-height: 1.6;">${window.renderMarkdown(n.body)}</div>
-            </div>
-          `).join('')}
-        </div>
-      </div>
-    `;
-
-    try {
-      await window.pastoral.printToPdf('notas-pastoral.pdf');
-      showToast('Documento PDF exportado correctamente', 'success');
-    } catch (e) {
-      window.print();
+    if (!state.notes || state.notes.length === 0) {
+      showToast('No hay notas para exportar a PDF', 'info');
+      return;
     }
+    if (!window.PastoralExports) return;
+    const html = window.PastoralExports.buildAllNotesPrintHtml(state.notes, {
+      schoolName: state.settings.schoolName || 'Pastoral Escolar',
+      renderMarkdown: window.renderMarkdown
+    });
+    await exportPrintAreaToPdf(html, 'notas-pastoral.pdf', 'Documento PDF exportado correctamente');
   });
 
   // Modal "Desde Imagen con IA"
@@ -2413,7 +2564,7 @@ Encargado de Pastoral                Representante de Profesores`,
     fromImageBtn.addEventListener('click', () => {
       // Verificar si hay clave de API configurada
       if (!state.settings.cloud?.apiKey) {
-        showToast('Debes configurar tu Clave de API de OpenRouter en Ajustes para usar la visión de IA.', 'error');
+        showToast('Debes configurar tu Clave de API (Gemini u OpenRouter) en Ajustes para usar la visión de IA.', 'error');
         switchView('settings');
         return;
       }
@@ -2602,7 +2753,7 @@ Encargado de Pastoral                Representante de Profesores`,
     }
 
     const today = new Date();
-    const todayStr = today.toISOString().split('T')[0];
+    const todayStr = formatDateYMD(today);
     const monthEventsMap = getEventsMapForMonth(calendarYear, calendarMonth);
 
     for (let day = 1; day <= totalDays; day++) {
@@ -2867,6 +3018,8 @@ Encargado de Pastoral                Representante de Profesores`,
           confirmText: 'Eliminar',
           confirmBtnClass: 'btn-danger',
           onConfirm: () => {
+            const idx = state.events.findIndex(x => x.id === id);
+            const snapshot = idx !== -1 ? state.events[idx] : null;
             markDeleted(id);
             state.events = state.events.filter(x => x.id !== id);
             persistData();
@@ -2875,7 +3028,8 @@ Encargado de Pastoral                Representante de Profesores`,
             }
             renderCalendar();
             renderDashboard();
-            showToast('Evento eliminado', 'info');
+            if (snapshot) recordUndoDelete('events', snapshot, idx, snapshot.title || 'Evento');
+            else showToast('Evento eliminado', 'info');
           }
         });
       });
@@ -3094,6 +3248,8 @@ Encargado de Pastoral                Representante de Profesores`,
             confirmText: 'Eliminar',
             confirmBtnClass: 'btn-danger',
             onConfirm: () => {
+              const idx = state.events.findIndex(x => x.id === id);
+              const snapshot = idx !== -1 ? state.events[idx] : null;
               markDeleted(id);
               state.events = state.events.filter(x => x.id !== id);
               persistData();
@@ -3103,7 +3259,8 @@ Encargado de Pastoral                Representante de Profesores`,
               renderCalendar();
               renderDashboard();
               closeDayDetailDrawer();
-              showToast('Evento eliminado', 'info');
+              if (snapshot) recordUndoDelete('events', snapshot, idx, snapshot.title || 'Evento');
+              else showToast('Evento eliminado', 'info');
             }
           });
         });
@@ -3144,7 +3301,7 @@ Encargado de Pastoral                Representante de Profesores`,
     const now = new Date();
     calendarYear = now.getFullYear();
     calendarMonth = now.getMonth();
-    selectedDateStr = now.toISOString().split('T')[0];
+    selectedDateStr = formatDateYMD(now);
     renderCalendar();
   });
 
@@ -3641,80 +3798,35 @@ Encargado de Pastoral                Representante de Profesores`,
       showToast('No hay eventos para exportar a .ics', 'info');
       return;
     }
+    if (!window.PastoralExports) return;
 
-    let ics = 'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Organizador Pastoral//ES\r\nCALSCALE:GREGORIAN\r\n';
-
-    state.events.forEach(e => {
-      const dateClean = (e.date || '').replace(/-/g, '');
-      const timeClean = e.time ? e.time.replace(/:/g, '') + '00' : '090000';
-      const dtStart = `${dateClean}T${timeClean}`;
-
-      ics += 'BEGIN:VEVENT\r\n';
-      ics += `UID:${e.id}@pastoral\r\n`;
-      ics += `SUMMARY:${escapeIcs(e.title)}\r\n`;
-      ics += `DTSTART:${dtStart}\r\n`;
-      if (e.location) ics += `LOCATION:${escapeIcs(e.location)}\r\n`;
-      if (e.description) ics += `DESCRIPTION:${escapeIcs(e.description)}\r\n`;
-      if (e.repeat === 'weekly') {
-        ics += `RRULE:FREQ=WEEKLY${e.repeatUntil ? ';UNTIL=' + e.repeatUntil.replace(/-/g, '') + 'T235959Z' : ''}\r\n`;
-      } else if (e.repeat === 'monthly') {
-        ics += `RRULE:FREQ=MONTHLY${e.repeatUntil ? ';UNTIL=' + e.repeatUntil.replace(/-/g, '') + 'T235959Z' : ''}\r\n`;
-      }
-      ics += 'END:VEVENT\r\n';
+    const { ics, exportedCount, skippedCount } = window.PastoralExports.buildIcsResult(state.events, {
+      schoolName: state.settings.schoolName || 'Pastoral Escolar'
     });
+    if (exportedCount === 0) {
+      showToast('No hay eventos con fecha válida para exportar a .ics', 'warning');
+      return;
+    }
 
-    ics += 'END:VCALENDAR\r\n';
     downloadBlob(ics, 'calendario-pastoral.ics', 'text/calendar;charset=utf-8;');
-    showToast('Archivo .ics descargado con éxito', 'success');
+    if (skippedCount > 0) {
+      showToast(`Exportados ${exportedCount} evento(s) a .ics (${skippedCount} omitidos por fecha inválida)`, 'warning');
+    } else {
+      showToast('Archivo .ics descargado con éxito', 'success');
+    }
   });
-
-  function escapeIcs(str) {
-    if (!str) return '';
-    return str.replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\n/g, '\\n');
-  }
 
   // Imprimir Calendario
   document.getElementById('events-print-btn')?.addEventListener('click', async () => {
-    const printArea = document.getElementById('print-area');
-    if (!printArea) return;
-
-    printArea.innerHTML = `
-      <div style="font-family: sans-serif; padding: 20px;">
-        <h1 style="color: #0f172a; border-bottom: 2px solid #d97706; padding-bottom: 8px;">
-          ${escapeHtml(state.settings.schoolName || 'Pastoral')} - Calendario de Actividades
-        </h1>
-        <p style="color: #64748b; font-size: 0.9rem;">Impreso el ${new Date().toLocaleDateString('es-ES')}</p>
-        <table style="width: 100%; border-collapse: collapse; margin-top: 20px; font-size: 0.9rem;">
-          <thead>
-            <tr style="background: #f1f5f9; text-align: left;">
-              <th style="padding: 8px; border: 1px solid #cbd5e1;">Fecha / Hora</th>
-              <th style="padding: 8px; border: 1px solid #cbd5e1;">Evento</th>
-              <th style="padding: 8px; border: 1px solid #cbd5e1;">Categoría</th>
-              <th style="padding: 8px; border: 1px solid #cbd5e1;">Lugar</th>
-              <th style="padding: 8px; border: 1px solid #cbd5e1;">Descripción</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${state.events.sort((a,b) => (a.date||'').localeCompare(b.date||'')).map(e => `
-              <tr>
-                <td style="padding: 8px; border: 1px solid #cbd5e1;">${e.date} ${e.time || ''}</td>
-                <td style="padding: 8px; border: 1px solid #cbd5e1; font-weight: bold;">${escapeHtml(e.title)}</td>
-                <td style="padding: 8px; border: 1px solid #cbd5e1;">${escapeHtml(e.category || '')}</td>
-                <td style="padding: 8px; border: 1px solid #cbd5e1;">${escapeHtml(e.location || '')}</td>
-                <td style="padding: 8px; border: 1px solid #cbd5e1;">${escapeHtml(e.description || '')}</td>
-              </tr>
-            `).join('')}
-          </tbody>
-        </table>
-      </div>
-    `;
-
-    try {
-      await window.pastoral.printToPdf('calendario-pastoral.pdf');
-      showToast('PDF de calendario generado', 'success');
-    } catch (e) {
-      window.print();
+    if (!state.events || state.events.length === 0) {
+      showToast('No hay eventos para exportar a PDF', 'info');
+      return;
     }
+    if (!window.PastoralExports) return;
+    const html = window.PastoralExports.buildCalendarPrintHtml(state.events, {
+      schoolName: state.settings.schoolName || 'Pastoral'
+    });
+    await exportPrintAreaToPdf(html, 'calendario-pastoral.pdf', 'PDF de calendario generado');
   });
 
   // ========================================================
@@ -3766,7 +3878,7 @@ Encargado de Pastoral                Representante de Profesores`,
       return;
     }
 
-    const todayStr = new Date().toISOString().split('T')[0];
+    const todayStr = formatDateYMD(new Date());
 
     container.innerHTML = list.map(t => {
       const isOverdue = t.due && t.due < todayStr && !t.done;
@@ -3827,6 +3939,8 @@ Encargado de Pastoral                Representante de Profesores`,
           confirmText: 'Eliminar',
           confirmBtnClass: 'btn-danger',
           onConfirm: () => {
+            const idx = state.tasks.findIndex(t => t.id === id);
+            const snapshot = idx !== -1 ? state.tasks[idx] : null;
             markDeleted(id);
             state.tasks = state.tasks.filter(t => t.id !== id);
             persistData();
@@ -3836,7 +3950,8 @@ Encargado de Pastoral                Representante de Profesores`,
             renderTasks();
             renderDashboard();
             updateTasksBadge();
-            showToast('Tarea eliminada', 'info');
+            if (snapshot) recordUndoDelete('tasks', snapshot, idx, snapshot.title || 'Tarea');
+            else showToast('Tarea eliminada', 'info');
           }
         });
       });
@@ -4014,6 +4129,7 @@ Encargado de Pastoral                Representante de Profesores`,
           </div>
         </div>
         ${g.leader ? `<div class="community-role">Coordinador: ${escapeHtml(g.leader)}</div>` : ''}
+        ${g.meetingSchedule ? `<div class="community-detail-line"><strong>Horario / Reuniones:</strong> ${escapeHtml(g.meetingSchedule)}</div>` : ''}
         ${g.description ? `<p class="community-detail-line">${escapeHtml(g.description)}</p>` : ''}
         ${g.members ? `<div class="community-detail-line" style="color:var(--text-muted); font-size:0.75rem; margin-top:8px;">Integrantes: ${escapeHtml(g.members)}</div>` : ''}
       </div>
@@ -4038,6 +4154,8 @@ Encargado de Pastoral                Representante de Profesores`,
           confirmText: 'Eliminar',
           confirmBtnClass: 'btn-danger',
           onConfirm: () => {
+            const idx = state.groups.findIndex(x => x.id === id);
+            const snapshot = idx !== -1 ? state.groups[idx] : null;
             markDeleted(id);
             state.groups = state.groups.filter(x => x.id !== id);
             persistData();
@@ -4046,7 +4164,8 @@ Encargado de Pastoral                Representante de Profesores`,
             }
             renderCommunity();
             renderDashboard();
-            showToast('Grupo eliminado', 'info');
+            if (snapshot) recordUndoDelete('groups', snapshot, idx, snapshot.name || 'Grupo');
+            else showToast('Grupo eliminado', 'info');
           }
         });
       });
@@ -4063,7 +4182,8 @@ Encargado de Pastoral                Representante de Profesores`,
         (p.name || '').toLowerCase().includes(searchVal) ||
         (p.role || '').toLowerCase().includes(searchVal) ||
         (p.group || '').toLowerCase().includes(searchVal) ||
-        (p.contact || '').toLowerCase().includes(searchVal)
+        (p.contact || '').toLowerCase().includes(searchVal) ||
+        (Array.isArray(p.sacraments) ? p.sacraments.join(' ').toLowerCase().includes(searchVal) : false)
       );
     }
 
@@ -4088,6 +4208,7 @@ Encargado de Pastoral                Representante de Profesores`,
         ${p.role ? `<div class="community-role">${escapeHtml(p.role)}</div>` : ''}
         ${p.group ? `<div class="community-detail-line"><strong>Grupo:</strong> ${escapeHtml(p.group)}</div>` : ''}
         ${p.contact ? `<div class="community-detail-line"><strong>Contacto:</strong> ${escapeHtml(p.contact)}</div>` : ''}
+        ${Array.isArray(p.sacraments) && p.sacraments.length > 0 ? `<div class="sacraments-chips">${p.sacraments.map(sc => `<span class="sacrament-badge">${escapeHtml(sc)}</span>`).join('')}</div>` : ''}
         ${p.notes ? `<div class="community-detail-line" style="color:var(--text-muted); font-size:0.75rem;">${escapeHtml(p.notes)}</div>` : ''}
       </div>
     `).join('');
@@ -4111,6 +4232,8 @@ Encargado de Pastoral                Representante de Profesores`,
           confirmText: 'Eliminar',
           confirmBtnClass: 'btn-danger',
           onConfirm: () => {
+            const idx = state.persons.findIndex(x => x.id === id);
+            const snapshot = idx !== -1 ? state.persons[idx] : null;
             markDeleted(id);
             state.persons = state.persons.filter(x => x.id !== id);
             persistData();
@@ -4119,7 +4242,8 @@ Encargado de Pastoral                Representante de Profesores`,
             }
             renderCommunity();
             renderDashboard();
-            showToast('Registro eliminado', 'info');
+            if (snapshot) recordUndoDelete('persons', snapshot, idx, snapshot.name || 'Persona');
+            else showToast('Registro eliminado', 'info');
           }
         });
       });
@@ -4168,12 +4292,17 @@ Encargado de Pastoral                Representante de Profesores`,
           <label for="modal-g-members">Integrantes / Lista:</label>
           <input type="text" id="modal-g-members" value="${escapeHtml(group ? group.members : '')}" placeholder="Cantidad o nombres">
         </div>
+        <div class="form-group">
+          <label for="modal-g-schedule">Horario / Frecuencia de Reuniones:</label>
+          <input type="text" id="modal-g-schedule" value="${escapeHtml(group ? (group.meetingSchedule || '') : '')}" placeholder="ej: Viernes 15:30 &bull; Asistencia quincenal">
+        </div>
       `,
       onSave: () => {
         const name = document.getElementById('modal-g-name').value.trim();
         const leader = document.getElementById('modal-g-leader').value.trim();
         const description = document.getElementById('modal-g-desc').value.trim();
         const members = document.getElementById('modal-g-members').value.trim();
+        const meetingSchedule = document.getElementById('modal-g-schedule')?.value.trim() || '';
 
         if (!name) {
           showToast('El nombre del grupo es obligatorio.', 'warning');
@@ -4183,12 +4312,12 @@ Encargado de Pastoral                Representante de Profesores`,
         if (isEdit) {
           const idx = state.groups.findIndex(g => g.id === group.id);
           if (idx !== -1) {
-            state.groups[idx] = { ...state.groups[idx], name, leader, description, members };
+            state.groups[idx] = { ...state.groups[idx], name, leader, description, members, meetingSchedule };
           }
         } else {
           state.groups.push({
             id: 'g_' + Date.now(),
-            name, leader, description, members
+            name, leader, description, members, meetingSchedule
           });
         }
 
@@ -4202,8 +4331,11 @@ Encargado de Pastoral                Representante de Profesores`,
   }
 
   // Modal Persona
+  const SACRAMENT_OPTIONS = ['Bautismo', 'Primera Comunión', 'Confirmación', 'Matrimonio', 'En Catequesis', 'Acólito / Coro'];
+
   function openPersonEditorModal(person = null) {
     const isEdit = person && person.id;
+    const currentSacraments = Array.isArray(person?.sacraments) ? person.sacraments : [];
     openGenericModal({
       title: isEdit ? 'Editar Ficha de Persona' : 'Nueva Persona en Comunidad',
       bodyHtml: `
@@ -4226,6 +4358,17 @@ Encargado de Pastoral                Representante de Profesores`,
           <input type="text" id="modal-p-contact" value="${escapeHtml(person ? person.contact : '')}" placeholder="ej: maria@colegio.cl | +56 9 ...">
         </div>
         <div class="form-group">
+          <label>Seguimiento Sacramental / Catequesis:</label>
+          <div class="sacrament-checkboxes">
+            ${SACRAMENT_OPTIONS.map(opt => `
+              <label class="sacrament-chk-label">
+                <input type="checkbox" class="modal-p-sacrament-chk" value="${escapeHtml(opt)}" ${currentSacraments.includes(opt) ? 'checked' : ''}>
+                <span>${escapeHtml(opt)}</span>
+              </label>
+            `).join('')}
+          </div>
+        </div>
+        <div class="form-group">
           <label for="modal-p-notes">Notas Pastorales:</label>
           <textarea id="modal-p-notes" rows="2" placeholder="Observaciones, talentos particulares, disponibilidad...">${escapeHtml(person ? person.notes : '')}</textarea>
         </div>
@@ -4236,6 +4379,7 @@ Encargado de Pastoral                Representante de Profesores`,
         const group = document.getElementById('modal-p-group').value.trim();
         const contact = document.getElementById('modal-p-contact').value.trim();
         const notes = document.getElementById('modal-p-notes').value.trim();
+        const sacraments = Array.from(document.querySelectorAll('.modal-p-sacrament-chk:checked')).map(el => el.value);
 
         if (!name) {
           showToast('El nombre es obligatorio.', 'warning');
@@ -4245,12 +4389,12 @@ Encargado de Pastoral                Representante de Profesores`,
         if (isEdit) {
           const idx = state.persons.findIndex(p => p.id === person.id);
           if (idx !== -1) {
-            state.persons[idx] = { ...state.persons[idx], name, role, group, contact, notes };
+            state.persons[idx] = { ...state.persons[idx], name, role, group, contact, notes, sacraments };
           }
         } else {
           state.persons.push({
             id: 'p_' + Date.now(),
-            name, role, group, contact, notes
+            name, role, group, contact, notes, sacraments
           });
         }
 
@@ -4279,48 +4423,17 @@ Encargado de Pastoral                Representante de Profesores`,
 
   // Exportar Comunidad a PDF
   document.getElementById('community-export-pdf-btn')?.addEventListener('click', async () => {
-    const printArea = document.getElementById('print-area');
-    if (!printArea) return;
-
-    printArea.innerHTML = `
-      <div style="font-family: sans-serif; padding: 20px;">
-        <h1 style="color: #0f172a; border-bottom: 2px solid #d97706; padding-bottom: 8px;">
-          ${escapeHtml(state.settings.schoolName || 'Pastoral')} - Directorio de Comunidad
-        </h1>
-        <h2 style="margin-top: 20px; color:#2563eb;">Grupos Pastorales</h2>
-        <ul>
-          ${(state.groups || []).map(g => `<li><strong>${escapeHtml(g.name)}</strong> (Coordinador: ${escapeHtml(g.leader || 'Sin asignar')}) - ${escapeHtml(g.description || '')}</li>`).join('')}
-        </ul>
-        <h2 style="margin-top: 20px; color:#2563eb;">Personas y Agentes</h2>
-        <table style="width: 100%; border-collapse: collapse; font-size: 0.9rem;">
-          <thead>
-            <tr style="background: #f1f5f9;">
-              <th style="padding: 6px; border: 1px solid #cbd5e1;">Nombre</th>
-              <th style="padding: 6px; border: 1px solid #cbd5e1;">Rol</th>
-              <th style="padding: 6px; border: 1px solid #cbd5e1;">Grupo</th>
-              <th style="padding: 6px; border: 1px solid #cbd5e1;">Contacto</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${(state.persons || []).map(p => `
-              <tr>
-                <td style="padding: 6px; border: 1px solid #cbd5e1;">${escapeHtml(p.name)}</td>
-                <td style="padding: 6px; border: 1px solid #cbd5e1;">${escapeHtml(p.role || '')}</td>
-                <td style="padding: 6px; border: 1px solid #cbd5e1;">${escapeHtml(p.group || '')}</td>
-                <td style="padding: 6px; border: 1px solid #cbd5e1;">${escapeHtml(p.contact || '')}</td>
-              </tr>
-            `).join('')}
-          </tbody>
-        </table>
-      </div>
-    `;
-
-    try {
-      await window.pastoral.printToPdf('directorio-comunidad.pdf');
-      showToast('PDF de comunidad generado', 'success');
-    } catch (e) {
-      window.print();
+    const groups = state.groups || [];
+    const persons = state.persons || [];
+    if (groups.length === 0 && persons.length === 0) {
+      showToast('No hay grupos ni personas registradas para exportar', 'info');
+      return;
     }
+    if (!window.PastoralExports) return;
+    const html = window.PastoralExports.buildCommunityPrintHtml(groups, persons, {
+      schoolName: state.settings.schoolName || 'Pastoral'
+    });
+    await exportPrintAreaToPdf(html, 'directorio-comunidad.pdf', 'PDF de comunidad generado');
   });
 
   // ========================================================
@@ -4419,6 +4532,9 @@ Encargado de Pastoral                Representante de Profesores`,
               <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M19 8H5c-1.66 0-3 1.34-3 3v6h4v4h12v-4h4v-6c0-1.66-1.34-3-3-3zm-3 11H8v-5h8v5zm3-7c-.55 0-1-.45-1-1s.45-1 1-1 1 .45 1 1-.45 1-1 1zm-1-9H6v4h12V3z"/></svg>
               <span>Imprimir</span>
             </button>
+            <button class="btn btn-sm btn-secondary btn-celebrant-book-script" data-id="${s.id}" title="Imprimir en formato Libro del Celebrante y Lectores (letra grande con cantos)">
+              <span>📖 Libro Celebrante</span>
+            </button>
             <button class="btn btn-sm btn-ghost btn-copy-script" data-id="${s.id}" title="Copiar guión completo">
               <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/></svg>
               <span>Copiar</span>
@@ -4446,6 +4562,18 @@ Encargado de Pastoral                Representante de Profesores`,
       });
     });
 
+    container.querySelectorAll('.btn-celebrant-book-script').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const script = (state.liturgicalScripts || []).find(s => s.id === btn.dataset.id);
+        if (!script || !window.PastoralProjector) return;
+        const html = window.PastoralProjector.buildCelebrantBookHtml(script, state);
+        const safeName = window.PastoralExports
+          ? window.PastoralExports.sanitizePdfFilename('libro-celebrante-', script.title, 'misa')
+          : `libro-celebrante-${(script.title || 'misa').toLowerCase().replace(/[^a-z0-9]/gi, '_')}.pdf`;
+        await exportPrintAreaToPdf(html, safeName, 'Libro del Celebrante generado correctamente');
+      });
+    });
+
     container.querySelectorAll('.btn-copy-script').forEach(btn => {
       btn.addEventListener('click', () => {
         const script = (state.liturgicalScripts || []).find(s => s.id === btn.dataset.id);
@@ -4457,14 +4585,22 @@ Encargado de Pastoral                Representante de Profesores`,
       btn.addEventListener('click', () => {
         openConfirmModal({
           title: 'Eliminar Guión Litúrgico',
-          message: '¿Estás seguro de que deseas eliminar este guión de celebración? Esta acción no se puede deshacer.',
+          message: '¿Estás seguro de que deseas eliminar este guión de celebración?',
           confirmText: 'Eliminar',
           confirmBtnClass: 'btn-danger',
           onConfirm: () => {
+            const idx = (state.liturgicalScripts || []).findIndex(s => s.id === btn.dataset.id);
+            const snapshot = idx !== -1 ? state.liturgicalScripts[idx] : null;
+            markDeleted(btn.dataset.id);
             state.liturgicalScripts = (state.liturgicalScripts || []).filter(s => s.id !== btn.dataset.id);
             persistData();
+            if (window.pastoralFirebase && typeof window.pastoralFirebase.pushState === 'function') {
+              window.pastoralFirebase.pushState(state, true);
+            }
             renderLiturgicalScriptsView();
-            showToast('Guión eliminado correctamente', 'info');
+            renderDashboard();
+            if (snapshot) recordUndoDelete('liturgicalScripts', snapshot, idx, snapshot.title || 'Guión');
+            else showToast('Guión eliminado correctamente', 'info');
           }
         });
       });
@@ -4498,7 +4634,7 @@ Encargado de Pastoral                Representante de Profesores`,
 
     document.getElementById('script-input-title').value = script?.title || '';
     document.getElementById('script-input-type').value = script?.type || 'Misa Escolar';
-    document.getElementById('script-input-date').value = script?.date || new Date().toISOString().split('T')[0];
+    document.getElementById('script-input-date').value = script?.date || formatDateYMD(new Date());
     document.getElementById('script-input-course').value = script?.course || '';
     document.getElementById('script-input-celebrant').value = script?.celebrant || '';
     document.getElementById('script-input-theme').value = script?.theme || '';
@@ -4801,7 +4937,7 @@ Encargado de Pastoral                Representante de Profesores`,
       id: '', // Se asignará script-${Date.now()} cuando el usuario pulse 'Guardar Guión'
       title: tmpl.title,
       type: tmpl.type || 'Misa Escolar',
-      date: new Date().toISOString().split('T')[0],
+      date: formatDateYMD(new Date()),
       course: '',
       celebrant: '',
       theme: tmpl.theme || '',
@@ -4839,79 +4975,13 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
   });
 
   // Imprimir Guión Litúrgico con formato limpio
-  function printLiturgicalScript(s) {
-    const printArea = document.getElementById('print-area');
-    if (!printArea || !s) return;
-
-    const schoolName = state.settings.schoolName || 'Colegio Católico';
-
-    printArea.innerHTML = `
-      <div style="font-family: Georgia, 'Times New Roman', serif; max-width: 800px; margin: 0 auto; padding: 30px; color: #111; line-height: 1.6;">
-        <div style="text-align: center; border-bottom: 2px solid #991b1b; padding-bottom: 14px; margin-bottom: 24px;">
-          <h4 style="margin: 0; color: #991b1b; text-transform: uppercase; font-size: 0.95rem; letter-spacing: 0.1em;">${escapeHtml(schoolName)} • Pastoral Litúrgica</h4>
-          <h1 style="margin: 10px 0 6px 0; font-size: 1.85rem; color: #111;">${escapeHtml(s.title)}</h1>
-          <p style="margin: 0; font-size: 0.95rem; color: #555; font-style: italic;">
-            ${s.date ? `Fecha: ${escapeHtml(s.date)} • ` : ''}
-            ${s.course ? `Curso: ${escapeHtml(s.course)} • ` : ''}
-            ${s.celebrant ? `Celebrante: ${escapeHtml(s.celebrant)}` : ''}
-          </p>
-          ${s.theme ? `<p style="margin: 6px 0 0 0; font-weight: bold; color: #991b1b;">«${escapeHtml(s.theme)}»</p>` : ''}
-        </div>
-
-        <!-- 1. RITOS INICIALES -->
-        <h3 style="color: #991b1b; border-bottom: 1px solid #e2e8f0; padding-bottom: 4px; font-size: 1.15rem; margin-top: 24px;">I. RITOS INICIALES</h3>
-        ${s.initialRites?.entranceCommentary ? `
-          <p><em style="color: #991b1b;">Monición de Entrada (Monitor):</em><br>${escapeHtml(s.initialRites.entranceCommentary)}</p>
-        ` : ''}
-        ${s.initialRites?.entranceSong ? `<p><em style="color: #991b1b;">Canto de Entrada:</em> <strong>${escapeHtml(s.initialRites.entranceSong)}</strong></p>` : ''}
-        ${s.initialRites?.penitentialAct ? `
-          <p><em style="color: #991b1b;">Acto Penitencial:</em><br>${escapeHtml(s.initialRites.penitentialAct).replace(/\n/g, '<br>')}</p>
-        ` : ''}
-
-        <!-- 2. LITURGIA DE LA PALABRA -->
-        <h3 style="color: #991b1b; border-bottom: 1px solid #e2e8f0; padding-bottom: 4px; font-size: 1.15rem; margin-top: 24px;">II. LITURGIA DE LA PALABRA</h3>
-        ${s.wordLiturgy?.wordCommentary ? `<p><em style="color: #991b1b;">Monición a las Lecturas:</em><br>${escapeHtml(s.wordLiturgy.wordCommentary)}</p>` : ''}
-        ${s.wordLiturgy?.firstReading ? `<p><em style="color: #991b1b;">Primera Lectura:</em><br>${escapeHtml(s.wordLiturgy.firstReading).replace(/\n/g, '<br>')}</p>` : ''}
-        ${s.wordLiturgy?.psalm ? `<p><em style="color: #991b1b;">Salmo Responsorial:</em><br>${escapeHtml(s.wordLiturgy.psalm).replace(/\n/g, '<br>')}</p>` : ''}
-        ${s.wordLiturgy?.gospel ? `<p><em style="color: #991b1b;">Santo Evangelio:</em><br>${escapeHtml(s.wordLiturgy.gospel).replace(/\n/g, '<br>')}</p>` : ''}
-
-        <!-- 3. ORACIÓN UNIVERSAL -->
-        <h3 style="color: #991b1b; border-bottom: 1px solid #e2e8f0; padding-bottom: 4px; font-size: 1.15rem; margin-top: 24px;">III. ORACIÓN UNIVERSAL (PETICIONES)</h3>
-        ${Array.isArray(s.petitions) && s.petitions.length > 0 ? `
-          <ol style="padding-left: 20px;">
-            ${s.petitions.map(p => `
-              <li style="margin-bottom: 8px;">
-                ${escapeHtml(p.intention)} <br>
-                <strong style="color: #991b1b;">R: ${escapeHtml(p.response || 'Te lo pedimos, Señor.')}</strong>
-              </li>
-            `).join('')}
-          </ol>
-        ` : '<p><em>No hay peticiones registradas.</em></p>'}
-
-        <!-- 4. LITURGIA EUCARÍSTICA / OFRENDAS -->
-        <h3 style="color: #991b1b; border-bottom: 1px solid #e2e8f0; padding-bottom: 4px; font-size: 1.15rem; margin-top: 24px;">IV. PRESENTACIÓN DE DONES Y OFRENDAS</h3>
-        ${s.offertory?.offertoryCommentary ? `<p><em style="color: #991b1b;">Monición de Ofrendas:</em><br>${escapeHtml(s.offertory.offertoryCommentary)}</p>` : ''}
-        ${Array.isArray(s.offertory?.offerings) && s.offertory.offerings.length > 0 ? `
-          <ul>
-            ${s.offertory.offerings.map(o => `
-              <li style="margin-bottom: 6px;">
-                <strong>${escapeHtml(o.item)}:</strong> ${escapeHtml(o.meaning)}
-              </li>
-            `).join('')}
-          </ul>
-        ` : ''}
-        ${s.offertory?.offertorySong ? `<p><em style="color: #991b1b;">Canto de Ofertorio:</em> <strong>${escapeHtml(s.offertory.offertorySong)}</strong></p>` : ''}
-
-        <!-- 5. COMUNIÓN Y CONCLUSIÓN -->
-        <h3 style="color: #991b1b; border-bottom: 1px solid #e2e8f0; padding-bottom: 4px; font-size: 1.15rem; margin-top: 24px;">V. RITO DE COMUNIÓN Y ENVÍO</h3>
-        ${s.communion?.communionCommentary ? `<p><em style="color: #991b1b;">Monición de Comunión:</em><br>${escapeHtml(s.communion.communionCommentary)}</p>` : ''}
-        ${s.communion?.communionSong ? `<p><em style="color: #991b1b;">Canto de Comunión:</em> <strong>${escapeHtml(s.communion.communionSong)}</strong></p>` : ''}
-        ${s.concludingRites?.thanksgivingPrayer ? `<p><em style="color: #991b1b;">Acción de Gracias:</em><br>${escapeHtml(s.concludingRites.thanksgivingPrayer)}</p>` : ''}
-        ${s.concludingRites?.recessionalSong ? `<p><em style="color: #991b1b;">Canto de Salida:</em> <strong>${escapeHtml(s.concludingRites.recessionalSong)}</strong></p>` : ''}
-      </div>
-    `;
-
-    window.print();
+  async function printLiturgicalScript(s) {
+    if (!s || !window.PastoralExports) return;
+    const html = window.PastoralExports.buildLiturgicalScriptPrintHtml(s, {
+      schoolName: state.settings.schoolName || 'Colegio Católico'
+    });
+    const safeName = window.PastoralExports.sanitizePdfFilename('guion-liturgico-', s.title, 'misa');
+    await exportPrintAreaToPdf(html, safeName, 'Guión litúrgico exportado correctamente');
   }
 
   // Copiar Guión al portapapeles
@@ -5245,7 +5315,10 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
             ${song.timeSignature ? `<span class="meta-chip">🎵 Compás: ${escapeHtml(song.timeSignature)}</span>` : ''}
           </div>
         </div>
-        <div style="display:flex; gap:8px;">
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button class="btn btn-sm btn-secondary" id="btn-projector-active-song" title="Abrir en Modo Misa: Proyector de Asamblea o Atril de Músico">
+            <span>🎤 Proyector / Atril</span>
+          </button>
           <button class="btn btn-sm btn-secondary" id="btn-edit-active-song" title="Editar letra o acordes">
             <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04c.39-.39.39-1.02 0-1.41l-2.34-2.34c-.39-.39-1.02-.39-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>
             <span>Editar</span>
@@ -5364,6 +5437,16 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
       openSongEditorModal(song);
     });
 
+    document.getElementById('btn-projector-active-song')?.addEventListener('click', () => {
+      if (window.PastoralProjector && typeof window.PastoralProjector.openProjector === 'function') {
+        window.PastoralProjector.openProjector(song, {
+          initialMode: showChordsInSong ? 'atril' : 'projector',
+          semitones: currentSongSemitones,
+          notation: songNotation
+        });
+      }
+    });
+
     document.getElementById('btn-copy-active-song')?.addEventListener('click', () => {
       const cleanLyrics = stripSongChords(song.lyricsWithChords || '');
       const fullText = `${song.title}\n${song.author ? 'Autor: ' + song.author + '\n' : ''}Tono: ${currentKeyDisplay}\n\n${cleanLyrics}`;
@@ -5383,11 +5466,19 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
         confirmText: 'Eliminar',
         confirmBtnClass: 'btn-danger',
         onConfirm: () => {
+          const idx = (state.songs || []).findIndex(s => s.id === song.id);
+          const snapshot = idx !== -1 ? state.songs[idx] : null;
+          markDeleted(song.id);
           state.songs = (state.songs || []).filter(s => s.id !== song.id);
           persistData();
+          if (window.pastoralFirebase && typeof window.pastoralFirebase.pushState === 'function') {
+            window.pastoralFirebase.pushState(state, true);
+          }
           currentSelectedSongId = null;
           renderSongbookView();
-          showToast('Canción eliminada del cancionero', 'info');
+          renderDashboard();
+          if (snapshot) recordUndoDelete('songs', snapshot, idx, snapshot.title || 'Canción');
+          else showToast('Canción eliminada del cancionero', 'info');
         }
       });
     });
@@ -5515,77 +5606,22 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
   });
 
   // Imprimir Hoja de Canción Maquetada Limpia
-  function printSongSheet(song, semitones = 0, withChords = true, notation = songNotation) {
-    const printArea = document.getElementById('print-area');
-    if (!printArea || !song) return;
-
-    const schoolName = state.settings.schoolName || 'Colegio Católico';
+  async function printSongSheet(song, semitones = 0, withChords = true, notation = songNotation) {
+    if (!song || !window.PastoralExports) return;
     const parsed = parseChordLyricsLocal(song.lyricsWithChords || '', semitones, notation);
     const keyRaw = transposeSingleChord(song.key || 'C', semitones);
     const keyDisplay = formatChordNotationLocal(keyRaw, notation);
-
-    let sheetContentHtml = '';
-    parsed.sections.forEach(sec => {
-      const isChorus = sec.type === 'chorus';
-      const labelText = sec.label ? `[${escapeHtml(sec.label)}]` : '';
-
-      const lines = sec.lines.map(ln => {
-        if (ln.type === 'empty') return '<div style="height:12px;"></div>';
-
-        if (withChords) {
-          return `
-            <div style="display:flex; flex-wrap:wrap; align-items:flex-end; margin-bottom:3px; line-height:1;">
-              ${ln.tokens.map(tok => `
-                <span style="display:inline-flex; flex-direction:column; vertical-align:bottom; min-width:max-content;">
-                  <span style="font-family:'Consolas',monospace; font-weight:bold; font-size:0.85rem; color:#b45309; line-height:1.2; min-height:1.25em; white-space:pre;">${tok.chord ? escapeHtml(tok.chord) : '&nbsp;'}</span>
-                  <span style="font-family:Arial,sans-serif; font-size:1.02rem; line-height:1.4; color:#111; white-space:pre;">${escapeHtml(tok.text)}</span>
-                </span>
-              `).join('')}
-            </div>
-          `;
-        } else {
-          const txt = ln.tokens.map(tok => tok.text).join('');
-          return `<div style="font-family:Arial,sans-serif; font-size:1.05rem; line-height:1.6; color:#111; margin-bottom:4px; ${isChorus ? 'font-weight:600;' : ''}">${escapeHtml(txt)}</div>`;
-        }
-      }).join('');
-
-      sheetContentHtml += `
-        <div style="margin-bottom:18px; ${isChorus ? 'border-left:3px solid #b45309; padding-left:12px; background:#fffbeb;' : 'padding-left:4px;'}">
-          ${labelText ? `<div style="font-size:0.8rem; font-weight:bold; color:#b45309; text-transform:uppercase; margin-bottom:6px;">${labelText}</div>` : ''}
-          ${lines}
-        </div>
-      `;
+    const html = window.PastoralExports.buildSongSheetPrintHtml(song, {
+      schoolName: state.settings.schoolName || 'Colegio Católico',
+      parsed,
+      keyDisplay,
+      withChords,
+      notation,
+      semitones
     });
-
-    printArea.innerHTML = `
-      <div style="font-family: Arial, sans-serif; max-width: 800px; margin: 0 auto; padding: 24px; color: #111;">
-        <div style="border-bottom: 2px solid #b45309; padding-bottom: 12px; margin-bottom: 20px; display:flex; justify-content:space-between; align-items:flex-end;">
-          <div>
-            <div style="font-size: 0.85rem; color: #b45309; font-weight: bold; text-transform: uppercase; margin-bottom: 4px;">
-              ${escapeHtml(schoolName)} • Pastoral y Música Litúrgica
-            </div>
-            <h1 style="margin: 0; font-size: 1.8rem; color: #111;">${escapeHtml(song.title)}</h1>
-            <p style="margin: 6px 0 0 0; color: #555; font-size: 0.92rem;">
-              ${song.author ? `Autor: <strong>${escapeHtml(song.author)}</strong> • ` : ''}
-              Momento: <strong>${escapeHtml(song.category || 'Misa')}</strong>
-              ${withChords ? ` • Tono: <strong>${escapeHtml(keyDisplay)}</strong>` : ''}
-              ${song.tempo ? ` • Tempo: ${escapeHtml(song.tempo)}` : ''}
-            </p>
-          </div>
-          <div style="text-align:right;">
-            <span style="font-size:0.8rem; padding:4px 8px; border:1px solid #b45309; border-radius:4px; font-weight:bold; color:#b45309;">
-              ${withChords ? '🎸 Hojas para Coro / Músicos' : '📄 Hoja de Asamblea / Alumnos'}
-            </span>
-          </div>
-        </div>
-
-        <div style="margin-top: 20px;">
-          ${sheetContentHtml}
-        </div>
-      </div>
-    `;
-
-    window.print();
+    const prefix = withChords ? 'canto-acordes-' : 'canto-letra-';
+    const safeName = window.PastoralExports.sanitizePdfFilename(prefix, song.title, 'cancion');
+    await exportPrintAreaToPdf(html, safeName, 'Hoja de canto exportada correctamente');
   }
 
   // Modal: Armador de Lista de Misa (Repertorio)
@@ -5637,36 +5673,33 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
     });
   });
 
-  document.getElementById('repertoire-print-btn')?.addEventListener('click', () => {
+  document.getElementById('repertoire-projector-btn')?.addEventListener('click', () => {
+    const list = getSelectedRepertoireSongs();
+    if (list.length === 0) {
+      showToast('Selecciona al menos una canción para presentar', 'warning');
+      return;
+    }
+    document.getElementById('mass-repertoire-modal').style.display = 'none';
+    if (window.PastoralProjector && typeof window.PastoralProjector.openProjector === 'function') {
+      window.PastoralProjector.openProjector(
+        list.map(it => ({ role: it.moment, song: it.song })),
+        { initialMode: 'atril', notation: songNotation }
+      );
+    }
+  });
+
+  document.getElementById('repertoire-print-btn')?.addEventListener('click', async () => {
     const list = getSelectedRepertoireSongs();
     if (list.length === 0) {
       showToast('Selecciona al menos una canción', 'warning');
       return;
     }
-
-    const printArea = document.getElementById('print-area');
-    if (!printArea) return;
-    const schoolName = state.settings.schoolName || 'Colegio Católico';
-
-    printArea.innerHTML = `
-      <div style="font-family: Arial, sans-serif; max-width: 800px; margin: 0 auto; padding: 30px; color: #111;">
-        <div style="border-bottom: 2px solid #b45309; padding-bottom: 12px; margin-bottom: 24px; text-align: center;">
-          <h3 style="margin: 0; color: #b45309; text-transform: uppercase;">${escapeHtml(schoolName)} • Coro y Asamblea</h3>
-          <h1 style="margin: 6px 0; font-size: 1.8rem;">Cantos para la Santa Misa</h1>
-        </div>
-
-        ${list.map(item => `
-          <div style="margin-bottom: 24px; page-break-inside: avoid;">
-            <div style="background: #f1f5f9; padding: 6px 12px; font-weight: bold; border-left: 4px solid #b45309; margin-bottom: 8px;">
-              ${escapeHtml(item.moment)}: ${escapeHtml(item.song.title)} (Tono: ${escapeHtml(item.song.key || 'C')})
-            </div>
-            <pre style="font-family: Arial, sans-serif; font-size: 0.95rem; line-height: 1.5; white-space: pre-wrap; margin: 0; padding-left: 12px;">${escapeHtml(stripSongChords(item.song.lyricsWithChords || ''))}</pre>
-          </div>
-        `).join('')}
-      </div>
-    `;
-
-    window.print();
+    if (!window.PastoralExports) return;
+    const html = window.PastoralExports.buildMassRepertoirePrintHtml(list, {
+      schoolName: state.settings.schoolName || 'Colegio Católico',
+      stripChordsFn: window.PastoralProjector?.stripSongChords || stripSongChords
+    });
+    await exportPrintAreaToPdf(html, 'cantos-santa-misa.pdf', 'Repertorio de Misa exportado correctamente');
   });
 
   function getSelectedRepertoireSongs() {
@@ -5824,6 +5857,9 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
             </svg>
             <span>Copiar</span>
           </button>
+          <button type="button" class="chat-save-action-btn chat-save-note-btn" data-msg-idx="${idx}" title="Guardar como Nota Pastoral">📝 + Nota</button>
+          <button type="button" class="chat-save-action-btn chat-save-script-btn" data-msg-idx="${idx}" title="Abrir en Editor de Guión Litúrgico">📜 + Guión</button>
+          <button type="button" class="chat-save-action-btn chat-save-song-btn" data-msg-idx="${idx}" title="Guardar como Canto en Cancionero">🎵 + Canto</button>
         </div>
       ` : '';
 
@@ -5863,28 +5899,62 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
       return;
     }
 
-    // Copiar mensaje completo de la IA al portapapeles
-    const copyBtn = e.target.closest('.chat-copy-msg-btn');
-    if (copyBtn) {
-      const idx = parseInt(copyBtn.dataset.msgIdx, 10);
-      let textToCopy = '';
+    const extractBubbleMsgText = (btn) => {
+      const idx = parseInt(btn.dataset.msgIdx, 10);
+      let txt = '';
       if (!isNaN(idx) && state.chat[idx]) {
         const m = state.chat[idx];
         if (typeof m.content === 'string') {
-          textToCopy = m.content;
+          txt = m.content;
         } else if (Array.isArray(m.content)) {
-          textToCopy = m.content
-            .filter(part => part.type === 'text')
-            .map(part => part.text)
-            .join('\n');
+          txt = m.content.filter(p => p.type === 'text').map(p => p.text).join('\n');
         }
       }
-
-      if (!textToCopy) {
-        const bubble = copyBtn.closest('.chat-msg-bubble');
-        const contentElem = bubble?.querySelector('.chat-msg-content') || bubble;
-        textToCopy = contentElem?.innerText || '';
+      if (!txt) {
+        const bubble = btn.closest('.chat-msg-bubble');
+        txt = (bubble?.querySelector('.chat-msg-content') || bubble)?.innerText || '';
       }
+      return txt.trim();
+    };
+
+    const extractShortHeading = (txt, fallback) => {
+      const firstLine = (txt.split(/\r?\n/).find(l => l.trim()) || fallback)
+        .replace(/^[#>*\-\s]+/, '').replace(/[*_`]+/g, '').trim();
+      return (firstLine || fallback).slice(0, 80);
+    };
+
+    const saveNoteBtn = e.target.closest('.chat-save-note-btn');
+    if (saveNoteBtn) {
+      const txt = extractBubbleMsgText(saveNoteBtn);
+      if (txt) openNoteEditorModal({ title: extractShortHeading(txt, 'Nota desde Asistente IA'), body: txt, tags: ['IA', 'Pastoral'] });
+      return;
+    }
+
+    const saveScriptBtn = e.target.closest('.chat-save-script-btn');
+    if (saveScriptBtn) {
+      const txt = extractBubbleMsgText(saveScriptBtn);
+      if (txt) {
+        openScriptEditorModal({
+          title: extractShortHeading(txt, 'Guión Litúrgico IA'),
+          type: 'Misa Escolar',
+          theme: extractShortHeading(txt, ''),
+          initialRites: { entranceCommentary: txt, entranceSong: '', penitentialAct: '' }
+        });
+      }
+      return;
+    }
+
+    const saveSongBtn = e.target.closest('.chat-save-song-btn');
+    if (saveSongBtn) {
+      const txt = extractBubbleMsgText(saveSongBtn);
+      if (txt) openSongEditorModal({ title: extractShortHeading(txt, 'Canto desde IA'), category: 'Alabanza', key: 'C', lyricsWithChords: txt });
+      return;
+    }
+
+    // Copiar mensaje completo de la IA al portapapeles
+    const copyBtn = e.target.closest('.chat-copy-msg-btn');
+    if (copyBtn) {
+      const textToCopy = extractBubbleMsgText(copyBtn);
 
       if (textToCopy) {
         navigator.clipboard.writeText(textToCopy).then(() => {
@@ -6018,17 +6088,24 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
       };
 
       if (isText) {
+        pendingChatAttachments++;
         const textReader = new FileReader();
         textReader.onload = (e) => {
+          pendingChatAttachments = Math.max(0, pendingChatAttachments - 1);
           const content = e.target.result || '';
-          pushAttachment('data:' + mimeType + ';charset=utf-8,' + encodeURIComponent(content), content);
+          pushAttachment('', content);
         };
-        textReader.onerror = () => showToast(`Error al leer el archivo ${file.name}`, 'danger');
+        textReader.onerror = () => {
+          pendingChatAttachments = Math.max(0, pendingChatAttachments - 1);
+          showToast(`Error al leer el archivo ${file.name}`, 'danger');
+        };
         textReader.readAsText(file);
       } else if (isPdf) {
+        pendingChatAttachments++;
         const arrayReader = new FileReader();
         arrayReader.onload = async (e) => {
           let extractedText = '';
+          let parsedPdfDoc = null;
           try {
             if (window.pdfjsLib) {
               if (!window.pdfjsLib.GlobalWorkerOptions.workerSrc) {
@@ -6039,31 +6116,81 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
                 isEvalSupported: false
               });
               const pdf = await loadingTask.promise;
+              parsedPdfDoc = pdf;
               let full = '';
               for (let i = 1; i <= pdf.numPages; i++) {
                 const page = await pdf.getPage(i);
                 const tc = await page.getTextContent();
-                const str = tc.items.map(it => it.str).filter(s => s && s.trim()).join(' ');
+                let str = '';
+                for (const it of tc.items) {
+                  if (it.str) str += it.str + (it.hasEOL ? '\n' : ' ');
+                }
+                str = str.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
                 full += `[PÁGINA ${i}]\n${str}\n\n`;
               }
               extractedText = full.trim();
-              console.log('[Pastoral PDF] Texto extraído con éxito:', extractedText.length, 'caracteres de', pdf.numPages, 'páginas');
             }
           } catch (err) {
             console.warn('[Pastoral PDF] Error al extraer con PDF.js:', err);
           }
+
+          const substantiveChars = extractedText.replace(/\[PÁGINA \d+\]/g, '').trim().length;
+          if (substantiveChars >= 50) {
+            pendingChatAttachments = Math.max(0, pendingChatAttachments - 1);
+            pushAttachment('', extractedText);
+            return;
+          }
+
+          if (parsedPdfDoc && window.PastoralBatchImport && typeof window.PastoralBatchImport.renderPdfPagesAsImages === 'function') {
+            try {
+              const pageImages = await window.PastoralBatchImport.renderPdfPagesAsImages(e.target.result, parsedPdfDoc, { maxPages: 6, scale: 1.4, quality: 0.78 });
+              if (pageImages.length > 0) {
+                pendingChatAttachments = Math.max(0, pendingChatAttachments - 1);
+                pageImages.forEach(img => {
+                  currentChatImages.push({
+                    type: 'image',
+                    name: `${file.name} (${img.name})`,
+                    mime: 'image/jpeg',
+                    dataUrl: img.dataUrl,
+                    extractedText: ''
+                  });
+                });
+                renderChatAttachmentPreviews();
+                showToast(`PDF escaneado convertido a ${pageImages.length} imagen(es) para lectura OCR con IA`, 'info');
+                return;
+              }
+            } catch (ocrErr) {
+              console.warn('[Pastoral PDF OCR Fallback] Error renderizando páginas:', ocrErr);
+            }
+          }
+
           const dataUrlReader = new FileReader();
           dataUrlReader.onload = (ev) => {
-            pushAttachment(ev.target.result, extractedText);
+            pendingChatAttachments = Math.max(0, pendingChatAttachments - 1);
+            pushAttachment(ev.target.result, '');
+          };
+          dataUrlReader.onerror = () => {
+            pendingChatAttachments = Math.max(0, pendingChatAttachments - 1);
+            showToast(`Error al procesar el PDF ${file.name}`, 'danger');
           };
           dataUrlReader.readAsDataURL(file);
         };
-        arrayReader.onerror = () => showToast(`Error al leer el archivo ${file.name}`, 'danger');
+        arrayReader.onerror = () => {
+          pendingChatAttachments = Math.max(0, pendingChatAttachments - 1);
+          showToast(`Error al leer el archivo ${file.name}`, 'danger');
+        };
         arrayReader.readAsArrayBuffer(file);
       } else {
+        pendingChatAttachments++;
         const reader = new FileReader();
-        reader.onload = (e) => pushAttachment(e.target.result, '');
-        reader.onerror = () => showToast(`Error al leer el archivo ${file.name}`, 'danger');
+        reader.onload = (e) => {
+          pendingChatAttachments = Math.max(0, pendingChatAttachments - 1);
+          pushAttachment(e.target.result, '');
+        };
+        reader.onerror = () => {
+          pendingChatAttachments = Math.max(0, pendingChatAttachments - 1);
+          showToast(`Error al leer el archivo ${file.name}`, 'danger');
+        };
         reader.readAsDataURL(file);
       }
     }
@@ -6121,6 +6248,10 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
   }
 
   async function sendMessage() {
+    if (pendingChatAttachments > 0) {
+      showToast('Espera un instante mientras se termina de procesar el archivo adjunto...', 'info');
+      return;
+    }
     const text = chatTextarea ? chatTextarea.value.trim() : '';
     if (!text && currentChatImages.length === 0) return;
     if (isGeneratingChat) return;
@@ -6225,7 +6356,7 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
       : '';
 
     const appContext = {
-      todayStr: new Date().toISOString().split('T')[0],
+      todayStr: formatDateYMD(new Date()),
       liturgicalSeason: litInfo.season,
       liturgicalColor: litInfo.color,
       upcomingFeast: litInfo.upcoming ? `${litInfo.upcoming.name} (en ${litInfo.upcoming.daysLeft} días)` : '',
@@ -6241,29 +6372,35 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
         songsCount: (state.songs || []).length,
         scriptsCount: (state.liturgicalScripts || []).length
       },
-      upcomingEvents: (state.events || []).slice(0, 5),
-      pendingTasks: (state.tasks || []).filter(t => !t.done).slice(0, 5),
-      notesList: (state.notes || []).slice(0, 5).map(n => ({ id: n.id, title: n.title, tags: n.tags })),
-      eventsList: (state.events || []).slice(0, 6).map(e => ({
-        id: e.id,
-        title: e.title,
-        date: e.date,
-        time: e.time,
-        category: e.category,
-        location: e.location,
-        scriptId: e.scriptId || null
-      })),
-      tasksList: (state.tasks || []).slice(0, 6).map(t => ({ id: t.id, title: t.title, due: t.due, priority: t.priority, done: t.done })),
-      groupsList: (state.groups || []).slice(0, 4).map(g => ({ id: g.id, name: g.name, leader: g.leader })),
-      personsList: (state.persons || []).slice(0, 5).map(p => ({ id: p.id, name: p.name, role: p.role, group: p.group })),
-      scriptsList: (state.liturgicalScripts || []).slice(0, 4).map(s => ({
+      upcomingEvents: [...(state.events || [])].filter(e => e.date >= formatDateYMD(new Date())).sort((a, b) => (a.date || '').localeCompare(b.date || '')).slice(0, 15),
+      pendingTasks: (state.tasks || []).filter(t => !t.done).slice(0, 15),
+      notesList: (state.notes || []).slice(0, 30).map(n => ({ id: n.id, title: n.title, tags: n.tags })),
+      eventsList: [...(state.events || [])]
+        .sort((a, b) => (a.date || '').localeCompare(b.date || ''))
+        .slice(0, 60)
+        .map(e => ({
+          id: e.id,
+          title: e.title,
+          date: e.date,
+          time: e.time,
+          category: e.category,
+          location: e.location,
+          scriptId: e.scriptId || null,
+          checklistSummary: Array.isArray(e.checklist) && e.checklist.length > 0
+            ? `Checklist: ${e.checklist.filter(c => c.done).length}/${e.checklist.length}`
+            : ''
+        })),
+      tasksList: (state.tasks || []).slice(0, 35).map(t => ({ id: t.id, title: t.title, due: t.due, priority: t.priority, done: t.done })),
+      groupsList: (state.groups || []).slice(0, 25).map(g => ({ id: g.id, name: g.name, leader: g.leader })),
+      personsList: (state.persons || []).slice(0, 40).map(p => ({ id: p.id, name: p.name, role: p.role, group: p.group })),
+      scriptsList: (state.liturgicalScripts || []).slice(0, 25).map(s => ({
         id: s.id,
         title: s.title,
         type: s.type,
         date: s.date,
         course: s.course
       })),
-      songsList: (state.songs || []).slice(0, 6).map(s => ({
+      songsList: (state.songs || []).slice(0, 40).map(s => ({
         id: s.id,
         title: s.title,
         category: s.category,
@@ -6272,8 +6409,8 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
       })),
       todayGospel: gospelSummary,
       todaySaint: saintSummary,
-      schoolTemplates: schoolEventTemplates.slice(0, 4).map(t => `${t.title} (${t.category})`),
-      liturgicalTemplates: liturgicalTemplatesCatalog.slice(0, 4).map(t => `${t.title} (${t.type})`)
+      schoolTemplates: schoolEventTemplates.slice(0, 8).map(t => `${t.title} (${t.category})`),
+      liturgicalTemplates: liturgicalTemplatesCatalog.slice(0, 8).map(t => `${t.title} (${t.type})`)
     };
 
     try {
@@ -6360,6 +6497,29 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
       const lastUserMsg = state.chat.pop();
       if (typeof lastUserMsg.content === 'string') {
         chatTextarea.value = lastUserMsg.content;
+      } else if (Array.isArray(lastUserMsg.content)) {
+        const textParts = [];
+        currentChatImages = [];
+        lastUserMsg.content.forEach(part => {
+          if (part.type === 'text' && part.text) {
+            textParts.push(part.text);
+          } else if (part.type === 'image_url' && part.image_url?.url) {
+            currentChatImages.push(part.image_url.url);
+          } else if (part.type === 'file_url' && part.file_url) {
+            const fName = part.file_url.name || 'documento.pdf';
+            const mime = part.file_url.mimeType || 'application/pdf';
+            currentChatImages.push({
+              url: part.file_url.url || '',
+              name: fName,
+              mimeType: mime,
+              isFile: true,
+              isPdf: mime === 'application/pdf' || fName.toLowerCase().endsWith('.pdf'),
+              extractedText: part.file_url.extractedText || ''
+            });
+          }
+        });
+        chatTextarea.value = textParts.join('\n').trim();
+        renderChatAttachmentPreviews();
       }
       sendMessage();
     }
@@ -6593,8 +6753,68 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
     document.getElementById('models-browser-modal').style.display = 'none';
   });
 
+  function openCronogramaBatchModal(initialEvents = [], sourceLabel = 'Cronograma') {
+    if (!window.PastoralBatchImport || typeof window.PastoralBatchImport.openBatchPreviewModal !== 'function') return;
+    window.PastoralBatchImport.openBatchPreviewModal(initialEvents, {
+      existingEvents: state.events || [],
+      sourceLabel,
+      showToast,
+      onOpenAiWithText: (rawText) => {
+        switchView('ai-chat');
+        const ta = document.getElementById('chat-textarea');
+        if (ta) {
+          ta.value = `Analiza este cronograma escolar y llama a \`preview_batch_events\` con todas las fechas extraídas para previsualizarlas antes de guardar:\n\n${rawText}`;
+          ta.focus();
+        }
+      },
+      onConfirmChunked: async (chunk, isLast) => {
+        if (!Array.isArray(state.events)) state.events = [];
+        const existingKeys = new Set(state.events.map(e =>
+          `${e?.date || ''}|${(e?.title || '').trim().toLowerCase()}|${(e?.time || '').trim()}`
+        ));
+        let added = 0;
+        chunk.forEach((ev, idx) => {
+          const key = `${ev.date}|${ev.title.trim().toLowerCase()}|${(ev.time || '').trim()}`;
+          if (existingKeys.has(key)) return;
+          existingKeys.add(key);
+          state.events.push({
+            id: 'ev_' + Date.now() + '_' + idx + '_' + Math.random().toString(36).slice(2, 6),
+            title: ev.title,
+            date: ev.date,
+            time: ev.time || '',
+            location: ev.location || '',
+            category: ev.category || 'Otro',
+            repeat: 'none',
+            repeatUntil: '',
+            description: ev.description || '',
+            attendees: '',
+            scriptId: null,
+            checklist: []
+          });
+          added++;
+        });
+        await window.pastoral.saveData(state, Boolean(isLast));
+        if (isLast) {
+          renderCalendar();
+          renderDashboard();
+        }
+        return added;
+      }
+    });
+  }
+
+  document.getElementById('btn-batch-import-events')?.addEventListener('click', () => {
+    openCronogramaBatchModal([], 'Importación rápida o con Asistente IA');
+  });
+
   // Manejo de datos creados, modificados o eliminados por Function Calling (tools de IA)
   function handleAiDataUpdated(info) {
+    if (info && info.action === 'batch_preview' && Array.isArray(info.events)) {
+      showToast(`📅 Vista previa lista con ${info.events.length} evento(s) del cronograma`, 'info');
+      openCronogramaBatchModal(info.events, info.sourceLabel || 'Cronograma procesado por IA');
+      return;
+    }
+
     const labels = {
       note: { created: 'Nota creada', updated: 'Nota modificada', deleted: 'Nota eliminada' },
       event: {
@@ -6638,6 +6858,7 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
     const schoolInput = document.getElementById('settings-school-name');
     const welcomeCb = document.getElementById('settings-show-welcome');
     const notifCb = document.getElementById('settings-notifications');
+    const reminderInput = document.getElementById('settings-reminder-days');
     const cloudKeyInput = document.getElementById('settings-cloud-key');
     const cloudModelInput = document.getElementById('settings-cloud-model');
 
@@ -6645,6 +6866,7 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
     if (schoolInput) schoolInput.value = state.settings.schoolName || '';
     if (welcomeCb) welcomeCb.checked = state.settings.showWelcome !== false;
     if (notifCb) notifCb.checked = state.settings.notifications !== false;
+    if (reminderInput) reminderInput.value = String(state.settings.reminderDaysBefore ?? 3);
     if (cloudKeyInput) cloudKeyInput.value = state.settings.cloud?.apiKey || '';
 
     // Proveedor activo
@@ -6824,7 +7046,13 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
                 if (r.success) {
                   const fresh = await window.pastoral.getData();
                   state = { ...state, ...fresh };
-                  renderDashboard();
+                  applyTheme(state.settings?.theme || 'light');
+                  applyColorPalette(state.settings?.colorPalette || 'amber', state.settings?.customColor || '#d97706', state.settings?.backgroundStyle || 'tinted');
+                  updateHeaderIdentity();
+                  updateAiStatusIndicator();
+                  updateTasksBadge();
+                  renderCurrentView();
+                  renderBackupsList();
                   showToast('Copia de seguridad restaurada con éxito', 'success');
                 } else {
                   showToast('Error restaurando: ' + r.error, 'error');
@@ -6865,6 +7093,8 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
     state.settings.schoolName = document.getElementById('settings-school-name').value.trim();
     state.settings.showWelcome = document.getElementById('settings-show-welcome').checked;
     state.settings.notifications = document.getElementById('settings-notifications').checked;
+    const rawReminder = parseInt(document.getElementById('settings-reminder-days')?.value, 10);
+    state.settings.reminderDaysBefore = Number.isFinite(rawReminder) ? Math.min(60, Math.max(0, rawReminder)) : 3;
     state.settings.cloud.apiKey = document.getElementById('settings-cloud-key').value.trim();
     
     const selectedProvider = document.querySelector('input[name="settings-ai-provider"]:checked')?.value || 'gemini';
@@ -6966,7 +7196,12 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
         const res = await window.pastoral.backups.import();
         if (res.success && res.data) {
           state = { ...state, ...res.data };
-          renderDashboard();
+          applyTheme(state.settings?.theme || 'light');
+          applyColorPalette(state.settings?.colorPalette || 'amber', state.settings?.customColor || '#d97706', state.settings?.backgroundStyle || 'tinted');
+          updateHeaderIdentity();
+          updateAiStatusIndicator();
+          updateTasksBadge();
+          renderCurrentView();
           renderBackupsList();
           showToast('Respaldo importado correctamente', 'success');
         } else if (!res.canceled) {
@@ -6995,13 +7230,24 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
           showToast('Debes escribir BORRAR exactamente para confirmar.', 'warning');
           return false;
         }
+        ['notes', 'events', 'tasks', 'groups', 'persons', 'liturgicalScripts'].forEach(col => {
+          (state[col] || []).forEach(item => {
+            if (item && item.id) markDeleted(item.id);
+          });
+        });
         state.notes = [];
         state.events = [];
         state.tasks = [];
         state.groups = [];
         state.persons = [];
+        state.liturgicalScripts = [];
         state.chat = [];
+        state.saintOfTheDay = null;
+        state.dailyReadings = null;
         persistData();
+        if (window.pastoralFirebase && typeof window.pastoralFirebase.pushState === 'function') {
+          window.pastoralFirebase.pushState(state, true);
+        }
         renderDashboard();
         renderAiChatView();
         updateTasksBadge();
@@ -7051,12 +7297,22 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
         openOmnisearch();
       }
     } else if (e.key === 'Escape') {
-      if (omnisearchModal.style.display === 'flex') {
-        closeOmnisearch();
+      if (omnisearchModal && omnisearchModal.style.display === 'flex') closeOmnisearch();
+      if (typeof closeDayDetailDrawer === 'function') closeDayDetailDrawer();
+      if (genericModal && genericModal.style.display === 'flex') closeGenericModal();
+      if (typeof closeNoteViewerModal === 'function') {
+        const nvm = document.getElementById('note-viewer-modal');
+        if (nvm && nvm.style.display === 'flex') closeNoteViewerModal();
       }
-      if (typeof closeDayDetailDrawer === 'function') {
-        closeDayDetailDrawer();
-      }
+      [
+        'note-editor-modal', 'from-image-modal', 'daily-readings-modal',
+        'morning-prayer-modal', 'event-templates-modal', 'event-announcement-modal',
+        'script-editor-modal', 'liturgical-templates-modal', 'song-editor-modal',
+        'welcome-modal', 'cloud-auth-modal', 'models-browser-modal'
+      ].forEach(mid => {
+        const m = document.getElementById(mid);
+        if (m && m.style.display && m.style.display !== 'none') m.style.display = 'none';
+      });
     }
   });
 
@@ -7230,7 +7486,7 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
   function checkTodayNotifications() {
     if (state.settings.notifications === false) return;
 
-    const todayStr = new Date().toISOString().split('T')[0];
+    const todayStr = formatDateYMD(new Date());
 
     // Avisar si hay eventos hoy
     const todayEvents = (state.events || []).filter(e => e.date === todayStr);
@@ -7250,6 +7506,25 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
           body: `Hay ${urgentTasks.length} tarea(s) pendiente(s) que vencen hoy o están retrasadas.`
         });
       }, 3000);
+    }
+
+    // Avisar preparativos incompletos en eventos próximos (según settings.reminderDaysBefore)
+    const reminderDays = Math.min(60, Math.max(0, parseInt(state.settings?.reminderDaysBefore ?? 3, 10) || 0));
+    const nowMid = new Date();
+    const todayMidnight = new Date(nowMid.getFullYear(), nowMid.getMonth(), nowMid.getDate()).getTime();
+    const prepPendingEvents = (state.events || []).filter(e => {
+      if (!e || !e.date || e.date < todayStr || !Array.isArray(e.checklist) || !e.checklist.some(c => !c.done)) return false;
+      const [yy, mm, dd] = e.date.split('-').map(Number);
+      const diff = Math.round((new Date(yy, (mm || 1) - 1, dd || 1).getTime() - todayMidnight) / 86400000);
+      return diff >= 0 && diff <= reminderDays;
+    });
+    if (prepPendingEvents.length > 0) {
+      setTimeout(() => {
+        window.pastoral.notify({
+          title: 'Preparativos de Celebraciones Próximas',
+          body: `${prepPendingEvents.length} celebración(es) próxima(s) tienen preparativos pendientes en su checklist.`
+        });
+      }, 6000);
     }
   }
 
@@ -7626,6 +7901,10 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
     if (btnForceSync) btnForceSync.style.display = isConnected ? 'inline-flex' : 'none';
     if (btnGoogleLogout) btnGoogleLogout.style.display = isConnected ? 'inline-flex' : 'none';
 
+    if (window.pastoralFirebase && typeof window.pastoralFirebase.getActiveWorkspace === 'function') {
+      updateWorkspaceUI(window.pastoralFirebase.getActiveWorkspace(), null);
+    }
+
     // 4. Modal
     const modalBadge = document.getElementById('modal-sync-badge');
     if (modalBadge) {
@@ -7668,6 +7947,86 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
     if (modalRulesHelp) modalRulesHelp.style.display = (status === 'error') ? 'block' : 'none';
   }
 
+  async function updateWorkspaceUI(ws, wsDetails = null) {
+    const statusLabel = document.getElementById('ws-status-label');
+    const rolePill = document.getElementById('ws-active-role-pill');
+    const personalCtrl = document.getElementById('ws-personal-controls');
+    const activeCtrl = document.getElementById('ws-active-controls');
+    const invitesWrap = document.getElementById('ws-coordinator-invites');
+    const membersWrap = document.getElementById('ws-members-wrap');
+    const membersList = document.getElementById('ws-members-list');
+    const modalWsStatus = document.getElementById('modal-workspace-status');
+
+    if (ws && ws.id) {
+      if (statusLabel) statusLabel.textContent = `Espacio activo: ${ws.name} (ID: ${ws.id.slice(0, 8)}...)`;
+      if (rolePill) {
+        rolePill.textContent = ws.role || 'catequista';
+        rolePill.style.display = 'inline-block';
+      }
+      if (personalCtrl) personalCtrl.style.display = 'none';
+      if (activeCtrl) activeCtrl.style.display = 'block';
+      if (invitesWrap) invitesWrap.style.display = ws.role === 'coordinador' ? 'block' : 'none';
+      if (modalWsStatus) modalWsStatus.textContent = `🏫 Colegio: ${ws.name} (${ws.role})`;
+
+      if (membersWrap && membersList && window.pastoralFirebase?.currentUser) {
+        const details = wsDetails || await window.pastoralFirebase.getWorkspaceDetails().catch(() => null);
+        if (details && details.members) {
+          membersWrap.style.display = 'block';
+          const isCoord = ws.role === 'coordinador';
+          const myUid = window.pastoralFirebase.currentUser.uid;
+          membersList.innerHTML = Object.entries(details.members).map(([uid, role]) => {
+            const label = (details.memberNames && details.memberNames[uid]) || (uid === myUid ? 'Tú' : uid.slice(0, 10));
+            const isOwnerRow = uid === details.ownerUid;
+            return `
+              <div class="workspace-member-row">
+                <span><strong>${escapeHtml(label)}</strong> ${isOwnerRow ? '👑' : ''}</span>
+                <div style="display:flex; align-items:center; gap:6px;">
+                  ${isCoord && !isOwnerRow ? `
+                    <select class="ws-member-role-sel" data-uid="${escapeHtml(uid)}">
+                      <option value="coordinador" ${role === 'coordinador' ? 'selected' : ''}>coordinador</option>
+                      <option value="catequista" ${role === 'catequista' ? 'selected' : ''}>catequista</option>
+                      <option value="coro" ${role === 'coro' ? 'selected' : ''}>coro</option>
+                    </select>
+                    <button type="button" class="btn btn-ghost btn-sm text-danger ws-member-remove-btn" data-uid="${escapeHtml(uid)}" title="Quitar miembro">&times;</button>
+                  ` : `<span class="workspace-role-pill">${escapeHtml(role)}</span>`}
+                </div>
+              </div>
+            `;
+          }).join('');
+
+          membersList.querySelectorAll('.ws-member-role-sel').forEach(sel => {
+            sel.addEventListener('change', async () => {
+              try {
+                await window.pastoralFirebase.updateWorkspaceMemberRole(sel.dataset.uid, sel.value);
+                showToast('Rol del colaborador actualizado.', 'success');
+              } catch (err) {
+                showToast('Error actualizando rol: ' + err.message, 'error');
+              }
+            });
+          });
+          membersList.querySelectorAll('.ws-member-remove-btn').forEach(btn => {
+            btn.addEventListener('click', async () => {
+              try {
+                await window.pastoralFirebase.removeWorkspaceMember(btn.dataset.uid);
+                showToast('Miembro removido del espacio compartido.', 'info');
+                updateWorkspaceUI(window.pastoralFirebase.getActiveWorkspace());
+              } catch (err) {
+                showToast('Error al remover: ' + err.message, 'error');
+              }
+            });
+          });
+        }
+      }
+    } else {
+      if (statusLabel) statusLabel.textContent = 'Modo activo: Nube Personal';
+      if (rolePill) rolePill.style.display = 'none';
+      if (personalCtrl) personalCtrl.style.display = 'grid';
+      if (activeCtrl) activeCtrl.style.display = 'none';
+      if (membersWrap) membersWrap.style.display = 'none';
+      if (modalWsStatus) modalWsStatus.textContent = 'Espacio activo: Nube Personal';
+    }
+  }
+
   function setupCloudSync() {
     if (!window.pastoralFirebase) return;
 
@@ -7690,6 +8049,70 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
       if (details) details.open = true;
       document.getElementById('card-cloud-sync-settings')?.scrollIntoView({ behavior: 'smooth' });
     });
+
+    document.getElementById('modal-btn-open-workspace-settings')?.addEventListener('click', () => {
+      closeModal();
+      switchView('settings');
+      document.getElementById('workspace-panel-settings')?.scrollIntoView({ behavior: 'smooth' });
+    });
+
+    document.getElementById('btn-ws-create')?.addEventListener('click', async () => {
+      const nameInput = document.getElementById('ws-create-name');
+      const name = nameInput?.value.trim() || '';
+      try {
+        const ws = await window.pastoralFirebase.createWorkspace(name);
+        if (nameInput) nameInput.value = '';
+        await window.pastoralFirebase.pushState(state, true);
+        showToast(`🏫 Espacio "${ws.name}" creado como Coordinador.`, 'success');
+      } catch (err) {
+        showToast('No se pudo crear el espacio: ' + err.message, 'warning');
+      }
+    });
+
+    document.getElementById('btn-ws-join')?.addEventListener('click', async () => {
+      const codeInput = document.getElementById('ws-join-code');
+      const code = codeInput?.value.trim() || '';
+      try {
+        const ws = await window.pastoralFirebase.joinWorkspaceByInvite(code);
+        if (codeInput) codeInput.value = '';
+        showToast(`🏫 Te uniste a "${ws.name}" con rol ${ws.role}. Sincronizando...`, 'success');
+      } catch (err) {
+        showToast('No se pudo unir al espacio: ' + err.message, 'error');
+      }
+    });
+
+    document.getElementById('btn-ws-gen-invite')?.addEventListener('click', async () => {
+      const role = document.getElementById('ws-invite-role')?.value || 'catequista';
+      try {
+        const inv = await window.pastoralFirebase.createWorkspaceInvite(role);
+        const wrap = document.getElementById('ws-generated-code-wrap');
+        const txt = document.getElementById('ws-generated-code-text');
+        if (wrap) wrap.style.display = 'flex';
+        if (txt) txt.textContent = `${inv.code} (${inv.role})`;
+        txt.dataset.code = inv.code;
+        showToast(`Código generado para rol ${inv.role}: ${inv.code}`, 'success');
+      } catch (err) {
+        showToast('Error generando invitación: ' + err.message, 'error');
+      }
+    });
+
+    document.getElementById('btn-ws-copy-invite')?.addEventListener('click', () => {
+      const code = document.getElementById('ws-generated-code-text')?.dataset.code || '';
+      if (code) {
+        navigator.clipboard.writeText(code).then(() => showToast('Código de invitación copiado', 'info'));
+      }
+    });
+
+    document.getElementById('btn-ws-leave')?.addEventListener('click', () => {
+      window.pastoralFirebase.leaveWorkspace();
+      showToast('Volviste a tu Nube Personal.', 'info');
+    });
+
+    if (typeof window.pastoralFirebase.onWorkspaceChange === 'function') {
+      window.pastoralFirebase.onWorkspaceChange((ws, wsData) => {
+        updateWorkspaceUI(ws, wsData);
+      });
+    }
 
     // Función para parsear texto de configuración de Firebase sin eval ni new Function (100% compatible con CSP)
     function parseFirebaseConfigText(raw) {
@@ -7830,13 +8253,19 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
     });
 
     // Limpiar configuración de Firebase
-    document.getElementById('btn-clear-firebase-config')?.addEventListener('click', async () => {
-      if (confirm('¿Deseas restablecer la configuración de Firebase a la predeterminada del sistema?')) {
-        await window.pastoralFirebase.removeConfig();
-        const defConfig = window.pastoralFirebase.getConfig();
-        if (configTextarea) configTextarea.value = JSON.stringify(defConfig, null, 2);
-        showToast('Configuración restablecida a la predeterminada del sistema.', 'info');
-      }
+    document.getElementById('btn-clear-firebase-config')?.addEventListener('click', () => {
+      openConfirmModal({
+        title: 'Restablecer Configuración de Firebase',
+        message: '¿Deseas restablecer la configuración de Firebase a la predeterminada del sistema?',
+        confirmText: 'Restablecer',
+        confirmBtnClass: 'btn-danger',
+        onConfirm: async () => {
+          await window.pastoralFirebase.removeConfig();
+          const defConfig = window.pastoralFirebase.getConfig();
+          if (configTextarea) configTextarea.value = JSON.stringify(defConfig, null, 2);
+          showToast('Configuración restablecida a la predeterminada del sistema.', 'info');
+        }
+      });
     });
 
     // Actualizar UI según el estado de sincronización y usuario

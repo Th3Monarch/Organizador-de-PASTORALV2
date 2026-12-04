@@ -2,20 +2,24 @@
  * sw.js - Service Worker para Organizador de Pastoral 2.0 (PWA en iOS y Web)
  */
 
-const CACHE_NAME = 'pastoral-pwa-v2.5.23';
+const CACHE_NAME = 'pastoral-pwa-v2.6.0';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
-  './styles.css?v=2.5.23',
-  './app.js?v=2.5.23',
-  './pastoral-firebase.js?v=2.5.23',
-  './pastoral-pwa-adapter.js?v=2.5.23',
-  './markdown.js?v=2.5.23',
-  './liturgical.js?v=2.5.23',
-  './song-data.js?v=2.5.23',
-  './liturgical-templates.js?v=2.5.23',
-  './pdf.min.js?v=2.5.23',
-  './pdf.worker.min.js?v=2.5.23',
+  './styles.css?v=2.6.0',
+  './app.js?v=2.6.0',
+  './pastoral-firebase.js?v=2.6.0',
+  './pastoral-undo.js?v=2.6.0',
+  './pastoral-projector.js?v=2.6.0',
+  './pastoral-batch-import.js?v=2.6.0',
+  './pastoral-exports.js?v=2.6.0',
+  './pastoral-pwa-adapter.js?v=2.6.0',
+  './markdown.js?v=2.6.0',
+  './liturgical.js?v=2.6.0',
+  './song-data.js?v=2.6.0',
+  './liturgical-templates.js?v=2.6.0',
+  './pdf.min.js?v=2.6.0',
+  './pdf.worker.min.js?v=2.6.0',
   './manifest.webmanifest',
   './icons/icon-192.png',
   './icons/icon-512.png',
@@ -53,7 +57,11 @@ self.addEventListener('message', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
-  const url = event.request.url;
+  const req = event.request;
+  if (!req || req.method !== 'GET') return;
+
+  const url = req.url || '';
+  if (!url.startsWith('http://') && !url.startsWith('https://')) return;
 
   // No interceptar peticiones a la API de Gemini, OpenRouter, GitHub ni Firebase / Google APIs
   if (url.includes('googleapis.com') || url.includes('openrouter.ai') || url.includes('api.github.com') || url.includes('firebaseio.com') || url.includes('gstatic.com') || url.includes('google.com')) {
@@ -61,26 +69,27 @@ self.addEventListener('fetch', (event) => {
   }
 
   // Estrategia Network-First: Siempre obtiene la versión más fresca cuando hay internet.
-  // Si el usuario está offline, recurre de inmediato a la copia en caché.
+  // Si el usuario está offline, recurre de inmediato a la copia en caché (tolerando query string de versión).
   event.respondWith(
-    fetch(event.request)
+    fetch(req)
       .then((networkResponse) => {
         if (networkResponse && networkResponse.status === 200) {
           const responseToCache = networkResponse.clone();
           caches.open(CACHE_NAME).then((cache) => {
-            cache.put(event.request, responseToCache);
+            cache.put(req, responseToCache);
           });
         }
         return networkResponse;
       })
       .catch(() => {
-        return caches.match(event.request).then((cachedResponse) => {
-          if (cachedResponse) {
-            return cachedResponse;
-          }
-          if (event.request.mode === 'navigate') {
-            return caches.match('./index.html');
-          }
+        return caches.match(req).then((cachedResponse) => {
+          if (cachedResponse) return cachedResponse;
+          return caches.match(req, { ignoreSearch: true }).then((looseMatch) => {
+            if (looseMatch) return looseMatch;
+            if (req.mode === 'navigate') {
+              return caches.match('./index.html');
+            }
+          });
         });
       })
   );

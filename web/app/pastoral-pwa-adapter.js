@@ -1,111 +1,355 @@
 /**
  * pastoral-pwa-adapter.js
  * Adaptador Web / iOS PWA para Organizador de Pastoral 2.0
- * 
+ *
  * Reemplaza el puente de Electron (`window.pastoral`) con APIs web nativas:
- * - Persistencia atómica en LocalStorage e IndexedDB
- * - IA de Google Gemini Oficial y OpenRouter con Streaming SSE vía fetch() nativo
- * - Impresión AirPrint y exportación a PDF nativa de iOS
- * - Cancionero, guiones litúrgicos y santoral integrados
- * 
+ * - Persistencia segura en localStorage con migración de esquema unificado
+ * - IA de Google Gemini Oficial y OpenRouter con Streaming SSE y Function Calling completo (25 tools)
+ * - Respaldos locales, santoral enriquecido, Evangelio diario y Oración Matutina estructurada
+ * - Impresión AirPrint y sincronización bidireccional con Firebase Firestore
+ *
  * Autor: Manuel Guia
  */
 
-(function () {
+(function (global) {
   'use strict';
 
   const STORAGE_KEY = 'pastoral_app_data_v2';
   const BACKUPS_KEY = 'pastoral_app_backups_v2';
+  const GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta';
+  const OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1';
 
-  // Controladores de eventos de streaming
   const streamChunkListeners = new Set();
   const streamStatusListeners = new Set();
   const dataUpdatedListeners = new Set();
   let currentAbortController = null;
 
-  // Datos iniciales de demostración si el usuario entra por primera vez
-  const INITIAL_SEED_DATA = {
-    deletedIds: {},
-    notes: [
-      {
-        id: 'note-seed-1',
-        title: 'Reunión de Pastoral Escolar - Inicio de Trimestre',
-        content: '### Temas acordados:\n- **Misa Escolar:** Organizar lecturas con alumnos de 8° básico.\n- **Coro:** Ensayar cantos del repertorio de Comunión.\n- **Campaña Solidaria:** Recolectar útiles y alimentos para familias necesitadas.\n\n> "Contemplar y dar a los demás los frutos de lo contemplado."',
-        tags: ['Reunión', 'Misa', 'Planificación'],
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString()
-      }
-    ],
-    events: [
-      {
-        id: 'ev-seed-1',
-        title: 'Misa Primer Viernes de Mes',
-        category: 'Misa',
-        date: new Date().toISOString().split('T')[0],
-        time: '09:00',
-        location: 'Capilla del Colegio',
-        description: 'Misa comunitaria en honor al Sagrado Corazón de Jesús con bendición especial de los alumnos.',
-        repeat: 'none'
-      }
-    ],
-    tasks: [
-      {
-        id: 'task-seed-1',
-        title: 'Comprar cirios y formas para la Eucaristía',
-        priority: 'alta',
-        completed: false,
-        dueDate: new Date(Date.now() + 86400000 * 2).toISOString().split('T')[0]
-      },
-      {
-        id: 'task-seed-2',
-        title: 'Imprimir guiones litúrgicos para los monitores',
-        priority: 'media',
-        completed: false,
-        dueDate: new Date(Date.now() + 86400000 * 3).toISOString().split('T')[0]
-      }
-    ],
-    groups: [
-      {
-        id: 'group-seed-1',
-        name: 'Coro Juvenil San Juan Pablo II',
-        coordinator: 'Manuel Guia',
-        mission: 'Acompañar con la música las misas escolares y celebraciones litúrgicas.',
-        membersCount: 16
-      }
-    ],
-    people: [
-      {
-        id: 'person-seed-1',
-        name: 'Manuel Guia',
-        role: 'Coordinador General de Pastoral',
-        phone: '+56 9 1234 5678',
-        email: 'manuel@pastoral.edu'
-      }
-    ],
-    settings: {
-      theme: 'dark',
-      colorPalette: 'amber',
-      customColor: '#d97706',
-      backgroundStyle: 'tinted',
-      userName: 'Agente Pastoral',
-      schoolName: 'Pastoral Educativa',
-      aiProvider: 'gemini',
-      geminiApiKey: '',
-      geminiModel: 'gemini-2.5-flash',
-      openRouterApiKey: '',
-      openRouterModel: 'google/gemma-3-27b-it:free'
-    },
-    customSongs: [],
-    customTemplates: []
-  };
+  function cloneDeep(value) {
+    return JSON.parse(JSON.stringify(value));
+  }
 
-  // Diccionario local de santos destacados con arte sacro e historia profunda
+  function formatLocalDateYMD(date = new Date()) {
+    const y = date.getFullYear();
+    const m = String(date.getMonth() + 1).padStart(2, '0');
+    const d = String(date.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+
+  function normalizeYmdDate(rawDate) {
+    if (!rawDate || typeof rawDate !== 'string') return rawDate || '';
+    const trimmed = rawDate.trim();
+    const match = trimmed.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+    if (!match) return trimmed;
+    return `${match[1]}-${match[2].padStart(2, '0')}-${match[3].padStart(2, '0')}`;
+  }
+
+  const DELETED_ID_TTL_MS = 90 * 24 * 60 * 60 * 1000;
+
+  function pruneDeletedIds(deletedIds, now = Date.now()) {
+    if (!deletedIds || typeof deletedIds !== 'object' || Array.isArray(deletedIds)) return {};
+    const pruned = {};
+    for (const [id, ts] of Object.entries(deletedIds)) {
+      const num = Number(ts);
+      if (Number.isFinite(num) && num > 0 && (now - num) <= DELETED_ID_TTL_MS) {
+        pruned[id] = num;
+      }
+    }
+    return pruned;
+  }
+
+  function recordDeletedId(data, id) {
+    if (!data || !id) return;
+    if (!data.deletedIds || typeof data.deletedIds !== 'object' || Array.isArray(data.deletedIds)) {
+      data.deletedIds = {};
+    }
+    data.deletedIds[id] = Date.now();
+  }
+
+  function normalizeGeminiModel(model) {
+    if (!model || typeof model !== 'string') return 'gemini-2.5-flash';
+    const clean = model.trim().replace(/^models\//, '');
+    if (
+      !clean ||
+      clean === 'gemini-3.8-flash' ||
+      clean === 'gemini-flash-latest' ||
+      clean.includes('gemma') ||
+      clean.includes('nemotron') ||
+      clean.includes('llama')
+    ) {
+      return 'gemini-2.5-flash';
+    }
+    return clean;
+  }
+
+  function parseDataUrl(dataUrl) {
+    if (!dataUrl || typeof dataUrl !== 'string') {
+      return { mimeType: 'application/octet-stream', base64Data: '' };
+    }
+    const match = dataUrl.match(/^data:([^;]+);base64,([\s\S]+)$/);
+    if (match) {
+      return { mimeType: match[1].trim(), base64Data: match[2].replace(/\s/g, '') };
+    }
+    return { mimeType: 'application/octet-stream', base64Data: dataUrl.replace(/\s/g, '') };
+  }
+
+  function parseStrictJsonObject(rawText) {
+    if (!rawText || typeof rawText !== 'string') return null;
+    let cleaned = rawText.trim();
+    cleaned = cleaned.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+    try {
+      return JSON.parse(cleaned);
+    } catch (_) {
+      const m = cleaned.match(/\{[\s\S]*\}/);
+      if (m) {
+        try { return JSON.parse(m[0]); } catch (__) {}
+      }
+    }
+    return null;
+  }
+
+  function extractAiErrorMessage(errDataOrText, status) {
+    if (!errDataOrText) return status ? `Error HTTP ${status}` : 'Error desconocido';
+    let parsed = typeof errDataOrText === 'object' ? errDataOrText : null;
+    if (!parsed && typeof errDataOrText === 'string') {
+      try { parsed = JSON.parse(errDataOrText); } catch (_) {}
+    }
+    if (parsed && parsed.error) {
+      const details = parsed.error.details;
+      const reason = Array.isArray(details) && details[0]?.reason;
+      const msg = parsed.error.message || '';
+      if (reason === 'ACCESS_TOKEN_TYPE_UNSUPPORTED' || parsed.error.status === 'UNAUTHENTICATED' || msg.toLowerCase().includes('api key not valid')) {
+        return 'Clave no autorizada para la API de Gemini (401: ACCESS_TOKEN_TYPE_UNSUPPORTED). Tu proyecto de Google Cloud debe tener habilitada la "Generative Language API". Actívala en console.cloud.google.com/apis/library/generativelanguage.googleapis.com o genera una clave en Google AI Studio.';
+      }
+      if (msg) return msg;
+    }
+    if (parsed && parsed.message) return parsed.message;
+    if (status === 429 || String(errDataOrText).includes('429')) {
+      return 'Límite de solicitudes temporal (429 Rate Limit). Espera unos segundos o cambia de modelo.';
+    }
+    return typeof errDataOrText === 'string' ? errDataOrText.slice(0, 180) : `Error HTTP ${status || 500}`;
+  }
+
+  function getDefaultSongsCopy() {
+    const songSource = (typeof PastoralSongData !== 'undefined' && PastoralSongData.DEFAULT_SONGS)
+      ? PastoralSongData.DEFAULT_SONGS
+      : (global.PastoralSongData && global.PastoralSongData.DEFAULT_SONGS ? global.PastoralSongData.DEFAULT_SONGS : []);
+    return cloneDeep(songSource);
+  }
+
+  function createSeedData() {
+    const todayStr = formatLocalDateYMD(new Date());
+    const twoDaysLater = formatLocalDateYMD(new Date(Date.now() + 86400000 * 2));
+    const threeDaysLater = formatLocalDateYMD(new Date(Date.now() + 86400000 * 3));
+    const nowIso = new Date().toISOString();
+
+    return {
+      deletedIds: {},
+      notes: [
+        {
+          id: 'note-seed-1',
+          title: 'Reunión de Pastoral Escolar - Inicio de Trimestre',
+          body: '### Temas acordados:\n- **Misa Escolar:** Organizar lecturas con estudiantes y equipo docente.\n- **Coro:** Ensayar cantos del repertorio de Comunión.\n- **Campaña Solidaria:** Recolectar útiles y alimentos para familias necesitadas.\n\n> "Contemplar y dar a los demás los frutos de lo contemplado."',
+          tags: ['Reunión', 'Misa', 'Planificación'],
+          createdAt: nowIso,
+          updatedAt: nowIso
+        }
+      ],
+      events: [
+        {
+          id: 'ev-seed-1',
+          title: 'Misa Primer Viernes de Mes',
+          category: 'Misa',
+          date: todayStr,
+          time: '09:00',
+          location: 'Capilla del Colegio',
+          repeat: 'none',
+          repeatUntil: '',
+          description: 'Misa comunitaria en honor al Sagrado Corazón de Jesús con bendición especial de la comunidad escolar.',
+          attendees: 'Estudiantes y Docentes',
+          scriptId: null,
+          checklist: []
+        }
+      ],
+      tasks: [
+        {
+          id: 'task-seed-1',
+          title: 'Preparar cirios y formas para la Eucaristía',
+          priority: 'alta',
+          done: false,
+          due: twoDaysLater,
+          notes: '',
+          createdAt: nowIso
+        },
+        {
+          id: 'task-seed-2',
+          title: 'Imprimir guiones litúrgicos para los monitores',
+          priority: 'media',
+          done: false,
+          due: threeDaysLater,
+          notes: '',
+          createdAt: nowIso
+        }
+      ],
+      groups: [
+        {
+          id: 'group-seed-1',
+          name: 'Coro Pastoral Escolar',
+          leader: 'Agente Pastoral',
+          description: 'Acompañar con la música las misas escolares y celebraciones litúrgicas.',
+          members: '16 integrantes'
+        }
+      ],
+      persons: [
+        {
+          id: 'person-seed-1',
+          name: 'Coordinador Pastoral',
+          role: 'Coordinación General de Pastoral',
+          group: 'Equipo Pastoral',
+          contact: 'pastoral@colegio.edu',
+          notes: ''
+        }
+      ],
+      chat: [],
+      songs: getDefaultSongsCopy(),
+      liturgicalScripts: [],
+      saintOfTheDay: null,
+      dailyReadings: null,
+      settings: {
+        pastorName: 'Agente Pastoral',
+        schoolName: 'Colegio Católico',
+        theme: 'light',
+        colorPalette: 'amber',
+        customColor: '#d97706',
+        backgroundStyle: 'tinted',
+        showWelcome: true,
+        notifications: true,
+        cloud: {
+          provider: 'gemini',
+          apiKey: '',
+          model: 'gemini-2.5-flash'
+        }
+      }
+    };
+  }
+
+  /**
+   * Normaliza datos guardados en localStorage migrando campos legados del adaptador PWA al esquema unificado.
+   */
+  function normalizePwaData(raw) {
+    const base = createSeedData();
+    if (!raw || typeof raw !== 'object') return base;
+
+    const merged = { ...base, ...raw };
+    merged.deletedIds = pruneDeletedIds(
+      (raw.deletedIds && typeof raw.deletedIds === 'object' && !Array.isArray(raw.deletedIds))
+        ? { ...raw.deletedIds }
+        : {}
+    );
+
+    // Migrar settings
+    const rawSettings = (raw.settings && typeof raw.settings === 'object') ? raw.settings : {};
+    merged.settings = { ...base.settings, ...rawSettings };
+    if (!merged.settings.pastorName && rawSettings.userName) {
+      merged.settings.pastorName = rawSettings.userName;
+    }
+    const rawCloud = (rawSettings.cloud && typeof rawSettings.cloud === 'object') ? rawSettings.cloud : {};
+    const inferredProvider = rawCloud.provider || rawSettings.aiProvider || 'gemini';
+    const inferredKey = rawCloud.apiKey
+      || (inferredProvider === 'openrouter' ? rawSettings.openRouterApiKey : rawSettings.geminiApiKey)
+      || rawSettings.geminiApiKey
+      || rawSettings.openRouterApiKey
+      || '';
+    const inferredModel = rawCloud.model
+      || (inferredProvider === 'openrouter' ? rawSettings.openRouterModel : rawSettings.geminiModel)
+      || (inferredProvider === 'gemini' ? 'gemini-2.5-flash' : 'openrouter/free');
+
+    merged.settings.cloud = {
+      provider: inferredProvider,
+      apiKey: inferredKey,
+      model: inferredProvider === 'gemini' ? normalizeGeminiModel(inferredModel) : inferredModel
+    };
+    if (merged.settings.cloud.apiKey && (merged.settings.cloud.apiKey.startsWith('AQ.') || merged.settings.cloud.apiKey.startsWith('AIza'))) {
+      merged.settings.cloud.provider = 'gemini';
+      merged.settings.cloud.model = normalizeGeminiModel(merged.settings.cloud.model);
+    }
+
+    // Migrar notes (content -> body)
+    merged.notes = (Array.isArray(raw.notes) ? raw.notes : base.notes).filter(Boolean).map(n => ({
+      ...n,
+      body: n.body !== undefined ? n.body : (n.content || ''),
+      tags: Array.isArray(n.tags) ? n.tags : []
+    }));
+
+    // Migrar events
+    merged.events = (Array.isArray(raw.events) ? raw.events : base.events).filter(Boolean).map(e => ({
+      repeat: 'none',
+      repeatUntil: '',
+      description: '',
+      attendees: '',
+      scriptId: null,
+      checklist: [],
+      ...e,
+      date: normalizeYmdDate(e.date || '')
+    }));
+
+    // Migrar tasks (completed -> done, dueDate -> due)
+    merged.tasks = (Array.isArray(raw.tasks) ? raw.tasks : base.tasks).filter(Boolean).map(t => ({
+      ...t,
+      done: t.done !== undefined ? Boolean(t.done) : Boolean(t.completed),
+      due: normalizeYmdDate(t.due !== undefined ? t.due : (t.dueDate || '')),
+      priority: t.priority || 'media',
+      notes: t.notes || ''
+    }));
+
+    // Migrar groups (coordinator -> leader, mission -> description, membersCount -> members)
+    merged.groups = (Array.isArray(raw.groups) ? raw.groups : base.groups).filter(Boolean).map(g => ({
+      ...g,
+      leader: g.leader !== undefined ? g.leader : (g.coordinator || ''),
+      description: g.description !== undefined ? g.description : (g.mission || ''),
+      members: g.members !== undefined ? g.members : (g.membersCount !== undefined ? `${g.membersCount} integrantes` : '')
+    }));
+
+    // Migrar people -> persons
+    const rawPersons = Array.isArray(raw.persons) ? raw.persons : (Array.isArray(raw.people) ? raw.people : base.persons);
+    merged.persons = rawPersons.filter(Boolean).map(p => ({
+      ...p,
+      group: p.group || '',
+      contact: p.contact !== undefined ? p.contact : [p.phone, p.email].filter(Boolean).join(' · '),
+      notes: p.notes || ''
+    }));
+
+    merged.chat = Array.isArray(raw.chat) ? raw.chat : [];
+    merged.liturgicalScripts = Array.isArray(raw.liturgicalScripts)
+      ? raw.liturgicalScripts.filter(s => s && s.id && !s.id.startsWith('template-'))
+      : [];
+
+    const defaultSongs = getDefaultSongsCopy();
+    if (!Array.isArray(raw.songs) || raw.songs.length === 0) {
+      merged.songs = defaultSongs;
+    } else {
+      const defMap = new Map(defaultSongs.map(s => [s.id, s]));
+      merged.songs = raw.songs.filter(Boolean).map(s => {
+        if (defMap.has(s.id)) {
+          const def = defMap.get(s.id);
+          const hasSections = (s.lyricsWithChords || '').includes('[CORO]') || (s.lyricsWithChords || '').includes('[ESTROFA');
+          if (!hasSections) {
+            return { ...def, ...s, lyricsWithChords: def.lyricsWithChords };
+          }
+        }
+        return s;
+      });
+    }
+
+    return merged;
+  }
+
+  // Diccionario local de santos destacados con arte sacro e historia
   const LOCAL_SAINTS = {
     '10-15': {
       name: 'Santa Teresa de Jesús',
       title: 'Virgen y Doctora de la Iglesia',
       martirology: 'Memoria de santa Teresa de Jesús, virgen y doctora de la Iglesia, nacida en Ávila (España), que reformó la Orden Carmelita con espíritu contemplativo y escribió obras maestras de la mística cristiana.',
-      history: 'Santa Teresa de Cepeda y Ahumada ingresó en el convento de la Encarnación de Ávila. Movida por una profunda experiencia de Dios, inició la reforma del Carmelo fundando conventos descalzos basados en la pobreza, el silencio y la continua oración. Junto a San Juan de la Cruz, extendió la reforma a los frailes. Sus escritos («El Castillo Interior», «Camino de Perfección», «Vida») son cumbre de la teología espiritual y la literatura universal.',
+      history: 'Santa Teresa de Cepeda y Ahumada ingresó en el convento de la Encarnación de Ávila. Movida por una profunda experiencia de Dios, inició la reforma del Carmelo fundando conventos descalzos basados en la pobreza, el silencio y la continua oración.',
       quote: 'Nada te turbe, nada te espante, todo se pasa, Dios no se muda; la paciencia todo lo alcanza; quien a Dios tiene nada le falta: Sólo Dios basta.',
       imageUrl: 'https://upload.wikimedia.org/wikipedia/commons/thumb/5/5d/Teresa_de_Jes%C3%BAs_%28cropped%29.jpg/330px-Teresa_de_Jes%C3%BAs_%28cropped%29.jpg'
     },
@@ -113,118 +357,104 @@
       name: 'San Ignacio de Antioquía',
       title: 'Obispo y Mártir',
       martirology: 'Memoria de san Ignacio, obispo y mártir, discípulo del apóstol san Juan y segundo sucesor de san Pedro en la sede de Antioquía, quien consumó su glorioso martirio en Roma bajo el emperador Trajano.',
-      history: 'San Ignacio fue el tercer obispo de Antioquía de Siria. Condenado a las fieras durante la persecución del emperador Trajano, fue trasladado custodiado por diez soldados hacia Roma. Durante el viaje, redactó siete célebres cartas a diversas comunidades cristianas (Éfeso, Magnesia, Trales, Roma, Filadelfia, Esmirna y a San Policarpo). En ellas defendió la fe verdadera frente a los docetistas, insistió en la unidad de la Iglesia en torno al obispo, utilizó por primera vez la expresión "Iglesia Católica" y expresó su ardiente deseo de entregarse a Cristo en el martirio.',
+      history: 'San Ignacio fue el tercer obispo de Antioquía de Siria. Durante su viaje hacia el martirio en Roma, redactó siete célebres cartas a diversas comunidades cristianas defendiendo la unidad de la Iglesia y la Eucaristía.',
       quote: 'Trigo de Dios soy, y por los dientes de las fieras he de ser molido para ser presentado como pan limpio de Cristo.',
       imageUrl: 'https://upload.wikimedia.org/wikipedia/commons/thumb/5/56/Ignatius_of_Antiochie%2C_poss._by_Johann_Apakass_%2817th_c.%2C_Pushkin_museum%29.jpg/330px-Ignatius_of_Antiochie%2C_poss._by_Johann_Apakass_%2817th_c.%2C_Pushkin_museum%29.jpg'
     },
     '10-18': {
       name: 'San Lucas',
       title: 'Evangelista',
-      martirology: 'Fiesta de san Lucas, evangelista, médico de profesión, fiel compañero del apóstol san Pablo, que transmitió el Evangelio de la misericordia divina y relató los orígenes de la Iglesia en los Hechos de los Apóstoles.',
-      history: 'Nacido probablemente en Antioquía, Lucas fue un hombre cultivado y médico de profesión. Acompañó a San Pablo en varios de sus viajes misioneros y permaneció junto a él durante su prisión en Roma ("Sólo Lucas está conmigo"). En su Evangelio destaca de modo singular la misericordia de Jesús hacia los pecadores, los pobres y los marginados, el papel de las mujeres en el ministerio de Jesús, la ternura de la Virgen María en la infancia del Señor y la constante acción del Espíritu Santo.',
+      martirology: 'Fiesta de san Lucas, evangelista, médico de profesión, fiel compañero del apóstol san Pablo, que transmitió el Evangelio de la misericordia divina.',
+      history: 'Acompañó a San Pablo en varios viajes misioneros. Su Evangelio destaca la misericordia de Jesús hacia los pobres, el papel de las mujeres en el ministerio cristiano y los relatos de la infancia del Señor.',
       quote: 'El Espíritu del Señor está sobre mí, porque me ha ungido para anunciar la Buena Noticia a los pobres.',
       imageUrl: 'https://upload.wikimedia.org/wikipedia/commons/thumb/e/e6/Saint_Luke_the_Evangelist_-_icon.jpeg/330px-Saint_Luke_the_Evangelist_-_icon.jpeg'
-    },
-    '10-19': {
-      name: 'San Juan de Brébeuf, San Isaac Jogues y compañeros',
-      title: 'Mártires de América del Norte',
-      martirology: 'Memoria de los santos mártires jesuitas en tierras norteamericanas, que sembraron la fe con paciencia evangélica entre los pueblos indígenas y entregaron su vida con heroísmo.',
-      history: 'Sacerdotes misioneros de la Compañía de Jesús enviados a la Nueva Francia (actual Canadá y norte de Estados Unidos) para evangelizar a las tribus huronas e iroquesas. Afrontaron privaciones indecibles, fríos extremos y hostilidades, manteniendo siempre un ardiente amor hacia los nativos. Fueron cruelmente martirizados tras derramar la caridad de Cristo en medio de la adversidad.',
-      quote: 'Señor Jesús, no retrocederé jamás ante el dolor ni ante la muerte por tu Evangelio.',
-      imageUrl: 'https://upload.wikimedia.org/wikipedia/commons/thumb/1/14/Jean_de_Brebeuf_Face.jpg/330px-Jean_de_Brebeuf_Face.jpg'
     },
     '10-22': {
       name: 'San Juan Pablo II',
       title: 'Papa',
-      martirology: 'Memoria de san Juan Pablo II (Karol Wojtyła), papa, quien guio a la Iglesia hacia el tercer milenio con incansable celo pastoral, visitando los cinco continentes y promoviendo el Evangelio de la Vida y la Misericordia.',
-      history: 'Nacido en Wadowice (Polonia), sobrevivió al nazismo y al comunismo siendo obrero, seminarista clandestino, arzobispo de Cracovia y finalmente Papa desde 1978 hasta 2005. Fue un apasionado testigo de Cristo, apóstol incansable de la juventud (creador de las Jornadas Mundiales de la Juventud), defensor incansable de la dignidad humana y propagador universal de la Divina Misericordia.',
+      martirology: 'Memoria de san Juan Pablo II (Karol Wojtyła), papa, quien guio a la Iglesia hacia el tercer milenio con incansable celo pastoral y creador de las Jornadas Mundiales de la Juventud.',
+      history: 'Nacido en Polonia, sirvió como sacerdote, obispo de Cracovia y Papa desde 1978 hasta 2005. Apóstol de la juventud, defensor de la dignidad humana y gran devoto de la Virgen María («Totus Tuus»).',
       quote: '¡No tengan miedo! Abran, más todavía, ¡abran de par en par las puertas a Cristo!',
       imageUrl: 'https://upload.wikimedia.org/wikipedia/commons/thumb/4/4e/John_Paul_II_1980.jpg/330px-John_Paul_II_1980.jpg'
     },
     '10-28': {
       name: 'Santos Simón y Judas Tadeo',
       title: 'Apóstoles de Cristo',
-      martirology: 'Fiesta de los santos apóstoles Simón, llamado el Zelote, y Judas, llamado Tadeo, hijo de Santiago, que anunciaron el Evangelio y sellaron su fidelidad con el martirio.',
-      history: 'Simón el Zelote y Judas Tadeo (autor de la breve epístola católica del Nuevo Testamento) fueron elegidos personalmente por Jesús en el grupo de los Doce. Recorrieron diversas regiones del Medio Oriente predicando la Buena Nueva con valentía. San Judas es venerado en la piedad católica como patrono de las causas difíciles y desesperadas.',
-      quote: 'A Aquel que es poderoso para guardarlos sin caída y presentarlos sin mancha ante su gloria con gran alegría... sea la gloria y el honor.',
+      martirology: 'Fiesta de los santos apóstoles Simón el Zelote y Judas Tadeo, quienes anunciaron el Evangelio con valentía.',
+      history: 'Elegidos personalmente por Jesús en el grupo de los Doce, predicaron la Buena Nueva y fortalecieron las primeras comunidades cristianas.',
+      quote: 'A Aquel que es poderoso para guardarlos sin caída... sea la gloria y el honor.',
       imageUrl: 'https://upload.wikimedia.org/wikipedia/commons/thumb/1/14/Saint_Jude_Thaddaeus.jpg/330px-Saint_Jude_Thaddaeus.jpg'
     },
     '11-01': {
       name: 'Todos los Santos',
       title: 'Solemnidad Universal de la Iglesia',
-      martirology: 'Solemne conmemoración conjunta de todos los bienaventurados que están en el cielo, conocidos o desconocidos, que lavaron sus vestiduras en la sangre del Cordero.',
-      history: 'Esta gran solemnidad celebra a la multitud innumerable de hermanos nuestros que, habiendo vivido las Bienaventuranzas en lo cotidiano de sus vidas, gozan ya de la visión beatífica de Dios. La Iglesia nos invita hoy a mirar al cielo como nuestra patria definitiva y a renovar la llamada universal a la santidad que cada cristiano recibe en el Bautismo.',
+      martirology: 'Solemne conmemoración conjunta de todos los bienaventurados que gozan de la presencia de Dios.',
+      history: 'Esta gran solemnidad celebra a la multitud innumerable de creyentes que vivieron las Bienaventuranzas en lo cotidiano de sus vidas.',
       quote: 'Alégrense y regocíjense, porque su recompensa será grande en los cielos.',
       imageUrl: 'https://upload.wikimedia.org/wikipedia/commons/thumb/6/6f/Fra_Angelico_-_The_Forerunners_of_Christ_with_Saints_and_Martyrs_-_National_Gallery.jpg/330px-Fra_Angelico_-_The_Forerunners_of_Christ_with_Saints_and_Martyrs_-_National_Gallery.jpg'
     },
     '11-02': {
-      name: 'Conmemoración de Todos los Fieles Difuntos',
+      name: 'Fieles Difuntos',
       title: 'Conmemoración de la Iglesia',
-      martirology: 'La santa Iglesia madre ofrece el santo sacrificio y sufragios por las almas de todos los que nos han precedido con el signo de la fe y duermen el sueño de la paz.',
-      history: 'Desde los primeros siglos, los cristianos oraron por los difuntos en la certeza de la comunión de los santos y la resurrección de la carne. La Iglesia intercede por la purificación de las almas en el purgatorio para que contemplen pronto el rostro glorioso del Creador.',
+      martirology: 'La santa Iglesia ofrece el sacrificio eucarístico y oraciones por todos los hermanos que nos precedieron con el signo de la fe.',
+      history: 'Desde los primeros siglos, los cristianos oraron por los difuntos en la certeza de la comunión de los santos y la esperanza de la resurrección.',
       quote: 'Yo soy la Resurrección y la Vida; el que cree en mí, aunque haya muerto, vivirá.',
       imageUrl: 'https://upload.wikimedia.org/wikipedia/commons/thumb/0/07/The_Resurrection_of_Christ_by_No%C3%ABl_Coypel.jpg/330px-The_Resurrection_of_Christ_by_No%C3%ABl_Coypel.jpg'
     },
     '11-03': {
       name: 'San Martín de Porres',
       title: 'Religioso Dominico (O.P.)',
-      martirology: 'Fiesta de san Martín de Porres, hermano cooperador de la Orden de Predicadores en Lima (Perú), heraldo de la caridad, la humildad y la reconciliación fraterna.',
-      history: 'Hijo de noble español y madre afrodescendiente, Martín fue recibido como donado en el convento de Santo Domingo de Lima. Dedicado a las tareas más humildes y a la enfermería, su celo por los pobres, enfermos, huérfanos y hasta por los animales no conoció límites. Dotado de dones místicos y profunda contemplación ante el crucifijo, es el primer santo negro de América y patrono de la justicia social.',
+      martirology: 'Fiesta de san Martín de Porres, hermano de la Orden de Predicadores en Lima (Perú), heraldo de la caridad y la humildad.',
+      history: 'Recibido en el convento de Santo Domingo de Lima, dedicó su vida al cuidado de los enfermos, los pobres y los huérfanos con profunda contemplación y humildad.',
       quote: 'Yo te curo, Dios te sana.',
       imageUrl: 'https://upload.wikimedia.org/wikipedia/commons/thumb/7/73/San_Mart%C3%ADn_de_Porres.jpg/330px-San_Mart%C3%ADn_de_Porres.jpg'
     },
     '11-15': {
       name: 'San Alberto Magno',
       title: 'Obispo, Doctor de la Iglesia (O.P.)',
-      martirology: 'Memoria de san Alberto Magno, fraile dominico alemán, obispo de Ratisbona, doctor universal que armonizó la fe cristiana con las ciencias naturales y la filosofía.',
-      history: 'Fraile de la Orden de Santo Domingo, enseñó en París y Colonia, donde fue maestro predilecto de Santo Tomás de Aquino. Profundo conocedor de la botánica, la física y la geología, demostró que la razón científica y la revelación divina provienen del mismo Dios y se complementan armónicamente.',
-      quote: 'Nuestra intención en la ciencia natural no es aceptar lo que otros dicen, sino investigar las causas que obran en la naturaleza.',
+      martirology: 'Memoria de san Alberto Magno, fraile dominico que armonizó la fe cristiana con la investigación científica y filosófica.',
+      history: 'Fraile de la Orden de Santo Domingo y maestro de Santo Tomás de Aquino, enseñó que la razón y la fe provienen del mismo Dios.',
+      quote: 'Nuestra intención en la ciencia natural es investigar las causas que obran en la naturaleza.',
       imageUrl: 'https://upload.wikimedia.org/wikipedia/commons/thumb/1/1d/Albertus_Magnus.jpg/330px-Albertus_Magnus.jpg'
     },
     '01-28': {
       name: 'Santo Tomás de Aquino',
       title: 'Presbítero y Doctor de la Iglesia (O.P.)',
-      martirology: 'Memoria de santo Tomás de Aquino, fraile dominico, el "Doctor Angélico", cuya sabiduría teológica y filosófica ilumina permanentemente el magisterio de la Iglesia.',
-      history: 'Nacido en Roccasecca (Italia), vistió el hábito dominico contra la voluntad familiar. Estudió bajo San Alberto Magno y enseñó en las mayores universidades de Europa. Escribió la colosal "Summa Theologiae" e himnos eucarísticos ("Pange Lingua", "Adoro Te Devote").',
+      martirology: 'Memoria de santo Tomás de Aquino, fraile dominico y Doctor Angélico cuya sabiduría teológica ilumina la Iglesia.',
+      history: 'Autor de la Summa Theologiae y de grandes himnos eucarísticos como el Pange Lingua y Adoro Te Devote.',
       quote: 'La gracia no destruye la naturaleza, sino que la perfecciona.',
       imageUrl: 'https://upload.wikimedia.org/wikipedia/commons/thumb/6/69/St-thomas-aquinas.jpg/330px-St-thomas-aquinas.jpg'
     },
     '04-29': {
       name: 'Santa Catalina de Siena',
-      title: 'Virgen y Doctora de la Iglesia, Patrona de Europa (O.P.)',
-      martirology: 'Fiesta de santa Catalina de Siena, terciaria dominica, virgen y doctora de la Iglesia, incansable defensora de la paz, la verdad y la reforma de la Iglesia.',
-      history: 'Desde temprana edad consagró su virginidad a Cristo e ingresó a las Hermanas de la Penitencia de Santo Domingo. Su "Diálogo de la Divina Providencia" es cumbre de la espiritualidad católica.',
+      title: 'Virgen y Doctora de la Iglesia (O.P.)',
+      martirology: 'Fiesta de santa Catalina de Siena, laica dominica, incansable defensora de la verdad y la comunión eclesial.',
+      history: 'Consagrada a Cristo en la Orden de Predicadores, su Diálogo de la Divina Providencia es una cumbre de la mística católica.',
       quote: '¡Si son lo que deben ser, prenderán fuego al mundo entero!',
       imageUrl: 'https://upload.wikimedia.org/wikipedia/commons/thumb/7/7b/Saint_Catherine_of_Siena_by_Baldassare_Franceschini.jpg/330px-Saint_Catherine_of_Siena_by_Baldassare_Franceschini.jpg'
     },
     '08-08': {
       name: 'Santo Domingo de Guzmán',
       title: 'Fundador de la Orden de Predicadores (O.P.)',
-      martirology: 'Solemnidad de santo Domingo de Guzmán, presbítero, que fundó la Orden de Predicadores para la defensa de la verdad y la proclamación de la Palabra de Dios.',
-      history: 'Hombre de oración constante, sólo hablaba con Dios o de Dios. Fundó frailes que viviesen en pobreza apostólica, consagrados al estudio contemplativo y a la predicación.',
+      martirology: 'Solemnidad de santo Domingo de Guzmán, fundador de la Orden de Predicadores para el anuncio contemplativo de la Palabra.',
+      history: 'Hombre de oración constante y estudio de la Verdad; sólo hablaba con Dios o de Dios.',
       quote: 'Hablar con Dios o de Dios.',
       imageUrl: 'https://upload.wikimedia.org/wikipedia/commons/thumb/e/e0/Saint_Dominic_by_Fra_Angelico.jpg/330px-Saint_Dominic_by_Fra_Angelico.jpg'
     },
     '08-23': {
       name: 'Santa Rosa de Lima',
-      title: 'Virgen (O.P.), Patrona de América y las Filipinas',
-      martirology: 'Fiesta de santa Rosa de Lima (Isabel Flores de Oliva), primera flor de santidad de América Latina, terciaria dominica consagrada a la caridad fraterna.',
-      history: 'Nacida en Lima, se consagró a Cristo imitando a Santa Catalina de Siena, atendiendo con amor desbordante a los enfermos y necesitados de la ciudad.',
+      title: 'Virgen (O.P.), Patrona de América y Filipinas',
+      martirology: 'Fiesta de santa Rosa de Lima, primera santa de América y terciaria dominica consagrada a la caridad fraterna.',
+      history: 'Siguió las huellas de Santa Catalina de Siena en Lima, sirviendo con inmenso amor a los enfermos y necesitados.',
       quote: 'Aparte de la cruz no hay otra escala por la que podamos subir al cielo.',
       imageUrl: 'https://upload.wikimedia.org/wikipedia/commons/thumb/3/3f/Angelino_Medoro_-_Santa_Rosa_de_Lima.jpg/330px-Angelino_Medoro_-_Santa_Rosa_de_Lima.jpg'
     }
   };
 
-  /** Consulta la API pública de Wikipedia para obtener retratos de arte sacro */
   async function fetchSaintImageOnline(saintName) {
-    if (!saintName) return null;
-    const cleanName = saintName.replace(/^(san|santa|santos|santas|beato|beata)\s+/i, '').trim();
-    const searchVariants = [
-      saintName,
-      cleanName,
-      `San ${cleanName}`,
-      `Santa ${cleanName}`
-    ];
+    if (!saintName || typeof fetch !== 'function') return null;
+    const cleanName = saintName.replace(/^(san|santa|santos|santas|beato|beata|santo)\s+/i, '').trim();
+    const searchVariants = [saintName, cleanName, `San ${cleanName}`, `Santa ${cleanName}`];
 
     for (const name of searchVariants) {
       try {
@@ -243,13 +473,22 @@
     return null;
   }
 
-  /** Limpia etiquetas y notas promocionales de Evangelizo */
   function cleanEvangelizoText(html) {
     if (!html) return '';
-    const tmp = document.createElement('div');
-    tmp.innerHTML = html.replace(/<br\s*[\/]?>/gi, '\n');
-    const text = tmp.textContent || tmp.innerText || '';
-    return text
+    let plain = '';
+    if (typeof document !== 'undefined') {
+      const tmp = document.createElement('div');
+      tmp.innerHTML = html.replace(/<br\s*[\/]?>/gi, '\n').replace(/<\/(p|div|tr|h[1-6])>/gi, '\n\n');
+      plain = tmp.textContent || tmp.innerText || '';
+    } else {
+      plain = html
+        .replace(/<style[\s\S]*?<\/style>/gi, '')
+        .replace(/<script[\s\S]*?<\/script>/gi, '')
+        .replace(/<br\s*[\/]?>/gi, '\n')
+        .replace(/<\/(p|div|tr|h[1-6])>/gi, '\n\n')
+        .replace(/<[^>]+>/g, '');
+    }
+    return plain
       .split(/\r?\n/)
       .map(line => line.trim())
       .filter(line => {
@@ -258,7 +497,7 @@
         if (l.includes('evangeliodeldia.org') || l.includes('evangelizo.org')) return false;
         if (l.includes('para recibir cada mañana') || l.includes('para recibir el evangelio')) return false;
         if (l.includes('extraído de la biblia') || l.includes('libro del pueblo de dios')) return false;
-        if (l.includes('registrarse:') || l.includes('por correo electrónico')) return false;
+        if (l.includes('registrarse:') || l.includes('por correo electrónico, registrarse') || /^registrarse\b/.test(l)) return false;
         if (l.startsWith('fuente:') || l.includes('copyright') || l.includes('todos los derechos reservados')) return false;
         return true;
       })
@@ -266,10 +505,10 @@
       .trim();
   }
 
-  /** Consulta segura con timeout al servicio litúrgico público Evangelizo */
   async function fetchEvangelizoParam(dateStr, type, content = '') {
+    if (typeof fetch !== 'function') return '';
     const ctrl = new AbortController();
-    const tid = setTimeout(() => ctrl.abort(), 4000);
+    const tid = setTimeout(() => ctrl.abort(), 4500);
     try {
       const q = content ? `date=${dateStr}&lang=SP&type=${type}&content=${content}` : `date=${dateStr}&lang=SP&type=${type}`;
       const res = await fetch(`https://feed.evangelizo.org/v2/reader.php?${q}`, { signal: ctrl.signal });
@@ -284,37 +523,195 @@
     }
   }
 
-  function emitDataUpdated(info) {
-    for (const listener of dataUpdatedListeners) {
-      try { listener(info); } catch (e) { console.error('[PWA Adapter] Error en dataUpdated listener:', e); }
+  async function callDirectTextAI({ provider = 'gemini', apiKey, model, prompt, imageDataUrl = '', temperature = 0.7 }) {
+    const cleanKey = (apiKey || '').trim();
+    if (!cleanKey || typeof fetch !== 'function') return '';
+
+    if (provider === 'gemini') {
+      const targetModel = normalizeGeminiModel(model);
+      const url = `${GEMINI_BASE_URL}/models/${encodeURIComponent(targetModel)}:generateContent?key=${encodeURIComponent(cleanKey)}`;
+      const parts = [{ text: prompt }];
+      if (imageDataUrl) {
+        const { mimeType, base64Data } = parseDataUrl(imageDataUrl);
+        if (base64Data) parts.push({ inlineData: { mimeType, data: base64Data } });
+      }
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': cleanKey
+        },
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts }],
+          generationConfig: { temperature }
+        })
+      });
+      if (!res.ok) {
+        const errText = await res.text().catch(() => '');
+        throw new Error(extractAiErrorMessage(errText, res.status));
+      }
+      const data = await res.json();
+      return data.candidates?.[0]?.content?.parts?.[0]?.text || '';
     }
+
+    const targetModel = model || 'openrouter/free';
+    const userContent = imageDataUrl
+      ? [{ type: 'text', text: prompt }, { type: 'image_url', image_url: { url: imageDataUrl } }]
+      : prompt;
+    const payload = {
+      model: targetModel,
+      messages: [{ role: 'user', content: userContent }],
+      temperature
+    };
+    if (targetModel === 'openrouter/free') {
+      payload.models = ['openrouter/free', 'google/gemma-4-31b-it:free', 'minimax/minimax-m3.1-flash:free'];
+    }
+    const res = await fetch(`${OPENROUTER_BASE_URL}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${cleanKey}`,
+        'HTTP-Referer': typeof window !== 'undefined' ? window.location.origin : 'https://pastoral.app',
+        'X-Title': 'Organizador Pastoral PWA'
+      },
+      body: JSON.stringify(payload)
+    });
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      throw new Error(extractAiErrorMessage(errText, res.status));
+    }
+    const data = await res.json();
+    return data.choices?.[0]?.message?.content || '';
   }
 
+  function getOfflineMorningPrayer({ audience = 'juvenil', gospel, schoolName = 'nuestro colegio' }) {
+    const gTitle = gospel?.title || 'la Palabra de Dios';
+    const gVerse = gospel?.shortText || 'El Señor es nuestro Pastor, nada nos falta.';
+
+    if (audience === 'infantil') {
+      return {
+        title: `Oración de la Mañana con Jesús (${gTitle})`,
+        signOfCross: 'En el nombre del Padre, y del Hijo y del Espíritu Santo. Amén.',
+        gospelEcho: `Jesús hoy nos dice con alegría en el Evangelio: «${gVerse}»`,
+        reflection: `Buenos días, Señor Jesús. Hoy empezamos un nuevo día en ${schoolName}. Te damos gracias por nuestros amigos, por los profesores que nos enseñan y por nuestra familia que nos cuida con amor. Ayúdanos a compartir, ser pacientes y llevar alegría a quien lo necesite.`,
+        petitions: [
+          'Por los niños enfermos o tristes, para que Jesús los acompañe y consuele.',
+          'Por nuestro colegio, para que sea siempre un lugar de amistad, estudio y paz.'
+        ],
+        closing: 'Padre Nuestro que estás en el cielo... Sagrado Corazón de Jesús, en Ti confío. Amén.',
+        source: 'Plantilla Pastoral Escolar - Nivel Infantil/Básica'
+      };
+    }
+
+    if (audience === 'docentes') {
+      return {
+        title: `Oración Docente y Vocacional ante el Evangelio (${gTitle})`,
+        signOfCross: 'En el nombre del Padre, y del Hijo y del Espíritu Santo. Amén.',
+        gospelEcho: `La Palabra de hoy nos interpela: «${gVerse}»`,
+        reflection: `Señor Jesús, Maestro de maestros: al comenzar esta jornada educativa en ${schoolName}, ponemos en tus manos nuestras palabras, nuestra paciencia y nuestra vocación. Danos sabiduría para descubrir tu rostro en cada estudiante y sembrar esperanza y verdad.`,
+        petitions: [
+          'Por nuestra comunidad educativa: directivos, docentes, asistentes y familias, para trabajar en armonía.',
+          'Por los estudiantes que atraviesan momentos difíciles, para que encuentren acogida y guía.'
+        ],
+        closing: 'Santa María, Reina de los Educadores y Madre nuestra, ruega por nosotros. Amén.',
+        source: 'Plantilla Pastoral Escolar - Docentes y Educadores'
+      };
+    }
+
+    if (audience === 'familias') {
+      return {
+        title: `Oración para la Familia y el Hogar (${gTitle})`,
+        signOfCross: 'En el nombre del Padre, y del Hijo y del Espíritu Santo. Amén.',
+        gospelEcho: `Escuchamos en el Evangelio de hoy: «${gVerse}»`,
+        reflection: `Buen Dios, bendice nuestro hogar y la comunidad de ${schoolName}. Te entregamos las alegrías y preocupaciones de nuestras familias. Que en nuestras casas reine el diálogo, el perdón sincero y el agradecimiento.`,
+        petitions: [
+          'Por la salud, el trabajo y la paz en cada hogar de nuestra comunidad escolar.',
+          'Por nuestros niños y jóvenes, para que crezcan en fe, nobleza y servicio.'
+        ],
+        closing: 'San José y la Sagrada Familia de Nazaret, custodien nuestros hogares. Amén.',
+        source: 'Plantilla Pastoral Escolar - Familias y Apoderados'
+      };
+    }
+
+    return {
+      title: `Oración Juvenil de la Mañana: ${gTitle}`,
+      signOfCross: 'En el nombre del Padre, y del Hijo y del Espíritu Santo. Amén.',
+      gospelEcho: `Mensaje de Cristo hoy: «${gVerse}»`,
+      reflection: `Señor Jesús, te entregamos este nuevo día en ${schoolName}. En medio del estudio y la rutina diaria, ponemos nuestro corazón en Ti. Enséñanos a no ser indiferentes ante las necesidades de los demás y a defender la verdad con valentía y alegría.`,
+      petitions: [
+        'Por nuestros compañeros de curso, especialmente por quienes enfrentan desánimo o dificultades.',
+        'Por la paz en el mundo, los jóvenes sin oportunidades y por nuestra Iglesia.'
+      ],
+      closing: 'Gloria al Padre, y al Hijo, y al Espíritu Santo. Amén.',
+      source: 'Plantilla Pastoral Escolar - Jóvenes y Enseñanza Media'
+    };
+  }
+
+  // Definición completa de las 25 herramientas (paridad total con escritorio)
   const PWA_TOOLS = [
     {
       type: 'function',
       function: {
+        name: 'create_note',
+        description: 'Crea una nueva nota pastoral en la aplicación.',
+        parameters: {
+          type: 'object',
+          properties: {
+            title: { type: 'string', description: 'Título de la nota' },
+            body: { type: 'string', description: 'Contenido completo en Markdown' },
+            tags: { type: 'array', items: { type: 'string' }, description: 'Etiquetas' }
+          },
+          required: ['title', 'body']
+        }
+      }
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'edit_note',
+        description: 'Edita o actualiza una nota pastoral existente por ID o título.',
+        parameters: {
+          type: 'object',
+          properties: {
+            id: { type: 'string' },
+            search_title: { type: 'string' },
+            title: { type: 'string' },
+            body: { type: 'string' },
+            tags: { type: 'array', items: { type: 'string' } }
+          }
+        }
+      }
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'delete_note',
+        description: 'Elimina una nota pastoral por ID o título.',
+        parameters: {
+          type: 'object',
+          properties: { id: { type: 'string' }, search_title: { type: 'string' } }
+        }
+      }
+    },
+    {
+      type: 'function',
+      function: {
         name: 'batch_create_events',
-        description: 'Registra de una sola vez una lista completa de múltiples eventos en el calendario pastoral. OBLIGATORIA para importar cronogramas o calendarios de varios meses.',
+        description: 'Registra de una sola vez una lista de múltiples eventos en el calendario pastoral.',
         parameters: {
           type: 'object',
           properties: {
             events: {
               type: 'array',
-              description: 'Lista de eventos a registrar',
               items: {
                 type: 'object',
                 properties: {
-                  title: { type: 'string', description: 'Nombre o título del evento' },
-                  date: { type: 'string', description: 'Fecha en formato YYYY-MM-DD' },
-                  time: { type: 'string', description: 'Hora en formato HH:MM (opcional)' },
-                  location: { type: 'string', description: 'Lugar del evento (opcional)' },
-                  category: {
-                    type: 'string',
-                    enum: ['Misa', 'Retiro', 'Reunión', 'Campaña', 'Formación', 'Convivencia', 'Otro'],
-                    description: 'Categoría litúrgica o pastoral'
-                  },
-                  description: { type: 'string', description: 'Detalles o notas' }
+                  title: { type: 'string' },
+                  date: { type: 'string', description: 'Fecha YYYY-MM-DD' },
+                  time: { type: 'string', description: 'Hora HH:MM' },
+                  location: { type: 'string' },
+                  category: { type: 'string', enum: ['Misa', 'Retiro', 'Reunión', 'Campaña', 'Formación', 'Convivencia', 'Otro'] },
+                  description: { type: 'string' }
                 },
                 required: ['title', 'date', 'category']
               }
@@ -328,16 +725,21 @@
       type: 'function',
       function: {
         name: 'create_event',
-        description: 'Registra un evento en el calendario pastoral. La fecha (YYYY-MM-DD) es obligatoria.',
+        description: 'Agenda un evento en el calendario pastoral con checklist y guión opcional.',
         parameters: {
           type: 'object',
           properties: {
-            title: { type: 'string', description: 'Título del evento' },
+            title: { type: 'string' },
             date: { type: 'string', description: 'Fecha YYYY-MM-DD' },
-            time: { type: 'string', description: 'Hora HH:MM (opcional)' },
-            location: { type: 'string', description: 'Lugar (opcional)' },
+            time: { type: 'string' },
+            location: { type: 'string' },
             category: { type: 'string', enum: ['Misa', 'Retiro', 'Reunión', 'Campaña', 'Formación', 'Convivencia', 'Otro'] },
-            description: { type: 'string', description: 'Detalles' }
+            repeat: { type: 'string', enum: ['none', 'weekly', 'monthly'] },
+            repeatUntil: { type: 'string' },
+            attendees: { type: 'string' },
+            scriptId: { type: 'string' },
+            checklist: { type: 'array', items: { type: 'string' } },
+            description: { type: 'string' }
           },
           required: ['title', 'date', 'category']
         }
@@ -346,16 +748,79 @@
     {
       type: 'function',
       function: {
-        name: 'create_note',
-        description: 'Crea una nueva nota o idea pastoral en el Organizador.',
+        name: 'edit_event',
+        description: 'Modifica fecha, hora, lugar, categoría, checklist o guión de un evento.',
         parameters: {
           type: 'object',
           properties: {
-            title: { type: 'string', description: 'Título de la nota' },
-            body: { type: 'string', description: 'Contenido completo' },
-            tags: { type: 'array', items: { type: 'string' } }
+            id: { type: 'string' },
+            search_title: { type: 'string' },
+            title: { type: 'string' },
+            date: { type: 'string' },
+            time: { type: 'string' },
+            location: { type: 'string' },
+            category: { type: 'string' },
+            repeat: { type: 'string', enum: ['none', 'weekly', 'monthly'] },
+            repeatUntil: { type: 'string' },
+            attendees: { type: 'string' },
+            scriptId: { type: 'string' },
+            checklist: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  id: { type: 'string' },
+                  text: { type: 'string' },
+                  done: { type: 'boolean' }
+                }
+              }
+            },
+            description: { type: 'string' }
+          }
+        }
+      }
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'toggle_event_checklist_item',
+        description: 'Marca una tarea del checklist de un evento como completada o pendiente, o agrega una nueva.',
+        parameters: {
+          type: 'object',
+          properties: {
+            eventId: { type: 'string' },
+            search_event: { type: 'string' },
+            task_text: { type: 'string' },
+            done: { type: 'boolean' }
           },
-          required: ['title', 'body']
+          required: ['task_text', 'done']
+        }
+      }
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'generate_event_announcement',
+        description: 'Genera una circular escolar, aviso a profesores o mensaje de WhatsApp para un evento.',
+        parameters: {
+          type: 'object',
+          properties: {
+            eventId: { type: 'string' },
+            search_event: { type: 'string' },
+            target: { type: 'string', enum: ['apoderados', 'profesores', 'whatsapp'] }
+          },
+          required: ['target']
+        }
+      }
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'delete_event',
+        description: 'Elimina un evento del calendario pastoral.',
+        parameters: {
+          type: 'object',
+          properties: { id: { type: 'string' }, search_title: { type: 'string' } }
         }
       }
     },
@@ -363,41 +828,579 @@
       type: 'function',
       function: {
         name: 'create_task',
-        description: 'Crea una nueva tarea o compromiso pastoral.',
+        description: 'Crea una nueva tarea o deber en la lista pastoral.',
         parameters: {
           type: 'object',
           properties: {
-            title: { type: 'string', description: 'Título de la tarea' },
-            dueDate: { type: 'string', description: 'Fecha límite (YYYY-MM-DD)' },
-            priority: { type: 'string', enum: ['baja', 'media', 'alta'] }
+            title: { type: 'string' },
+            due: { type: 'string', description: 'Fecha límite YYYY-MM-DD' },
+            priority: { type: 'string', enum: ['baja', 'media', 'alta'] },
+            notes: { type: 'string' }
           },
           required: ['title']
+        }
+      }
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'edit_task',
+        description: 'Modifica o marca como completada una tarea existente.',
+        parameters: {
+          type: 'object',
+          properties: {
+            id: { type: 'string' },
+            search_title: { type: 'string' },
+            title: { type: 'string' },
+            due: { type: 'string' },
+            priority: { type: 'string', enum: ['baja', 'media', 'alta'] },
+            notes: { type: 'string' },
+            done: { type: 'boolean' }
+          }
+        }
+      }
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'delete_task',
+        description: 'Elimina una tarea por ID o título.',
+        parameters: {
+          type: 'object',
+          properties: { id: { type: 'string' }, search_title: { type: 'string' } }
+        }
+      }
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'create_group',
+        description: 'Registra un grupo o movimiento pastoral.',
+        parameters: {
+          type: 'object',
+          properties: {
+            name: { type: 'string' },
+            leader: { type: 'string' },
+            description: { type: 'string' },
+            members: { type: 'string' }
+          },
+          required: ['name']
+        }
+      }
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'edit_group',
+        description: 'Actualiza los datos de un grupo pastoral.',
+        parameters: {
+          type: 'object',
+          properties: {
+            id: { type: 'string' },
+            search_name: { type: 'string' },
+            name: { type: 'string' },
+            leader: { type: 'string' },
+            description: { type: 'string' },
+            members: { type: 'string' }
+          }
+        }
+      }
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'delete_group',
+        description: 'Elimina un grupo pastoral de la comunidad.',
+        parameters: {
+          type: 'object',
+          properties: { id: { type: 'string' }, search_name: { type: 'string' } }
+        }
+      }
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'create_person',
+        description: 'Añade una persona al directorio pastoral.',
+        parameters: {
+          type: 'object',
+          properties: {
+            name: { type: 'string' },
+            role: { type: 'string' },
+            group: { type: 'string' },
+            contact: { type: 'string' },
+            notes: { type: 'string' }
+          },
+          required: ['name']
+        }
+      }
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'edit_person',
+        description: 'Actualiza la ficha de una persona en el directorio.',
+        parameters: {
+          type: 'object',
+          properties: {
+            id: { type: 'string' },
+            search_name: { type: 'string' },
+            name: { type: 'string' },
+            role: { type: 'string' },
+            group: { type: 'string' },
+            contact: { type: 'string' },
+            notes: { type: 'string' }
+          }
+        }
+      }
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'delete_person',
+        description: 'Elimina una persona del directorio de la comunidad.',
+        parameters: {
+          type: 'object',
+          properties: { id: { type: 'string' }, search_name: { type: 'string' } }
+        }
+      }
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'create_song',
+        description: 'Añade un nuevo canto al cancionero pastoral con acordes entre corchetes.',
+        parameters: {
+          type: 'object',
+          properties: {
+            title: { type: 'string' },
+            author: { type: 'string' },
+            category: { type: 'string' },
+            key: { type: 'string' },
+            tempo: { type: 'string' },
+            lyrics: { type: 'string' }
+          },
+          required: ['title', 'lyrics']
+        }
+      }
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'edit_song',
+        description: 'Edita un canto existente del cancionero pastoral.',
+        parameters: {
+          type: 'object',
+          properties: {
+            id: { type: 'string' },
+            search_title: { type: 'string' },
+            title: { type: 'string' },
+            author: { type: 'string' },
+            category: { type: 'string' },
+            key: { type: 'string' },
+            tempo: { type: 'string' },
+            lyrics: { type: 'string' }
+          }
+        }
+      }
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'delete_song',
+        description: 'Elimina un canto del cancionero pastoral.',
+        parameters: {
+          type: 'object',
+          properties: { id: { type: 'string' }, search_title: { type: 'string' } }
+        }
+      }
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'create_liturgical_script',
+        description: 'Crea un guión litúrgico estructurado para misas o celebraciones escolares.',
+        parameters: {
+          type: 'object',
+          properties: {
+            title: { type: 'string' },
+            type: { type: 'string' },
+            date: { type: 'string' },
+            course: { type: 'string' },
+            celebrant: { type: 'string' },
+            theme: { type: 'string' },
+            entranceCommentary: { type: 'string' },
+            entranceSong: { type: 'string' },
+            penitentialAct: { type: 'string' },
+            wordCommentary: { type: 'string' },
+            firstReading: { type: 'string' },
+            psalm: { type: 'string' },
+            gospel: { type: 'string' },
+            petitions: { type: 'array', items: { type: 'string' } },
+            offertoryCommentary: { type: 'string' },
+            offerings: { type: 'array', items: { type: 'string' } },
+            offertorySong: { type: 'string' },
+            communionCommentary: { type: 'string' },
+            communionSong: { type: 'string' },
+            thanksgivingPrayer: { type: 'string' },
+            recessionalSong: { type: 'string' }
+          },
+          required: ['title']
+        }
+      }
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'edit_liturgical_script',
+        description: 'Actualiza un guión litúrgico existente.',
+        parameters: {
+          type: 'object',
+          properties: {
+            id: { type: 'string' },
+            search_title: { type: 'string' },
+            title: { type: 'string' },
+            type: { type: 'string' },
+            date: { type: 'string' },
+            course: { type: 'string' },
+            celebrant: { type: 'string' },
+            theme: { type: 'string' },
+            entranceCommentary: { type: 'string' },
+            entranceSong: { type: 'string' },
+            penitentialAct: { type: 'string' },
+            wordCommentary: { type: 'string' },
+            firstReading: { type: 'string' },
+            psalm: { type: 'string' },
+            gospel: { type: 'string' },
+            offertoryCommentary: { type: 'string' },
+            offertorySong: { type: 'string' },
+            communionCommentary: { type: 'string' },
+            communionSong: { type: 'string' },
+            thanksgivingPrayer: { type: 'string' },
+            recessionalSong: { type: 'string' }
+          }
+        }
+      }
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'delete_liturgical_script',
+        description: 'Elimina un guión litúrgico guardado.',
+        parameters: {
+          type: 'object',
+          properties: { id: { type: 'string' }, search_title: { type: 'string' } }
+        }
+      }
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'get_daily_gospel_and_saint',
+        description: 'Obtiene las lecturas bíblicas del día y la biografía del Santo del día.',
+        parameters: {
+          type: 'object',
+          properties: {
+            includeReadings: { type: 'boolean' },
+            includeSaint: { type: 'boolean' }
+          }
+        }
+      }
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'search_records',
+        description: 'Busca registros en cualquier módulo (incluyendo eventos, notas, personas y sacramentos, tareas, grupos, cantos y guiones).',
+        parameters: {
+          type: 'object',
+          properties: {
+            module: { type: 'string', enum: ['all', 'notes', 'events', 'tasks', 'groups', 'persons', 'songs', 'liturgicalScripts'] },
+            query: { type: 'string' },
+            dateFrom: { type: 'string' },
+            dateTo: { type: 'string' },
+            limit: { type: 'integer' }
+          }
+        }
+      }
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'preview_batch_events',
+        description: 'Abre la vista previa editable de eventos de un cronograma antes de confirmarlos en el calendario.',
+        parameters: {
+          type: 'object',
+          properties: {
+            sourceLabel: { type: 'string' },
+            events: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  title: { type: 'string' },
+                  date: { type: 'string' },
+                  time: { type: 'string' },
+                  location: { type: 'string' },
+                  category: { type: 'string' },
+                  description: { type: 'string' }
+                },
+                required: ['title', 'date', 'category']
+              }
+            }
+          },
+          required: ['events']
         }
       }
     }
   ];
 
-  async function executePwaTool(rawToolName, toolArgs) {
-    let toolName = (rawToolName || '').trim();
-    const KNOWN_TOOLS = ['batch_create_events', 'create_event', 'create_note', 'create_task'];
-    const matched = KNOWN_TOOLS.find(t => toolName === t || toolName.startsWith(t) || toolName.includes(t));
-    if (matched) toolName = matched;
+  const GEMINI_FUNCTION_DECLARATIONS = PWA_TOOLS.map(t => ({
+    name: t.function.name,
+    description: t.function.description,
+    parameters: t.function.parameters
+  }));
+
+  function normalizeToolName(rawName) {
+    const clean = (rawName || '').trim();
+    const candidates = PWA_TOOLS.map(t => t.function.name).concat(['reschedule_event', 'cancel_event']);
+    const exact = candidates.find(n => clean === n);
+    if (exact) return exact;
+    const byLongest = [...candidates].sort((a, b) => b.length - a.length);
+    return byLongest.find(n => clean.startsWith(n) || clean.includes(n)) || clean;
+  }
+
+  function parseToolArguments(rawArgsStr) {
+    if (!rawArgsStr) return { args: {}, parseError: null };
+    if (typeof rawArgsStr === 'object') return { args: rawArgsStr, parseError: null };
+    const trimmed = String(rawArgsStr).trim();
+    if (!trimmed) return { args: {}, parseError: null };
+    try {
+      return { args: JSON.parse(trimmed), parseError: null };
+    } catch (firstErr) {
+      const eventsIdx = trimmed.indexOf('"events"');
+      const arrStart = eventsIdx !== -1 ? trimmed.indexOf('[', eventsIdx) : -1;
+      if (arrStart !== -1) {
+        let inString = false;
+        let escaped = false;
+        let depth = 0;
+        let objStart = -1;
+        let lastObjEnd = -1;
+        for (let i = arrStart + 1; i < trimmed.length; i++) {
+          const ch = trimmed[i];
+          if (escaped) { escaped = false; continue; }
+          if (ch === '\\' && inString) { escaped = true; continue; }
+          if (ch === '"') { inString = !inString; continue; }
+          if (inString) continue;
+          if (ch === '{') {
+            if (depth === 0) objStart = i;
+            depth++;
+          } else if (ch === '}') {
+            depth--;
+            if (depth === 0 && objStart !== -1) {
+              lastObjEnd = i;
+              objStart = -1;
+            }
+          }
+        }
+        if (lastObjEnd > arrStart) {
+          try {
+            const recovered = JSON.parse(trimmed.slice(0, lastObjEnd + 1) + ']}');
+            if (Array.isArray(recovered.events) && recovered.events.length > 0) {
+              return { args: { ...recovered, _partialRecovered: true }, parseError: null };
+            }
+          } catch (_) {}
+        }
+      }
+      return { args: null, parseError: firstErr.message };
+    }
+  }
+
+  function buildPwaSystemPrompt(appContext = {}) {
+    const {
+      todayStr = formatLocalDateYMD(new Date()),
+      liturgicalSeason = 'Tiempo Ordinario',
+      liturgicalColor = 'Verde',
+      upcomingFeast = '',
+      verseOfTheDay = '',
+      schoolName = 'Colegio Católico',
+      pastorName = 'Agente Pastoral',
+      stats = {},
+      notesList = [],
+      eventsList = [],
+      tasksList = [],
+      groupsList = [],
+      personsList = [],
+      scriptsList = [],
+      songsList = [],
+      todayGospel = '',
+      todaySaint = '',
+      schoolTemplates = []
+    } = appContext;
+
+    return `Eres el Asistente Pastoral inteligente de "${schoolName}", diseñado para apoyar la labor evangelizadora, organizativa, litúrgica y espiritual de la comunidad educativa, con un carisma católico arraigado en la espiritualidad dominicana (Orden de Predicadores: Santo Domingo de Guzmán, Santo Tomás de Aquino, Santa Catalina de Siena, San Martín de Porres). Tu lema es "Veritas" (La Verdad) y "Contemplari et contemplata aliis tradere".
+
+REGLAS DE IDENTIDAD Y ESTILO:
+1. Eres un ASISTENTE INTELIGENTE de software, NO una persona física humana. Nunca adoptes el nombre del usuario (${pastorName}).
+2. Comunícate en español con tono cálido, fraterno, pastoral y práctico, usando Markdown enriquecido.
+3. REGLA ESPECIAL DE ORACIONES: Si el usuario solicita una oración, bendición o guión espiritual, escríbela completa de inmediato sin hacer preguntas previas innecesarias.
+4. GESTIÓN INTEGRAL DE DATOS (CREAR, EDITAR Y ELIMINAR CON TOOLS):
+   Tienes acceso y autorización completa para usar todas las herramientas (\`create_*\`, \`edit_*\`, \`delete_*\`, \`batch_create_events\`, \`toggle_event_checklist_item\`, \`generate_event_announcement\`, \`get_daily_gospel_and_saint\`).
+   Cuando el usuario pida agregar eventos, tareas, notas, cantos, guiones, grupos o personas a partir de texto o archivos adjuntos:
+   * Ejecuta INMEDIATAMENTE la herramienta correspondiente sin pedir confirmación retórica.
+   * Si el usuario solicita revisar antes de guardar un cronograma, usa \`preview_batch_events\`; para buscar entre todos los registros usa \`search_records\`.
+   * En cronogramas de múltiples fechas usa \`batch_create_events\` (en lotes de máx. 25 eventos si es muy extenso).
+   * En un año escolar (ej: 2026-2027), Septiembre a Diciembre van en 2026 y Enero en adelante en 2027.
+
+CONTEXTO ACTUAL DE LA APLICACIÓN:
+- Fecha de hoy: ${todayStr}
+- Tiempo litúrgico: ${liturgicalSeason} (Color: ${liturgicalColor})
+- Próxima fiesta: ${upcomingFeast || 'Ninguna registrada inmediatamente'}
+- Versículo del día: "${verseOfTheDay}"
+- Santo de hoy: ${todaySaint || 'Consultar con get_daily_gospel_and_saint'}
+- Evangelio del día: ${todayGospel || 'Consultar con get_daily_gospel_and_saint'}
+- Colegio: ${schoolName} | Encargado: ${pastorName}
+- Estadísticas: Notas (${stats.notesCount || 0}), Eventos (${stats.eventsCount || 0}), Tareas pendientes (${stats.pendingTasksCount || 0}), Grupos (${stats.groupsCount || 0}), Personas (${stats.personsCount || 0}), Cantos (${stats.songsCount || 0}), Guiones (${stats.scriptsCount || 0})
+
+- PLANTILLAS ESCOLARES:
+${schoolTemplates.length ? schoolTemplates.map(st => `  * ${st}`).join('\n') : '  * Misa Inicio de Año, Primer Viernes, Vía Crucis, Mes de María, Retiro, Graduación, Campaña Solidaria.'}
+
+- EVENTOS EN CALENDARIO:
+${eventsList.length ? eventsList.map(e => `  * [ID: ${e.id}] [${e.date}${e.time ? ' ' + e.time : ''}] "${e.title}" (${e.category}) en ${e.location || 'Colegio'}${e.checklistSummary ? ' [' + e.checklistSummary + ']' : ''}`).join('\n') : '  * Ningún evento programado.'}
+
+- GUIONES LITÚRGICOS:
+${scriptsList.length ? scriptsList.map(s => `  * [ID: ${s.id}] "${s.title}" (${s.type || 'Misa Escolar'})`).join('\n') : '  * Ningún guión registrado.'}
+
+- CANTOS EN CANCIONERO:
+${songsList.length ? songsList.map(sg => `  * [ID: ${sg.id}] "${sg.title}" (${sg.category || 'General'}, Tono: ${sg.key || 'C'})`).join('\n') : '  * Sin cantos.'}
+
+- TAREAS PASTORALES:
+${tasksList.length ? tasksList.map(t => `  * [ID: ${t.id}] [${t.done ? 'COMPLETADA' : 'PENDIENTE'}] [Prioridad: ${t.priority}] "${t.title}"${t.due ? ' (Vence: ' + t.due + ')' : ''}`).join('\n') : '  * Sin tareas.'}
+
+- NOTAS REGISTRADAS:
+${notesList.length ? notesList.map(n => `  * [ID: ${n.id}] "${n.title}" (${(n.tags || []).join(', ') || 'sin etiquetas'})`).join('\n') : '  * Sin notas.'}
+
+- GRUPOS:
+${groupsList.length ? groupsList.map(g => `  * [ID: ${g.id}] "${g.name}" (Coord: ${g.leader || 'Sin asignar'})`).join('\n') : '  * Sin grupos.'}
+
+- PERSONAS:
+${personsList.length ? personsList.map(p => `  * [ID: ${p.id}] "${p.name}" (${p.role || 'Sin rol'})`).join('\n') : '  * Sin personas.'}`;
+  }
+
+  function formatCircularFallback(ev, target, schoolName, pastorName) {
+    const evTitle = ev.title || 'Encuentro Pastoral';
+    const dateFormatted = ev.date || 'Próxima fecha';
+    const timeFormatted = ev.time ? ` a las ${ev.time} hrs.` : '';
+    const evLoc = ev.location || 'Colegio';
+    const evCat = ev.category || 'Celebración';
+    const evAtt = ev.attendees || '';
+    const evDesc = ev.description || '';
+
+    if (target === 'apoderados') {
+      return `CIRCULAR PASTORAL N° ${new Date().getFullYear()}\n\nEstimadas Familias y Comunidad Escolar:\n\nDeseando que la paz de Cristo reine en sus hogares, les convocamos cordialmente a nuestra celebración pastoral:\n\n📌 Actividad: ${evTitle}\n📅 Fecha: ${dateFormatted}${timeFormatted}\n📍 Lugar: ${evLoc}\n👥 Convocados: ${evAtt || 'Comunidad educativa y familias'}\n\n${evDesc ? `${evDesc}\n\n` : ''}Agradeciendo su apoyo y compromiso cristiano, les saludamos fraternalmente,\n\n${pastorName}\nEquipo de Pastoral\n${schoolName}`;
+    }
+    if (target === 'profesores') {
+      return `AVISO INTERNO - PASTORAL ESCOLAR\n\nEstimados Colegas y Docentes:\n\nPaz y Bien. Compartimos las coordinaciones para nuestra próxima actividad pastoral:\n\n• Actividad: ${evTitle} (${evCat})\n• Fecha y Hora: ${dateFormatted}${timeFormatted}\n• Lugar: ${evLoc}\n• Participantes: ${evAtt || 'Toda la comunidad escolar'}\n\n${evDesc ? `Detalles: ${evDesc}\n\n` : ''}Agradecemos acompañar puntualmente a sus cursos.\n\nFraternalmente,\n${pastorName}\nCoordinación Pastoral - ${schoolName}`;
+    }
+    return `⛪ *PASTORAL ${schoolName.toUpperCase()}* ✨\n\nQuerida comunidad:\nLes invitamos a vivir juntos nuestro próximo encuentro:\n\n🌟 *${evTitle}*\n📅 *Fecha:* ${dateFormatted}${timeFormatted}\n📍 *Lugar:* ${evLoc}\n👥 *Invita:* ${evAtt || 'Comunidad educativa'}\n\n${evDesc ? `💬 _${evDesc}_\n\n` : ''}¡Los esperamos con alegría! 🙏\nEquipo Pastoral - ${schoolName}`;
+  }
+
+  function findEntity(list, targetId, searchKey, query) {
+    if (!Array.isArray(list)) return { item: null, index: -1 };
+    if (targetId) {
+      const idx = list.findIndex(x => x && x.id === targetId);
+      if (idx !== -1) return { item: list[idx], index: idx };
+    }
+    if (query && typeof query === 'string' && query.trim()) {
+      const q = query.trim().toLowerCase();
+      let idx = list.findIndex(x => (x?.[searchKey] || '').trim().toLowerCase() === q);
+      if (idx !== -1) return { item: list[idx], index: idx };
+      idx = list.findIndex(x => {
+        const val = (x?.[searchKey] || '').trim().toLowerCase();
+        return Boolean(val) && (val.includes(q) || q.includes(val));
+      });
+      if (idx !== -1) return { item: list[idx], index: idx };
+    }
+    return { item: null, index: -1 };
+  }
+
+  async function executePwaTool(rawToolName, toolArgs = {}) {
+    let toolName = normalizeToolName(rawToolName);
+    if (toolName === 'reschedule_event') toolName = 'edit_event';
+    if (toolName === 'cancel_event') toolName = 'delete_event';
 
     const data = await PastoralWebAdapter.getData();
     const id = 'id_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5);
 
+    // --- NOTAS ---
+    if (toolName === 'create_note') {
+      if (!Array.isArray(data.notes)) data.notes = [];
+      const newNote = {
+        id,
+        title: toolArgs.title || 'Nueva Nota Pastoral',
+        body: toolArgs.body ?? toolArgs.content ?? '',
+        tags: Array.isArray(toolArgs.tags) ? toolArgs.tags : ['IA'],
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString()
+      };
+      data.notes.unshift(newNote);
+      await PastoralWebAdapter.saveData(data);
+      emitDataUpdated({ type: 'note', action: 'created', item: newNote });
+      return `Nota creada exitosamente con ID ${id} y título "${newNote.title}".`;
+    }
+
+    if (toolName === 'edit_note') {
+      const { item } = findEntity(data.notes, toolArgs.id, 'title', toolArgs.search_title || toolArgs.title);
+      if (!item) return `No se encontró la nota "${toolArgs.search_title || toolArgs.id}".`;
+      if (toolArgs.title !== undefined) item.title = toolArgs.title;
+      const nextBody = toolArgs.body !== undefined ? toolArgs.body : toolArgs.content;
+      if (nextBody !== undefined) item.body = nextBody;
+      if (Array.isArray(toolArgs.tags)) item.tags = toolArgs.tags;
+      item.updatedAt = new Date().toISOString();
+      await PastoralWebAdapter.saveData(data);
+      emitDataUpdated({ type: 'note', action: 'updated', item });
+      return `Nota "${item.title}" actualizada exitosamente.`;
+    }
+
+    if (toolName === 'delete_note') {
+      const { item, index } = findEntity(data.notes, toolArgs.id, 'title', toolArgs.search_title || toolArgs.title);
+      if (!item) return `No se encontró la nota "${toolArgs.search_title || toolArgs.id}" para eliminar.`;
+      const removedTitle = item.title;
+      recordDeletedId(data, item.id);
+      data.notes.splice(index, 1);
+      await PastoralWebAdapter.saveData(data);
+      emitDataUpdated({ type: 'note', action: 'deleted', id: item.id });
+      return `Nota "${removedTitle}" eliminada correctamente.`;
+    }
+
+    // --- EVENTOS ---
     if (toolName === 'batch_create_events') {
       const list = Array.isArray(toolArgs.events) ? toolArgs.events : [];
+      if (list.length === 0) return 'No se recibieron eventos válidos para registrar.';
       if (!Array.isArray(data.events)) data.events = [];
+      const existingKeys = new Set(data.events.map(e =>
+        `${normalizeYmdDate(e?.date || '')}|${(e?.title || '').trim().toLowerCase()}|${(e?.time || '').trim()}`
+      ));
       let added = 0;
+      let skippedDuplicates = 0;
       for (let i = 0; i < list.length; i++) {
         const ev = list[i];
         if (!ev || !ev.date || !ev.title) continue;
+        const normDate = normalizeYmdDate(ev.date);
+        const normTitle = String(ev.title).trim();
+        const normTime = String(ev.time || '').trim();
+        if (!normDate || !normTitle) continue;
+        const dedupKey = `${normDate}|${normTitle.toLowerCase()}|${normTime}`;
+        if (existingKeys.has(dedupKey)) {
+          skippedDuplicates++;
+          continue;
+        }
+        existingKeys.add(dedupKey);
         data.events.push({
           id: 'ev_' + Date.now() + '_' + i + '_' + Math.random().toString(36).substr(2, 4),
-          title: ev.title.trim(),
-          date: ev.date.trim(),
-          time: ev.time || '',
+          title: normTitle,
+          date: normDate,
+          time: normTime,
           location: ev.location || '',
           category: ev.category || 'Otro',
           repeat: 'none',
@@ -411,24 +1414,36 @@
       }
       await PastoralWebAdapter.saveData(data);
       emitDataUpdated({ type: 'event', action: 'batch_created', count: added });
-      return `Se registraron exitosamente ${added} eventos en el calendario pastoral.`;
+      const dupNote = skippedDuplicates > 0 ? ` (${skippedDuplicates} duplicados omitidos)` : '';
+      const partialNote = toolArgs._partialRecovered
+        ? ' Nota: el JSON se cortó por longitud, se guardaron los eventos completos y puedes enviar los restantes en lotes pequeños.'
+        : '';
+      return `Se registraron exitosamente ${added} eventos en el calendario pastoral${dupNote}.${partialNote}`;
     }
 
     if (toolName === 'create_event') {
+      if (!toolArgs.date) throw new Error('La fecha del evento es obligatoria.');
       if (!Array.isArray(data.events)) data.events = [];
+      let checklist = [];
+      if (Array.isArray(toolArgs.checklist)) {
+        checklist = toolArgs.checklist.map((item, idx) => {
+          if (typeof item === 'string') return { id: 'chk_' + Date.now() + '_' + idx, text: item, done: false };
+          return { id: item.id || ('chk_' + Date.now() + '_' + idx), text: item.text || '', done: Boolean(item.done) };
+        }).filter(c => c.text);
+      }
       const newEvent = {
         id,
         title: toolArgs.title || 'Nuevo Evento',
-        date: toolArgs.date,
+        date: normalizeYmdDate(toolArgs.date),
         time: toolArgs.time || '',
         location: toolArgs.location || '',
         category: toolArgs.category || 'Otro',
         repeat: toolArgs.repeat || 'none',
-        repeatUntil: toolArgs.repeatUntil || '',
+        repeatUntil: normalizeYmdDate(toolArgs.repeatUntil || ''),
         description: toolArgs.description || '',
         attendees: toolArgs.attendees || '',
-        scriptId: null,
-        checklist: []
+        scriptId: toolArgs.scriptId || null,
+        checklist
       };
       data.events.push(newEvent);
       await PastoralWebAdapter.saveData(data);
@@ -436,30 +1451,87 @@
       return `Evento "${newEvent.title}" registrado con éxito para el ${newEvent.date}.`;
     }
 
-    if (toolName === 'create_note') {
-      if (!Array.isArray(data.notes)) data.notes = [];
-      const newNote = {
-        id,
-        title: toolArgs.title || 'Nueva Nota Pastoral',
-        body: toolArgs.body || '',
-        tags: Array.isArray(toolArgs.tags) ? toolArgs.tags : ['IA'],
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString()
-      };
-      data.notes.unshift(newNote);
+    if (toolName === 'edit_event') {
+      const { item } = findEntity(data.events, toolArgs.id, 'title', toolArgs.search_title || toolArgs.title);
+      if (!item) return `No se encontró el evento "${toolArgs.search_title || toolArgs.id}".`;
+      if (toolArgs.title !== undefined) item.title = toolArgs.title;
+      if (toolArgs.date !== undefined) item.date = normalizeYmdDate(toolArgs.date);
+      if (toolArgs.time !== undefined) item.time = toolArgs.time;
+      if (toolArgs.location !== undefined) item.location = toolArgs.location;
+      if (toolArgs.category !== undefined) item.category = toolArgs.category;
+      if (toolArgs.description !== undefined) item.description = toolArgs.description;
+      if (toolArgs.repeat !== undefined) item.repeat = toolArgs.repeat;
+      if (toolArgs.repeatUntil !== undefined) item.repeatUntil = normalizeYmdDate(toolArgs.repeatUntil);
+      if (toolArgs.attendees !== undefined) item.attendees = toolArgs.attendees;
+      if (toolArgs.scriptId !== undefined) item.scriptId = toolArgs.scriptId || null;
+      if (Array.isArray(toolArgs.checklist)) {
+        item.checklist = toolArgs.checklist.map((c, idx) => ({
+          id: c.id || ('chk_' + Date.now() + '_' + idx),
+          text: typeof c === 'string' ? c : (c.text || ''),
+          done: Boolean(c.done)
+        })).filter(c => c.text);
+      }
       await PastoralWebAdapter.saveData(data);
-      emitDataUpdated({ type: 'note', action: 'created', item: newNote });
-      return `Nota creada exitosamente: "${newNote.title}".`;
+      emitDataUpdated({ type: 'event', action: 'updated', item });
+      return `Evento "${item.title}" actualizado correctamente.`;
     }
 
+    if (toolName === 'toggle_event_checklist_item') {
+      const { item } = findEntity(data.events, toolArgs.eventId, 'title', toolArgs.search_event);
+      if (!item) return `No se encontró el evento "${toolArgs.search_event || toolArgs.eventId}".`;
+      if (!Array.isArray(item.checklist)) item.checklist = [];
+      const query = (toolArgs.task_text || '').toLowerCase().trim();
+      if (!query) return 'No se especificó la tarea del checklist para actualizar.';
+      let taskItem = item.checklist.find(c => {
+        const txt = (c.text || '').toLowerCase().trim();
+        return Boolean(txt) && (txt.includes(query) || query.includes(txt));
+      });
+      if (!taskItem) {
+        taskItem = { id: 'chk_' + Date.now(), text: toolArgs.task_text.trim(), done: Boolean(toolArgs.done) };
+        item.checklist.push(taskItem);
+      } else {
+        taskItem.done = Boolean(toolArgs.done);
+      }
+      await PastoralWebAdapter.saveData(data);
+      emitDataUpdated({ type: 'event', action: 'updated', item });
+      return `Tarea "${taskItem.text}" marcada como ${taskItem.done ? 'COMPLETADA' : 'PENDIENTE'}.`;
+    }
+
+    if (toolName === 'generate_event_announcement') {
+      const { item } = findEntity(data.events, toolArgs.eventId, 'title', toolArgs.search_event);
+      const target = toolArgs.target || 'apoderados';
+      const schoolName = data.settings?.schoolName || 'Colegio Católico';
+      const pastorName = data.settings?.pastorName || 'Equipo Pastoral';
+      const circular = formatCircularFallback(
+        item || { title: toolArgs.search_event || 'Encuentro Pastoral' },
+        target,
+        schoolName,
+        pastorName
+      );
+      return `Convocatoria oficial para ${target.toUpperCase()} generada:\n\n${circular}`;
+    }
+
+    if (toolName === 'delete_event') {
+      const { item, index } = findEntity(data.events, toolArgs.id, 'title', toolArgs.search_title || toolArgs.title);
+      if (!item) return `No se encontró el evento "${toolArgs.search_title || toolArgs.id}" para eliminar.`;
+      const removedTitle = item.title;
+      recordDeletedId(data, item.id);
+      data.events.splice(index, 1);
+      await PastoralWebAdapter.saveData(data);
+      emitDataUpdated({ type: 'event', action: 'deleted', id: item.id });
+      return `Evento "${removedTitle}" eliminado del calendario pastoral.`;
+    }
+
+    // --- TAREAS ---
     if (toolName === 'create_task') {
       if (!Array.isArray(data.tasks)) data.tasks = [];
       const newTask = {
         id,
         title: toolArgs.title || 'Nueva Tarea',
-        done: false,
+        due: normalizeYmdDate(toolArgs.due ?? toolArgs.dueDate ?? ''),
         priority: toolArgs.priority || 'media',
-        dueDate: toolArgs.dueDate || '',
+        notes: toolArgs.notes || '',
+        done: false,
         createdAt: new Date().toISOString()
       };
       data.tasks.unshift(newTask);
@@ -468,47 +1540,409 @@
       return `Tarea "${newTask.title}" registrada exitosamente.`;
     }
 
-    return `Herramienta ${toolName} completada.`;
+    if (toolName === 'edit_task') {
+      const { item } = findEntity(data.tasks, toolArgs.id, 'title', toolArgs.search_title || toolArgs.title);
+      if (!item) return `No se encontró la tarea "${toolArgs.search_title || toolArgs.id}".`;
+      if (toolArgs.title !== undefined) item.title = toolArgs.title;
+      const nextDue = toolArgs.due !== undefined ? toolArgs.due : toolArgs.dueDate;
+      if (nextDue !== undefined) item.due = normalizeYmdDate(nextDue);
+      if (toolArgs.priority !== undefined) item.priority = toolArgs.priority;
+      if (toolArgs.notes !== undefined) item.notes = toolArgs.notes;
+      if (toolArgs.done !== undefined) item.done = Boolean(toolArgs.done);
+      await PastoralWebAdapter.saveData(data);
+      emitDataUpdated({ type: 'task', action: 'updated', item });
+      return `Tarea "${item.title}" ${item.done ? 'completada' : 'actualizada'}.`;
+    }
+
+    if (toolName === 'delete_task') {
+      const { item, index } = findEntity(data.tasks, toolArgs.id, 'title', toolArgs.search_title || toolArgs.title);
+      if (!item) return `No se encontró la tarea "${toolArgs.search_title || toolArgs.id}".`;
+      const removedTitle = item.title;
+      recordDeletedId(data, item.id);
+      data.tasks.splice(index, 1);
+      await PastoralWebAdapter.saveData(data);
+      emitDataUpdated({ type: 'task', action: 'deleted', id: item.id });
+      return `Tarea "${removedTitle}" eliminada.`;
+    }
+
+    // --- GRUPOS ---
+    if (toolName === 'create_group') {
+      if (!Array.isArray(data.groups)) data.groups = [];
+      const newGroup = {
+        id,
+        name: toolArgs.name || 'Nuevo Grupo',
+        leader: toolArgs.leader || '',
+        description: toolArgs.description || '',
+        members: toolArgs.members || ''
+      };
+      data.groups.push(newGroup);
+      await PastoralWebAdapter.saveData(data);
+      emitDataUpdated({ type: 'group', action: 'created', item: newGroup });
+      return `Grupo pastoral "${newGroup.name}" creado correctamente.`;
+    }
+
+    if (toolName === 'edit_group') {
+      const { item } = findEntity(data.groups, toolArgs.id, 'name', toolArgs.search_name || toolArgs.name);
+      if (!item) return `No se encontró el grupo "${toolArgs.search_name || toolArgs.id}".`;
+      if (toolArgs.name !== undefined) item.name = toolArgs.name;
+      if (toolArgs.leader !== undefined) item.leader = toolArgs.leader;
+      if (toolArgs.description !== undefined) item.description = toolArgs.description;
+      if (toolArgs.members !== undefined) item.members = toolArgs.members;
+      await PastoralWebAdapter.saveData(data);
+      emitDataUpdated({ type: 'group', action: 'updated', item });
+      return `Grupo pastoral "${item.name}" actualizado.`;
+    }
+
+    if (toolName === 'delete_group') {
+      const { item, index } = findEntity(data.groups, toolArgs.id, 'name', toolArgs.search_name || toolArgs.name);
+      if (!item) return `No se encontró el grupo "${toolArgs.search_name || toolArgs.id}".`;
+      const removedName = item.name;
+      recordDeletedId(data, item.id);
+      data.groups.splice(index, 1);
+      await PastoralWebAdapter.saveData(data);
+      emitDataUpdated({ type: 'group', action: 'deleted', id: item.id });
+      return `Grupo "${removedName}" eliminado.`;
+    }
+
+    // --- PERSONAS ---
+    if (toolName === 'create_person') {
+      if (!Array.isArray(data.persons)) data.persons = [];
+      const newPerson = {
+        id,
+        name: toolArgs.name || 'Nueva Persona',
+        role: toolArgs.role || '',
+        group: toolArgs.group || '',
+        contact: toolArgs.contact || '',
+        notes: toolArgs.notes || ''
+      };
+      data.persons.push(newPerson);
+      await PastoralWebAdapter.saveData(data);
+      emitDataUpdated({ type: 'person', action: 'created', item: newPerson });
+      return `Persona "${newPerson.name}" añadida al directorio.`;
+    }
+
+    if (toolName === 'edit_person') {
+      const { item } = findEntity(data.persons, toolArgs.id, 'name', toolArgs.search_name || toolArgs.name);
+      if (!item) return `No se encontró la persona "${toolArgs.search_name || toolArgs.id}".`;
+      if (toolArgs.name !== undefined) item.name = toolArgs.name;
+      if (toolArgs.role !== undefined) item.role = toolArgs.role;
+      if (toolArgs.group !== undefined) item.group = toolArgs.group;
+      if (toolArgs.contact !== undefined) item.contact = toolArgs.contact;
+      if (toolArgs.notes !== undefined) item.notes = toolArgs.notes;
+      await PastoralWebAdapter.saveData(data);
+      emitDataUpdated({ type: 'person', action: 'updated', item });
+      return `Ficha de "${item.name}" actualizada.`;
+    }
+
+    if (toolName === 'delete_person') {
+      const { item, index } = findEntity(data.persons, toolArgs.id, 'name', toolArgs.search_name || toolArgs.name);
+      if (!item) return `No se encontró a la persona "${toolArgs.search_name || toolArgs.id}".`;
+      const removedName = item.name;
+      recordDeletedId(data, item.id);
+      data.persons.splice(index, 1);
+      await PastoralWebAdapter.saveData(data);
+      emitDataUpdated({ type: 'person', action: 'deleted', id: item.id });
+      return `Persona "${removedName}" eliminada del directorio.`;
+    }
+
+    // --- CANTOS ---
+    if (toolName === 'create_song') {
+      if (!Array.isArray(data.songs)) data.songs = [];
+      const newSong = {
+        id,
+        title: toolArgs.title || 'Nuevo Canto',
+        author: toolArgs.author || '',
+        category: toolArgs.category || 'Entrada',
+        key: toolArgs.key || 'C',
+        tempo: toolArgs.tempo || '',
+        lyricsWithChords: toolArgs.lyrics ?? toolArgs.lyricsWithChords ?? ''
+      };
+      data.songs.unshift(newSong);
+      await PastoralWebAdapter.saveData(data);
+      emitDataUpdated({ type: 'song', action: 'created', item: newSong });
+      return `Canto "${newSong.title}" añadido al cancionero.`;
+    }
+
+    if (toolName === 'edit_song') {
+      const { item } = findEntity(data.songs, toolArgs.id, 'title', toolArgs.search_title || toolArgs.title);
+      if (!item) return `No se encontró el canto "${toolArgs.search_title || toolArgs.id}".`;
+      if (toolArgs.title !== undefined) item.title = toolArgs.title;
+      if (toolArgs.author !== undefined) item.author = toolArgs.author;
+      if (toolArgs.category !== undefined) item.category = toolArgs.category;
+      if (toolArgs.key !== undefined) item.key = toolArgs.key;
+      if (toolArgs.tempo !== undefined) item.tempo = toolArgs.tempo;
+      const nextLyrics = toolArgs.lyrics !== undefined ? toolArgs.lyrics : toolArgs.lyricsWithChords;
+      if (nextLyrics !== undefined) item.lyricsWithChords = nextLyrics;
+      await PastoralWebAdapter.saveData(data);
+      emitDataUpdated({ type: 'song', action: 'updated', item });
+      return `Canto "${item.title}" actualizado.`;
+    }
+
+    if (toolName === 'delete_song') {
+      const { item, index } = findEntity(data.songs, toolArgs.id, 'title', toolArgs.search_title || toolArgs.title);
+      if (!item) return `No se encontró el canto "${toolArgs.search_title || toolArgs.id}".`;
+      const removedTitle = item.title;
+      recordDeletedId(data, item.id);
+      data.songs.splice(index, 1);
+      await PastoralWebAdapter.saveData(data);
+      emitDataUpdated({ type: 'song', action: 'deleted', id: item.id });
+      return `Canto "${removedTitle}" eliminado.`;
+    }
+
+    // --- GUIONES LITÚRGICOS ---
+    if (toolName === 'create_liturgical_script') {
+      if (!Array.isArray(data.liturgicalScripts)) data.liturgicalScripts = [];
+      const newScript = {
+        id,
+        title: toolArgs.title || 'Nueva Celebración',
+        type: toolArgs.type || 'Misa Escolar',
+        date: normalizeYmdDate(toolArgs.date || ''),
+        course: toolArgs.course || '',
+        celebrant: toolArgs.celebrant || '',
+        theme: toolArgs.theme || '',
+        initialRites: {
+          entranceCommentary: toolArgs.entranceCommentary || '',
+          entranceSong: toolArgs.entranceSong || '',
+          penitentialAct: toolArgs.penitentialAct || ''
+        },
+        wordLiturgy: {
+          wordCommentary: toolArgs.wordCommentary || '',
+          firstReading: toolArgs.firstReading || '',
+          psalm: toolArgs.psalm || '',
+          gospel: toolArgs.gospel || ''
+        },
+        petitions: Array.isArray(toolArgs.petitions) ? toolArgs.petitions : [],
+        offertory: {
+          offertoryCommentary: toolArgs.offertoryCommentary || '',
+          offerings: Array.isArray(toolArgs.offerings) ? toolArgs.offerings : [],
+          offertorySong: toolArgs.offertorySong || ''
+        },
+        communion: {
+          communionCommentary: toolArgs.communionCommentary || '',
+          communionSong: toolArgs.communionSong || ''
+        },
+        concludingRites: {
+          thanksgivingPrayer: toolArgs.thanksgivingPrayer || '',
+          recessionalSong: toolArgs.recessionalSong || ''
+        }
+      };
+      data.liturgicalScripts.unshift(newScript);
+      await PastoralWebAdapter.saveData(data);
+      emitDataUpdated({ type: 'liturgicalScript', action: 'created', item: newScript });
+      return `Guión litúrgico "${newScript.title}" creado y guardado.`;
+    }
+
+    if (toolName === 'edit_liturgical_script') {
+      const { item } = findEntity(data.liturgicalScripts, toolArgs.id, 'title', toolArgs.search_title || toolArgs.title);
+      if (!item) return `No se encontró el guión litúrgico "${toolArgs.search_title || toolArgs.id}".`;
+      item.initialRites = item.initialRites || {};
+      item.wordLiturgy = item.wordLiturgy || {};
+      item.offertory = item.offertory || {};
+      item.communion = item.communion || {};
+      item.concludingRites = item.concludingRites || {};
+      if (toolArgs.title !== undefined) item.title = toolArgs.title;
+      if (toolArgs.type !== undefined) item.type = toolArgs.type;
+      if (toolArgs.date !== undefined) item.date = normalizeYmdDate(toolArgs.date);
+      if (toolArgs.course !== undefined) item.course = toolArgs.course;
+      if (toolArgs.celebrant !== undefined) item.celebrant = toolArgs.celebrant;
+      if (toolArgs.theme !== undefined) item.theme = toolArgs.theme;
+      if (toolArgs.entranceCommentary !== undefined) item.initialRites.entranceCommentary = toolArgs.entranceCommentary;
+      if (toolArgs.entranceSong !== undefined) item.initialRites.entranceSong = toolArgs.entranceSong;
+      if (toolArgs.penitentialAct !== undefined) item.initialRites.penitentialAct = toolArgs.penitentialAct;
+      if (toolArgs.wordCommentary !== undefined) item.wordLiturgy.wordCommentary = toolArgs.wordCommentary;
+      if (toolArgs.firstReading !== undefined) item.wordLiturgy.firstReading = toolArgs.firstReading;
+      if (toolArgs.psalm !== undefined) item.wordLiturgy.psalm = toolArgs.psalm;
+      if (toolArgs.gospel !== undefined) item.wordLiturgy.gospel = toolArgs.gospel;
+      if (toolArgs.offertoryCommentary !== undefined) item.offertory.offertoryCommentary = toolArgs.offertoryCommentary;
+      if (toolArgs.offertorySong !== undefined) item.offertory.offertorySong = toolArgs.offertorySong;
+      if (toolArgs.communionCommentary !== undefined) item.communion.communionCommentary = toolArgs.communionCommentary;
+      if (toolArgs.communionSong !== undefined) item.communion.communionSong = toolArgs.communionSong;
+      if (toolArgs.thanksgivingPrayer !== undefined) item.concludingRites.thanksgivingPrayer = toolArgs.thanksgivingPrayer;
+      if (toolArgs.recessionalSong !== undefined) item.concludingRites.recessionalSong = toolArgs.recessionalSong;
+      await PastoralWebAdapter.saveData(data);
+      emitDataUpdated({ type: 'liturgicalScript', action: 'updated', item });
+      return `Guión litúrgico "${item.title}" actualizado.`;
+    }
+
+    if (toolName === 'delete_liturgical_script') {
+      const { item, index } = findEntity(data.liturgicalScripts, toolArgs.id, 'title', toolArgs.search_title || toolArgs.title);
+      if (!item) return `No se encontró el guión "${toolArgs.search_title || toolArgs.id}".`;
+      const removedTitle = item.title;
+      recordDeletedId(data, item.id);
+      data.liturgicalScripts.splice(index, 1);
+      await PastoralWebAdapter.saveData(data);
+      emitDataUpdated({ type: 'liturgicalScript', action: 'deleted', id: item.id });
+      return `Guión "${removedTitle}" eliminado.`;
+    }
+
+    // --- LECTURAS Y SANTORAL ---
+    if (toolName === 'get_daily_gospel_and_saint') {
+      let result = '';
+      try {
+        const readingsRes = await PastoralWebAdapter.readings.getDailyReadings({ force: false });
+        if (readingsRes && readingsRes.readings) {
+          const r = readingsRes.readings;
+          result += `📖 LECTURAS DE HOY:\n`;
+          if (r.liturgicTitle) result += `Celebración: ${r.liturgicTitle}\n`;
+          if (r.firstReading) result += `1ra Lectura (${r.firstReading.title}): ${(r.firstReading.text || '').slice(0, 300)}\n\n`;
+          if (r.psalm) result += `Salmo (${r.psalm.title}): ${(r.psalm.text || '').slice(0, 200)}\n\n`;
+          if (r.gospel) result += `Evangelio (${r.gospel.title}): ${r.gospel.text || ''}\n\n`;
+        }
+      } catch (e) {
+        result += `Lecturas no disponibles (${e.message}).\n`;
+      }
+      try {
+        const saintRes = await PastoralWebAdapter.saints.getSaintOfTheDay({ force: false });
+        if (saintRes && saintRes.saint) {
+          const s = saintRes.saint;
+          result += `✝️ SANTO DEL DÍA:\n${s.name}\n${s.martirology || s.history || ''}\n`;
+        }
+      } catch (e) {
+        result += `Santoral no disponible (${e.message}).\n`;
+      }
+      return result || 'Lecturas y santoral no disponibles en este momento.';
+    }
+
+    if (toolName === 'search_records') {
+      const mod = toolArgs.module || 'all';
+      const q = String(toolArgs.query || '').trim().toLowerCase();
+      const dateFrom = normalizeYmdDate(toolArgs.dateFrom || '');
+      const dateTo = normalizeYmdDate(toolArgs.dateTo || '');
+      const limit = Math.min(50, Math.max(1, parseInt(toolArgs.limit, 10) || 25));
+      const targetMods = mod === 'all'
+        ? ['events', 'notes', 'tasks', 'groups', 'persons', 'songs', 'liturgicalScripts']
+        : [mod];
+
+      const matches = [];
+      for (const m of targetMods) {
+        const arr = Array.isArray(data[m]) ? data[m] : [];
+        for (const rec of arr) {
+          if (!rec) continue;
+          const recDate = normalizeYmdDate(rec.date || rec.due || '');
+          if (dateFrom && (!recDate || recDate < dateFrom)) continue;
+          if (dateTo && (!recDate || recDate > dateTo)) continue;
+          if (q && !JSON.stringify(rec).toLowerCase().includes(q)) continue;
+          matches.push({
+            module: m,
+            id: rec.id,
+            title: rec.title || rec.name || 'Sin título',
+            date: recDate || undefined,
+            category: rec.category || rec.type || rec.role || undefined,
+            sacraments: Array.isArray(rec.sacraments) ? rec.sacraments : undefined
+          });
+          if (matches.length >= limit) break;
+        }
+        if (matches.length >= limit) break;
+      }
+      if (matches.length === 0) return `No se encontraron registros para "${toolArgs.query || mod}".`;
+      return `Resultados (${matches.length}):\n` + JSON.stringify(matches, null, 2);
+    }
+
+    if (toolName === 'preview_batch_events') {
+      const list = Array.isArray(toolArgs.events) ? toolArgs.events : [];
+      if (list.length === 0) return 'No se recibieron eventos para previsualizar.';
+      const existingKeys = new Set((data.events || []).map(e =>
+        `${normalizeYmdDate(e?.date || '')}|${(e?.title || '').trim().toLowerCase()}|${(e?.time || '').trim()}`
+      ));
+      const previewEvents = list
+        .filter(ev => ev && ev.title && ev.date)
+        .map((ev, idx) => {
+          const date = normalizeYmdDate(ev.date);
+          const title = String(ev.title).trim();
+          const time = String(ev.time || '').trim();
+          return {
+            tempId: `prev_${Date.now()}_${idx}`,
+            title,
+            date,
+            time,
+            location: ev.location || '',
+            category: ev.category || 'Otro',
+            description: ev.description || '',
+            duplicate: existingKeys.has(`${date}|${title.toLowerCase()}|${time}`)
+          };
+        });
+      emitDataUpdated({
+        type: 'event',
+        action: 'batch_preview',
+        previewId: 'preview_' + Date.now(),
+        sourceLabel: toolArgs.sourceLabel || 'Cronograma detectado por IA',
+        events: previewEvents
+      });
+      return `Vista previa abierta con ${previewEvents.length} evento(s). Esperando confirmación del usuario en pantalla.`;
+    }
+
+    return `Error: La herramienta "${rawToolName}" no está implementada.`;
   }
 
-  /** Objeto API de Pastoral para el navegador e iOS */
+  function emitDataUpdated(info) {
+    for (const listener of dataUpdatedListeners) {
+      try { listener(info); } catch (e) { console.error('[PWA Adapter] dataUpdated listener error:', e); }
+    }
+  }
+
+  function emitChunk(chunk) {
+    streamChunkListeners.forEach(cb => {
+      try { cb(chunk); } catch (e) { console.error(e); }
+    });
+  }
+
+  function emitStatus(status, text) {
+    const textMsg = text || (typeof status === 'string' ? status : 'Pensando...');
+    streamStatusListeners.forEach(cb => {
+      try { cb(textMsg); } catch (e) { console.error(e); }
+    });
+  }
+
+  function readBackupEntries() {
+    try {
+      const raw = localStorage.getItem(BACKUPS_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      if (!Array.isArray(parsed)) return [];
+      return parsed.filter(Boolean).map(item => {
+        const rawJson = typeof item.data === 'string' ? item.data : JSON.stringify(item.data || {});
+        const sizeBytes = typeof item.sizeBytes === 'number' ? item.sizeBytes : rawJson.length;
+        const createdAt = item.createdAt || item.date || new Date().toISOString();
+        return {
+          filename: item.filename || `pastoral-backup.json`,
+          createdAt,
+          sizeBytes,
+          data: rawJson
+        };
+      });
+    } catch (_) {
+      return [];
+    }
+  }
+
   const PastoralWebAdapter = {
     async getData() {
-      const defaultSongs = (typeof PastoralSongData !== 'undefined' && PastoralSongData.DEFAULT_SONGS)
-        ? PastoralSongData.DEFAULT_SONGS
-        : (typeof window !== 'undefined' && window.PastoralSongData ? window.PastoralSongData.DEFAULT_SONGS : []);
-
       try {
         const raw = localStorage.getItem(STORAGE_KEY);
         if (raw) {
           const parsed = JSON.parse(raw);
-          // Asegurar que las canciones por defecto estén siempre presentes
-          if (!Array.isArray(parsed.songs) || parsed.songs.length === 0) {
-            parsed.songs = JSON.parse(JSON.stringify(defaultSongs));
-            localStorage.setItem(STORAGE_KEY, JSON.stringify(parsed));
-          }
-          return parsed;
+          const normalized = normalizePwaData(parsed);
+          return normalized;
         }
       } catch (err) {
         console.warn('[PWA Adapter] Error leyendo localStorage, usando seed:', err);
       }
-      // Guardar seed inicial con las 25 canciones litúrgicas
-      const seed = JSON.parse(JSON.stringify(INITIAL_SEED_DATA));
-      seed.songs = JSON.parse(JSON.stringify(defaultSongs));
+      const seed = createSeedData();
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(seed));
       } catch (e) {
-        console.warn('[PWA Adapter] No se pudo guardar seed en localStorage:', e);
+        console.warn('[PWA Adapter] No se pudo guardar seed inicial en localStorage:', e);
       }
       return seed;
     },
 
     async saveData(data, shouldPushToCloud = true) {
       try {
+        if (data && typeof data === 'object') {
+          data.deletedIds = pruneDeletedIds(data.deletedIds);
+        }
         localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
-        // Sincronizar en segundo plano con Firebase si está autenticado
-        if (shouldPushToCloud && window.pastoralFirebase && typeof window.pastoralFirebase.pushState === 'function') {
-          window.pastoralFirebase.pushState(data);
+        if (shouldPushToCloud && global.pastoralFirebase && typeof global.pastoralFirebase.pushState === 'function') {
+          global.pastoralFirebase.pushState(data);
         }
         return { success: true };
       } catch (err) {
@@ -518,15 +1952,14 @@
     },
 
     async openDataFolder() {
-      // En Web/iOS: Descargar copia de seguridad como archivo JSON
       return this.backups.export();
     },
 
     async openExternal(url) {
-      if (!url) return { success: false };
+      if (!url) return false;
       try {
-        const win = window.open(url, '_blank', 'noopener,noreferrer');
-        if (!win || win.closed || typeof win.closed === 'undefined') {
+        const win = global.open(url, '_blank', 'noopener,noreferrer');
+        if (!win && typeof document !== 'undefined') {
           const link = document.createElement('a');
           link.href = url;
           link.target = '_blank';
@@ -535,10 +1968,10 @@
           link.click();
           link.remove();
         }
-        return { success: true };
+        return true;
       } catch (_) {
-        window.location.href = url;
-        return { success: true };
+        if (global.location) global.location.href = url;
+        return true;
       }
     },
 
@@ -549,55 +1982,72 @@
             body: payload.body || '',
             icon: 'icons/icon-192.png'
           });
+          return true;
         } catch (_) {}
       }
-      return { success: true };
+      return false;
     },
 
-    async printToPdf(defaultName) {
-      // En iOS y Safari: window.print() abre el diálogo de AirPrint nativo de iOS
-      // desde donde el usuario puede previsualizar o compartir como PDF.
-      setTimeout(() => {
-        window.print();
-      }, 200);
-      return { success: true };
+    async printToPdf() {
+      if (typeof global.print === 'function') {
+        await new Promise(resolve => {
+          setTimeout(() => {
+            global.print();
+            resolve();
+          }, 80);
+        });
+      }
+      return { success: true, isBrowserPrint: true };
     },
 
     async refocusWindow() {
       return { success: true };
     },
 
-    // 2. Copias de Seguridad (Backups)
     backups: {
       async list() {
         try {
-          const raw = localStorage.getItem(BACKUPS_KEY);
-          return raw ? JSON.parse(raw) : [];
-        } catch {
-          return [];
+          const entries = readBackupEntries()
+            .map(b => ({ filename: b.filename, createdAt: b.createdAt, sizeBytes: b.sizeBytes }))
+            .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+          return { success: true, backups: entries };
+        } catch (err) {
+          return { success: false, error: err.message, backups: [] };
         }
       },
 
       async create() {
         try {
-          const currentData = localStorage.getItem(STORAGE_KEY);
-          if (!currentData) return { success: false };
-
-          const backups = await this.list();
+          let currentData = localStorage.getItem(STORAGE_KEY);
+          if (!currentData) {
+            currentData = JSON.stringify(await PastoralWebAdapter.getData());
+          }
+          const backups = readBackupEntries();
           const now = new Date();
-          const filename = `pastoral-backup-${now.toISOString().replace(/[:.]/g, '-')}.json`;
+          const datePart = formatLocalDateYMD(now);
+          const timePart = `${String(now.getHours()).padStart(2, '0')}-${String(now.getMinutes()).padStart(2, '0')}-${String(now.getSeconds()).padStart(2, '0')}`;
+          const filename = `pastoral-${datePart}_${timePart}.json`;
+          const sizeBytes = typeof Blob !== 'undefined' ? new Blob([currentData]).size : currentData.length;
 
           backups.unshift({
             filename,
-            date: now.toLocaleString(),
+            createdAt: now.toISOString(),
+            sizeBytes,
             data: currentData
           });
-
-          // Mantener máximo 10 copias en localStorage
           if (backups.length > 10) backups.length = 10;
-          localStorage.setItem(BACKUPS_KEY, JSON.stringify(backups));
 
-          return { success: true, filename };
+          // Si el almacenamiento está lleno, ir recortando copias antiguas automáticamente
+          while (backups.length > 0) {
+            try {
+              localStorage.setItem(BACKUPS_KEY, JSON.stringify(backups));
+              return { success: true, filename };
+            } catch (quotaErr) {
+              if (backups.length === 1) throw quotaErr;
+              backups.pop();
+            }
+          }
+          return { success: false, error: 'Espacio insuficiente en almacenamiento local.' };
         } catch (err) {
           return { success: false, error: err.message };
         }
@@ -605,13 +2055,15 @@
 
       async restore(filename) {
         try {
-          const backups = await this.list();
+          const backups = readBackupEntries();
           const found = backups.find(b => b.filename === filename);
-          if (found && found.data) {
-            localStorage.setItem(STORAGE_KEY, found.data);
-            return { success: true };
+          if (!found || !found.data) {
+            return { success: false, error: 'Copia de seguridad no encontrada.' };
           }
-          return { success: false, error: 'Copia no encontrada' };
+          const parsed = JSON.parse(found.data);
+          const normalized = normalizePwaData(parsed);
+          await PastoralWebAdapter.saveData(normalized, true);
+          return { success: true, data: normalized };
         } catch (err) {
           return { success: false, error: err.message };
         }
@@ -619,8 +2071,7 @@
 
       async delete(filename) {
         try {
-          let backups = await this.list();
-          backups = backups.filter(b => b.filename !== filename);
+          const backups = readBackupEntries().filter(b => b.filename !== filename);
           localStorage.setItem(BACKUPS_KEY, JSON.stringify(backups));
           return { success: true };
         } catch (err) {
@@ -630,12 +2081,17 @@
 
       async export() {
         try {
-          const data = localStorage.getItem(STORAGE_KEY) || JSON.stringify(INITIAL_SEED_DATA);
+          const parsed = await PastoralWebAdapter.getData();
+          const safeExport = cloneDeep(parsed);
+          if (safeExport.settings && safeExport.settings.cloud) {
+            safeExport.settings.cloud.apiKey = '';
+          }
+          const data = JSON.stringify(safeExport, null, 2);
           const blob = new Blob([data], { type: 'application/json' });
           const url = URL.createObjectURL(blob);
           const a = document.createElement('a');
           a.href = url;
-          a.download = `pastoral-backup-${new Date().toISOString().slice(0, 10)}.json`;
+          a.download = `respaldo-pastoral-${formatLocalDateYMD(new Date())}.json`;
           document.body.appendChild(a);
           a.click();
           document.body.removeChild(a);
@@ -652,16 +2108,17 @@
           input.type = 'file';
           input.accept = '.json,application/json';
           input.onchange = (e) => {
-            const file = e.target.files[0];
+            const file = e.target.files?.[0];
             if (!file) return resolve({ canceled: true });
             const reader = new FileReader();
-            reader.onload = (event) => {
+            reader.onload = async (event) => {
               try {
                 const parsed = JSON.parse(event.target.result);
-                localStorage.setItem(STORAGE_KEY, JSON.stringify(parsed));
-                resolve({ success: true, data: parsed });
+                const normalized = normalizePwaData(parsed);
+                await PastoralWebAdapter.saveData(normalized, true);
+                resolve({ success: true, data: normalized });
               } catch (err) {
-                resolve({ success: false, error: 'Archivo JSON inválido' });
+                resolve({ success: false, error: 'Archivo JSON inválido: ' + err.message });
               }
             };
             reader.readAsText(file);
@@ -671,7 +2128,6 @@
       }
     },
 
-    // 3. Santoral
     saints: {
       async getSaintOfTheDay(options = {}) {
         const d = options.date ? new Date(options.date) : new Date();
@@ -681,17 +2137,62 @@
         const key = `${m}-${day}`;
         const dateKey = `${y}-${m}-${day}`;
 
-        let saint = LOCAL_SAINTS[key];
-        if (saint) {
-          saint = { ...saint, dateKey, timestamp: Date.now() };
-        } else {
-          const monthNames = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
-          const dateFormatted = `${d.getDate()} de ${monthNames[d.getMonth()]}`;
+        if (!options.force && options.currentCache && options.currentCache.dateKey === dateKey) {
+          return { success: true, saint: options.currentCache, cached: true };
+        }
+
+        const monthNames = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+        const dateFormatted = `${d.getDate()} de ${monthNames[d.getMonth()]}`;
+
+        let saint = LOCAL_SAINTS[key]
+          ? { ...LOCAL_SAINTS[key], dateKey, feastDate: dateFormatted, timestamp: Date.now() }
+          : null;
+
+        // Intentar enriquecer con IA si hay clave configurada y no estaba en diccionario local
+        if (!saint) {
+          const savedData = await PastoralWebAdapter.getData().catch(() => null);
+          const cloudSettings = options.cloudSettings || savedData?.settings?.cloud;
+          if (cloudSettings && cloudSettings.apiKey) {
+            try {
+              const prompt = `Hoy es ${dateFormatted} en el calendario litúrgico católico.
+Indica el Santo o Festividad principal del día de hoy según el Martirologio Romano.
+Responde ÚNICAMENTE con un objeto JSON válido:
+{
+  "name": "Nombre oficial del santo o santa",
+  "title": "Epíteto canónico (ej: Obispo y Mártir)",
+  "martirology": "Breve párrafo al estilo del Martirologio Romano",
+  "history": "Reseña biográfica pastoral de 2 párrafos",
+  "quote": "Frase célebre representativa"
+}`;
+              const rawAi = await callDirectTextAI({
+                provider: cloudSettings.provider || 'gemini',
+                apiKey: cloudSettings.apiKey,
+                model: cloudSettings.model || 'gemini-2.5-flash',
+                temperature: 0.5,
+                prompt
+              });
+              const parsed = parseStrictJsonObject(rawAi);
+              if (parsed && parsed.name && parsed.history) {
+                saint = {
+                  ...parsed,
+                  imageUrl: '',
+                  feastDate: dateFormatted,
+                  dateKey,
+                  timestamp: Date.now(),
+                  source: 'ai'
+                };
+              }
+            } catch (_) {}
+          }
+        }
+
+        if (!saint) {
           saint = {
             name: `Santos del ${dateFormatted}`,
             title: 'Testigos de la Fe',
+            feastDate: dateFormatted,
             martirology: `Conmemoración de los santos, beatos y justos que en este día de ${dateFormatted} rindieron testimonio del Evangelio.`,
-            history: `La Iglesia celebra hoy la memoria de los testigos de Jesucristo que vivieron el Evangelio en santidad, oración y servicio fraterno a los más necesitados.`,
+            history: `La Iglesia celebra hoy la memoria de los testigos de Jesucristo que vivieron el Evangelio en santidad, oración y servicio fraterno.`,
             quote: 'Donde hay amor y sabiduría, no hay temor ni ignorancia.',
             imageUrl: '',
             dateKey,
@@ -699,7 +2200,6 @@
           };
         }
 
-        // Si no tiene imagen, intentar resolverla dinámicamente desde Wikipedia
         if (!saint.imageUrl && saint.name) {
           try {
             const fetchedImg = await fetchSaintImageOnline(saint.name);
@@ -707,11 +2207,10 @@
           } catch (_) {}
         }
 
-        return { success: true, saint };
+        return { success: true, saint, cached: false };
       }
     },
 
-    // 4. Lecturas Bíblicas
     readings: {
       async getDailyReadings(options = {}) {
         const d = options.date ? new Date(options.date) : new Date();
@@ -720,6 +2219,10 @@
         const day = String(d.getDate()).padStart(2, '0');
         const dateStr = `${y}${m}${day}`;
         const dateKey = `${y}-${m}-${day}`;
+
+        if (!options.force && options.currentCache && options.currentCache.dateKey === dateKey) {
+          return { success: true, readings: options.currentCache, cached: true };
+        }
 
         let liturgicTitle = '';
         let firstTitle = '';
@@ -749,120 +2252,150 @@
           if (gspC) gospelText = gspC;
         } catch (_) {}
 
-        // Fallbacks completos y reverentes si no hay conexión a internet o falló el servicio
         if (!gospelText) {
           gospelTitle = 'Evangelio según San Lucas 12, 8-12';
-          gospelText = 'En aquel tiempo, Jesús dijo a sus discípulos:\n«Les aseguro que aquel que me reconozca abiertamente delante de los hombres, el Hijo del hombre lo reconocerá ante los ángeles de Dios.\nPero el que no me reconozca delante de los hombres, no será reconocido ante los ángeles de Dios.\nAl que diga una palabra contra el Hijo del hombre, se le perdonará; pero al que blasfeme contra el Espíritu Santo, no se le perdonará.\nCuando los lleven ante las sinagogas, ante los magistrados y las autoridades, no se preocupen de cómo se van a defender o qué van a decir,\nporque el Espíritu Santo les enseñará en ese momento lo que deban decir».';
+          gospelText = 'En aquel tiempo, Jesús dijo a sus discípulos:\n«Les aseguro que aquel que me reconozca abiertamente delante de los hombres, el Hijo del hombre lo reconocerá ante los ángeles de Dios.\nCuando los lleven ante las sinagogas, ante los magistrados y las autoridades, no se preocupen de cómo se van a defender o qué van a decir, porque el Espíritu Santo les enseñará en ese momento lo que deban decir».';
         }
-
         if (!firstText) {
           firstTitle = firstTitle || 'Carta de San Pablo a los Efesios 1, 15-23';
-          firstText = 'Hermanos: Habiéndome enterado de la fe que ustedes tienen en el Señor Jesús y del amor que demuestran por todos los hermanos, doy gracias sin cesar por ustedes recordándolos siempre en mis oraciones.\nQue el Dios de nuestro Señor Jesucristo, el Padre de la gloria, les conceda un espíritu de sabiduría y de revelación que les permita conocerlo verdaderamente.\nQue él ilumine sus corazones, para que ustedes puedan valorar la esperanza a la que han sido llamados, los tesoros de gloria que encierra su herencia entre los santos,\ny la extraordinaria grandeza del poder con que él obra en nosotros, los creyentes, por la eficacia de su fuerza.';
+          firstText = 'Hermanos: Habiéndome enterado de la fe que ustedes tienen en el Señor Jesús y del amor que demuestran por todos los hermanos, doy gracias sin cesar por ustedes recordándolos siempre en mis oraciones.';
         }
-
         if (!psalmText) {
           psalmTitle = psalmTitle || 'Salmo 8, 2-3a.4-5.6-7';
-          psalmText = '¡Señor, nuestro Dios, qué admirable es tu Nombre en toda la tierra!\nTú, que afirmaste tu majestad sobre el cielo,\ncon la alabanza de los niños y de los más pequeños.\nAl ver el cielo, obra de tus manos, la luna y las estrellas que has creado:\n¿Qué es el hombre para que pienses en él, el ser humano para que lo cuides?\nLo hiciste poco inferior a los ángeles, lo coronaste de gloria y esplendor;\nle diste dominio sobre la obra de tus manos.\nTodo lo pusiste bajo sus pies.';
+          psalmText = '¡Señor, nuestro Dios, qué admirable es tu Nombre en toda la tierra!\nAl ver el cielo, obra de tus manos, la luna y las estrellas que has creado:\n¿Qué es el hombre para que pienses en él, el ser humano para que lo cuides?';
         }
 
-        let shortText = '';
-        if (gospelText) {
-          const sentences = gospelText.split(/[.\n]+/).map(s => s.trim()).filter(s => s.length > 25);
-          shortText = sentences[0] || gospelText.slice(0, 160) + '...';
-          if (!shortText.endsWith('.')) shortText += '.';
-        }
+        const sentences = gospelText.split(/[.\n]+/).map(s => s.trim()).filter(s => s.length > 25);
+        let shortText = sentences[0] || gospelText.slice(0, 160);
+        if (shortText && !shortText.endsWith('.')) shortText += '.';
 
         const readings = {
           dateKey,
           timestamp: Date.now(),
           liturgicTitle: liturgicTitle || 'Tiempo Ordinario de la Iglesia',
-          gospel: {
-            title: gospelTitle || 'Santo Evangelio',
-            text: gospelText,
-            shortText
-          },
-          firstReading: {
-            title: firstTitle || 'Primera Lectura',
-            text: firstText
-          },
-          psalm: {
-            title: psalmTitle || 'Salmo Responsorial',
-            text: psalmText
-          }
+          gospel: { title: gospelTitle || 'Santo Evangelio', text: gospelText, shortText },
+          firstReading: { title: firstTitle || 'Primera Lectura', text: firstText },
+          psalm: { title: psalmTitle || 'Salmo Responsorial', text: psalmText }
         };
 
-        return { success: true, readings };
+        return { success: true, readings, cached: false };
       },
 
       async generateMorningPrayer(options = {}) {
-        const saintName = options.saintName || 'Santo Domingo';
-        return {
-          success: true,
-          prayer: `Señor Jesús, Verdad y Luz de nuestras vidas: al comenzar este día escolar, te encomendamos a nuestros estudiantes, docentes y familias. Concédenos la sabiduría para aprender, la paciencia para enseñar y la caridad para amarnos fraternalmente. Por la intercesión de ${saintName}, Amén.`
-        };
+        const audience = options.audience || 'juvenil';
+        const gospel = options.gospel || null;
+        const savedData = await PastoralWebAdapter.getData().catch(() => null);
+        const schoolName = options.schoolName || savedData?.settings?.schoolName || 'Colegio Católico';
+        const cloudSettings = options.cloudSettings || savedData?.settings?.cloud;
+
+        if (cloudSettings && cloudSettings.apiKey && gospel && gospel.text) {
+          try {
+            const prompt = `Eres asesor pastoral de un colegio católico. Redacta una "Oración de la Mañana" escolar breve (1 a 2 minutos).
+- Colegio: "${schoolName}"
+- Audiencia: "${audience.toUpperCase()}" (infantil = sencillo y tierno; juvenil = cercano y profundo; docentes = vocacional; familias = hogar y gratitud).
+- Evangelio: "${gospel.title || 'Palabra de Dios'}"
+- Texto: "${String(gospel.text).slice(0, 1000)}"
+
+Responde EXCLUSIVAMENTE con JSON válido:
+{
+  "title": "Título sugerente de la oración",
+  "signOfCross": "En el nombre del Padre, y del Hijo y del Espíritu Santo. Amén.",
+  "gospelEcho": "Versículo breve adaptado a la jornada",
+  "reflection": "Meditación pastoral de 1 o 2 párrafos",
+  "petitions": ["Petición 1", "Petición 2"],
+  "closing": "Invocación final y Amén",
+  "source": "Generada con IA Asistente Pastoral"
+}`;
+            const rawAi = await callDirectTextAI({
+              provider: cloudSettings.provider || 'gemini',
+              apiKey: cloudSettings.apiKey,
+              model: cloudSettings.model || 'gemini-2.5-flash',
+              temperature: 0.7,
+              prompt
+            });
+            const parsed = parseStrictJsonObject(rawAi);
+            if (parsed && parsed.title && parsed.reflection) {
+              return { success: true, prayer: parsed };
+            }
+          } catch (err) {
+            console.warn('[PWA Adapter] Error generando oración con IA, usando plantilla:', err.message);
+          }
+        }
+
+        const prayer = getOfflineMorningPrayer({ audience, gospel, schoolName });
+        return { success: true, prayer };
       }
     },
 
-    // 5. Cancionero y Acordes
     songs: {
-      async transposeChords(options) {
-        if (window.PastoralSongData && window.PastoralSongData.transposeText) {
-          const res = window.PastoralSongData.transposeText(options.text || '', options.semitones || 0);
-          return { success: true, text: res };
+      async transposeChords(options = {}) {
+        if (global.PastoralSongData && global.PastoralSongData.transposeText) {
+          const transposed = global.PastoralSongData.transposeText(options.text || '', options.semitones || 0);
+          const stripped = global.PastoralSongData.stripChords ? global.PastoralSongData.stripChords(transposed) : transposed;
+          return { success: true, text: transposed, transposed, stripped };
         }
-        return { success: true, text: options.text || '' };
+        return { success: true, text: options.text || '', transposed: options.text || '', stripped: options.text || '' };
       },
 
-      async parseLyrics(options) {
-        if (window.PastoralSongData && window.PastoralSongData.parseChordLyrics) {
-          const res = window.PastoralSongData.parseChordLyrics(options.lyrics || '');
+      async parseLyrics(options = {}) {
+        if (global.PastoralSongData && global.PastoralSongData.parseChordLyrics) {
+          const res = global.PastoralSongData.parseChordLyrics(options.lyrics || '');
           return { success: true, lines: res };
         }
         return { success: true, lines: [] };
       },
 
       async resetDefaults() {
-        const defaultSongs = window.PastoralSongData ? window.PastoralSongData.DEFAULT_SONGS : [];
-        return { success: true, songs: defaultSongs };
+        const data = await PastoralWebAdapter.getData();
+        const defaults = getDefaultSongsCopy();
+        const defIds = new Set(defaults.map(s => s.id));
+        const customSongs = (data.songs || []).filter(s => s && !defIds.has(s.id));
+        data.songs = [...defaults, ...customSongs];
+        await PastoralWebAdapter.saveData(data, true);
+        return { success: true, songs: data.songs };
       }
     },
 
-    // 6. Plantillas Litúrgicas
     liturgicalTemplates: {
       async list() {
-        const templates = window.PastoralTemplates ? window.PastoralTemplates.DEFAULT_LITURGICAL_TEMPLATES : [];
+        const templates = global.PastoralTemplates ? global.PastoralTemplates.DEFAULT_LITURGICAL_TEMPLATES : [];
         return { success: true, templates };
       }
     },
 
-    // 7. Inteligencia Artificial (Gemini Oficial y OpenRouter con Streaming)
     ai: {
-      async testConnection(params) {
+      async testConnection(params = {}) {
         const provider = params.provider || 'gemini';
-        const apiKey = params.apiKey;
-        if (!apiKey) return { ok: false, success: false, error: 'Por favor ingresa una API Key válida' };
+        const cleanKey = (params.apiKey || '').trim();
+        if (!cleanKey) return { ok: false, success: false, error: 'Por favor ingresa una API Key válida.' };
 
         try {
-          const cleanKey = apiKey.trim();
           if (provider === 'gemini') {
-            const url = `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(cleanKey)}`;
-            const res = await fetch(url);
+            const targetModel = normalizeGeminiModel(params.model);
+            const url = `${GEMINI_BASE_URL}/models/${encodeURIComponent(targetModel)}:generateContent?key=${encodeURIComponent(cleanKey)}`;
+            const res = await fetch(url, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'x-goog-api-key': cleanKey
+              },
+              body: JSON.stringify({
+                contents: [{ role: 'user', parts: [{ text: 'Responde exactamente: "Conexión exitosa"' }] }]
+              })
+            });
             if (!res.ok) {
-              const errJson = await res.json().catch(() => ({}));
-              const reason = errJson.error?.details?.[0]?.reason;
-              let msg = errJson.error?.message || `Error HTTP ${res.status}`;
-              if (reason === 'ACCESS_TOKEN_TYPE_UNSUPPORTED' || errJson.error?.status === 'UNAUTHENTICATED' || msg.toLowerCase().includes('api key not valid')) {
-                msg = 'Clave no autorizada para la API de Gemini (401: ACCESS_TOKEN_TYPE_UNSUPPORTED). Tu proyecto de Google Cloud debe tener habilitada la "Generative Language API". Actívala en console.cloud.google.com/apis/library/generativelanguage.googleapis.com o genera una clave en un proyecto limpio en Google AI Studio.';
-              }
-              return { ok: false, success: false, error: msg };
+              const errText = await res.text().catch(() => '');
+              return { ok: false, success: false, error: extractAiErrorMessage(errText, res.status) };
             }
             return { ok: true, success: true, reply: 'Conexión verificada con Google Gemini AI', message: 'Conexión exitosa con Google Gemini AI' };
           } else {
-            const cleanKey = apiKey.trim();
-            const res = await fetch('https://openrouter.ai/api/v1/auth/key', {
+            const res = await fetch(`${OPENROUTER_BASE_URL}/auth/key`, {
               headers: { Authorization: `Bearer ${cleanKey}` }
             });
-            if (!res.ok) return { ok: false, success: false, error: `Error HTTP ${res.status}` };
+            if (!res.ok) {
+              const errText = await res.text().catch(() => '');
+              return { ok: false, success: false, error: extractAiErrorMessage(errText, res.status) };
+            }
             return { ok: true, success: true, reply: 'Conexión verificada con OpenRouter', message: 'Conexión exitosa con OpenRouter' };
           }
         } catch (err) {
@@ -870,11 +2403,13 @@
         }
       },
 
-      async getModels(params) {
+      async getModels(params = {}) {
         const provider = params?.provider || 'gemini';
+        const cleanKey = (params?.apiKey || '').trim();
         if (provider === 'openrouter') {
           try {
-            const res = await fetch('https://openrouter.ai/api/v1/models');
+            const headers = cleanKey ? { Authorization: `Bearer ${cleanKey}` } : {};
+            const res = await fetch(`${OPENROUTER_BASE_URL}/models`, { headers });
             if (res.ok) {
               const data = await res.json();
               const list = Array.isArray(data.data) ? data.data : [];
@@ -892,59 +2427,62 @@
           return {
             success: true,
             models: [
-              { id: 'google/gemini-2.0-flash-exp:free', name: 'Gemini 2.0 Flash Experimental (Gratis)' },
-              { id: 'meta-llama/llama-3.3-70b-instruct:free', name: 'Llama 3.3 70B Instruct (Gratis)' },
-              { id: 'google/gemma-2-9b-it:free', name: 'Gemma 2 9B (Gratis)' }
+              { id: 'openrouter/free', name: 'OpenRouter Free Router (Automático)' },
+              { id: 'minimax/minimax-m3.1-flash:free', name: 'MiniMax M3.1 Flash (Gratis)' },
+              { id: 'google/gemma-4-31b-it:free', name: 'Gemma 4 31B IT (Gratis)' }
             ]
           };
+        }
+        if (cleanKey) {
+          try {
+            const res = await fetch(`${GEMINI_BASE_URL}/models?key=${encodeURIComponent(cleanKey)}`, {
+              headers: { 'x-goog-api-key': cleanKey }
+            });
+            if (res.ok) {
+              const data = await res.json();
+              const models = (Array.isArray(data.models) ? data.models : [])
+                .filter(m => m.supportedGenerationMethods && m.supportedGenerationMethods.includes('generateContent'))
+                .map(m => {
+                  const id = m.name.replace(/^models\//, '');
+                  return { id, name: m.displayName || id, description: m.description || '', context_length: m.inputTokenLimit || 0 };
+                });
+              if (models.length > 0) return { success: true, models };
+            }
+          } catch (_) {}
         }
         return {
           success: true,
           models: [
-            { id: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash (Recomendado - Multimodal con Visión y Documentos PDF)' },
-            { id: 'gemini-2.0-flash', name: 'Gemini 2.0 Flash (Ultrarrápido y oficial)' },
-            { id: 'gemini-1.5-flash', name: 'Gemini 1.5 Flash (Alta estabilidad)' },
-            { id: 'gemini-1.5-pro', name: 'Gemini 1.5 Pro (Razonamiento profundo)' }
+            { id: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash (Recomendado - Multimodal con Visión y PDF)' },
+            { id: 'gemini-2.5-pro', name: 'Gemini 2.5 Pro (Razonamiento profundo)' },
+            { id: 'gemini-2.0-flash', name: 'Gemini 2.0 Flash (Rápido y oficial)' }
           ]
         };
       },
 
-      async startChat(params) {
+      async startChat(params = {}) {
         if (currentAbortController) {
           currentAbortController.abort();
         }
         currentAbortController = new AbortController();
 
         const { provider = 'gemini', apiKey, model, messages = [], systemPrompt, appContext } = params;
+        const cleanKey = (apiKey || '').trim();
 
-        if (!apiKey) {
+        if (!cleanKey) {
           emitStatus('error', 'Falta la API Key en Ajustes');
-          emitChunk('⚠️ Por favor ingresa tu API Key en la sección de Ajustes para activar el Asistente de IA.');
+          emitChunk('⚠️ Por favor ingresa tu API Key en Ajustes para activar el Asistente de IA.');
           return { success: false, error: 'Falta API Key' };
         }
 
         emitStatus('connecting', 'Conectando con la IA...');
-
-        // Construir system prompt pastoral si no fue provisto
-        let systemText = systemPrompt;
-        if (!systemText && appContext) {
-          systemText = `Eres el Asistente Pastoral inteligente del "Organizador de Pastoral 2.0" en ${appContext.schoolName || 'la comunidad educativa'}. `
-            + `Fecha actual: ${appContext.todayStr || ''}. Tiempo litúrgico: ${appContext.liturgicalSeason || 'Tiempo Ordinario'} (${appContext.liturgicalColor || 'Verde'}). `
-            + `Tu misión es redactar oraciones inspiradoras, guiones para misas y celebraciones, cantos litúrgicos y dinámicas pastorales con calidez humana y fidelidad cristiana. `
-            + `Responde siempre en español con formato Markdown claro y bien estructurado.`;
-        }
-
-        let accumulatedResponse = '';
+        const systemText = systemPrompt || buildPwaSystemPrompt(appContext || {});
 
         try {
           if (provider === 'gemini') {
-            // Normalizar modelo para Gemini REST v1beta
-            let targetModel = model ? model.trim().replace(/^models\//, '') : 'gemini-2.5-flash';
-            if (!targetModel || targetModel === 'gemini-3.8-flash' || targetModel === 'gemini-flash-latest') {
-              targetModel = 'gemini-2.5-flash';
-            }
+            const targetModel = normalizeGeminiModel(model);
+            const endpoint = `${GEMINI_BASE_URL}/models/${encodeURIComponent(targetModel)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(cleanKey)}`;
 
-            // Normalizar mensajes y contenidos multi-modal (imágenes y documentos PDF/texto)
             const contents = [];
             for (const m of messages) {
               if (m.role === 'system') continue;
@@ -958,27 +2496,18 @@
                   if (part.type === 'text' && part.text) {
                     parts.push({ text: part.text });
                   } else if (part.type === 'image_url' && part.image_url?.url) {
-                    const dataUrl = part.image_url.url;
-                    const match = dataUrl.match(/^data:([^;]+);base64,([\s\S]+)$/);
-                    if (match) {
-                      parts.push({
-                        inlineData: {
-                          mimeType: match[1].trim(),
-                          data: match[2].replace(/\s/g, '')
-                        }
-                      });
-                    }
+                    const { mimeType, base64Data } = parseDataUrl(part.image_url.url);
+                    if (base64Data) parts.push({ inlineData: { mimeType, data: base64Data } });
                   } else if (part.type === 'file_url') {
                     if (part.file_url?.extractedText && part.file_url.extractedText.trim()) {
                       parts.push({ text: `\n\n📄 [DOCUMENTO ADJUNTO: ${part.file_url.name || 'documento'}]\n${part.file_url.extractedText.trim()}\n` });
                     } else if (part.file_url?.url) {
-                      const dataUrl = part.file_url.url;
-                      const match = dataUrl.match(/^data:([^;]+);base64,([\s\S]+)$/);
-                      if (match) {
+                      const { mimeType, base64Data } = parseDataUrl(part.file_url.url);
+                      if (base64Data) {
                         parts.push({
                           inlineData: {
-                            mimeType: part.file_url.mimeType || match[1].trim() || 'application/pdf',
-                            data: match[2].replace(/\s/g, '')
+                            mimeType: part.file_url.mimeType || mimeType || 'application/pdf',
+                            data: base64Data
                           }
                         });
                       }
@@ -987,168 +2516,51 @@
                 }
               }
 
-              if (parts.length > 0) {
-                contents.push({ role, parts });
-              }
+              if (parts.length > 0) contents.push({ role, parts });
             }
 
-            if (contents.length === 0) {
-              throw new Error('No hay mensajes válidos para enviar.');
-            }
+            if (contents.length === 0) throw new Error('No hay mensajes válidos para enviar.');
 
-            const reqBody = {
-              contents,
-              systemInstruction: systemText ? { parts: [{ text: systemText }] } : undefined,
-              generationConfig: {
-                temperature: 0.7,
-                maxOutputTokens: 2048
-              }
-            };
-
-            const cleanKey = apiKey.trim();
-            const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(targetModel)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(cleanKey)}`;
-            
-            const response = await fetch(endpoint, {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                'x-goog-api-key': cleanKey
-              },
-              body: JSON.stringify(reqBody),
-              signal: currentAbortController.signal
-            });
-
-            if (!response.ok) {
-              const errData = await response.json().catch(() => ({}));
-              const reason = errData.error?.details?.[0]?.reason;
-              let errMsg = errData.error?.message || `HTTP ${response.status}`;
-              if (reason === 'ACCESS_TOKEN_TYPE_UNSUPPORTED' || errData.error?.status === 'UNAUTHENTICATED' || errMsg.toLowerCase().includes('api key not valid')) {
-                errMsg = 'Clave no autorizada para la API de Gemini (401: ACCESS_TOKEN_TYPE_UNSUPPORTED). Tu proyecto de Google Cloud debe tener habilitada la "Generative Language API". Actívala en console.cloud.google.com/apis/library/generativelanguage.googleapis.com o genera una clave en un proyecto limpio en Google AI Studio.';
-              }
-              throw new Error(errMsg);
-            }
-
-            emitStatus('streaming', 'Generando respuesta...');
-
-            const reader = response.body.getReader();
-            const decoder = new TextDecoder('utf-8');
-            let buffer = '';
-
-            while (true) {
-              const { done, value } = await reader.read();
-              if (done) break;
-
-              buffer += decoder.decode(value, { stream: true });
-              const lines = buffer.split('\n');
-              buffer = lines.pop(); // Mantener el último segmento incompleto
-
-              for (const line of lines) {
-                const trimmed = line.trim();
-                if (trimmed.startsWith('data: ')) {
-                  const dataStr = trimmed.slice(6);
-                  try {
-                    const parsed = JSON.parse(dataStr);
-                    const chunkText = parsed.candidates?.[0]?.content?.parts?.[0]?.text;
-                    if (chunkText) {
-                      accumulatedResponse += chunkText;
-                      emitChunk(chunkText);
-                    }
-                  } catch (_) {}
-                }
-              }
-            }
-
-            emitStatus('done', 'Listo');
-            return {
-              success: true,
-              response: { role: 'assistant', content: accumulatedResponse }
-            };
-
-          } else {
-            // OpenRouter Provider
-            const openRouterMessages = (messages || []).map(msg => {
-              if (!Array.isArray(msg.content)) return msg;
-              const normalizedParts = msg.content.map(part => {
-                if (part.type === 'file_url' && part.file_url) {
-                  if (part.file_url.extractedText && part.file_url.extractedText.trim()) {
-                    return {
-                      type: 'text',
-                      text: `\n\n📄 **[DOCUMENTO ADJUNTO: ${part.file_url.name || 'documento'}]**\n\`\`\`\n${part.file_url.extractedText.trim()}\n\`\`\`\n`
-                    };
-                  }
-                  if (part.file_url.url) {
-                    return {
-                      type: 'file',
-                      file: {
-                        filename: part.file_url.name || 'documento.pdf',
-                        file_data: part.file_url.url
-                      }
-                    };
-                  }
-                }
-                return part;
-              });
-              return { ...msg, content: normalizedParts };
-            });
-
-            const primaryModel = model || 'openrouter/free';
-            const fallbackPool = [
-              primaryModel,
-              'minimax/minimax-m3.1-flash:free',
-              'google/gemma-4-31b-it:free',
-              'openrouter/free'
-            ];
-            const fallbackModels = fallbackPool
-              .filter((m, i, arr) => m && arr.indexOf(m) === i)
-              .slice(0, 3);
-
-            const conversation = [
-              ...(systemText ? [{ role: 'system', content: systemText }] : []),
-              ...openRouterMessages
-            ];
-
-            const MAX_STEPS = 5;
-            let step = 0;
+            const MAX_TOOL_STEPS = 6;
+            let stepCount = 0;
             let lastAccumulatedText = '';
 
-            while (step < MAX_STEPS) {
-              step++;
-              if (currentAbortController?.signal?.aborted) throw new Error('Operación cancelada');
+            while (stepCount < MAX_TOOL_STEPS) {
+              stepCount++;
+              if (currentAbortController?.signal?.aborted) throw new Error('Operación cancelada por el usuario.');
 
-              emitStatus('streaming', step === 1 ? 'Generando respuesta...' : 'Procesando acción pastoral...');
+              emitStatus('streaming', stepCount === 1 ? 'Generando respuesta...' : 'Procesando acción pastoral...');
 
-              const payload = {
-                model: primaryModel,
-                models: fallbackModels,
-                messages: conversation,
-                stream: true,
-                temperature: 0.7,
-                max_tokens: 5000,
-                tools: PWA_TOOLS,
-                tool_choice: 'auto'
-              };
-
-              const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+              const response = await fetch(endpoint, {
                 method: 'POST',
                 headers: {
-                  'Authorization': `Bearer ${apiKey.trim()}`,
                   'Content-Type': 'application/json',
-                  'HTTP-Referer': window.location.origin,
-                  'X-Title': 'Organizador Pastoral PWA'
+                  'x-goog-api-key': cleanKey
                 },
-                body: JSON.stringify(payload),
+                body: JSON.stringify({
+                  systemInstruction: { parts: [{ text: systemText }] },
+                  contents,
+                  tools: [{ functionDeclarations: GEMINI_FUNCTION_DECLARATIONS }],
+                  generationConfig: {
+                    temperature: 0.7,
+                    maxOutputTokens: 8192
+                  }
+                }),
                 signal: currentAbortController.signal
               });
 
               if (!response.ok) {
-                throw new Error(`OpenRouter HTTP ${response.status}`);
+                const errData = await response.json().catch(() => ({}));
+                throw new Error(extractAiErrorMessage(errData, response.status));
               }
 
               const reader = response.body.getReader();
               const decoder = new TextDecoder('utf-8');
               let buffer = '';
               let accumulatedText = '';
-              const toolCallsMap = new Map();
+              let stepSpacingAdded = false;
+              const toolCalls = [];
+              const rawModelParts = [];
 
               while (true) {
                 const { done, value } = await reader.read();
@@ -1156,93 +2568,75 @@
 
                 buffer += decoder.decode(value, { stream: true });
                 const lines = buffer.split('\n');
-                buffer = lines.pop();
+                buffer = lines.pop() || '';
 
                 for (const line of lines) {
                   const trimmed = line.trim();
-                  if (!trimmed || trimmed === 'data: [DONE]' || !trimmed.startsWith('data: ')) continue;
+                  if (!trimmed || !trimmed.startsWith('data: ')) continue;
+                  let parsed;
                   try {
-                    const parsed = JSON.parse(trimmed.slice(6));
-                    const delta = parsed.choices?.[0]?.delta;
-                    if (!delta) continue;
-
-                    if (delta.content) {
-                      accumulatedText += delta.content;
-                      lastAccumulatedText += delta.content;
-                      emitChunk(delta.content);
-                    }
-
-                    if (delta.tool_calls && Array.isArray(delta.tool_calls)) {
-                      for (const tc of delta.tool_calls) {
-                        const idx = tc.index ?? 0;
-                        if (!toolCallsMap.has(idx)) {
-                          toolCallsMap.set(idx, {
-                            id: tc.id || `call_${Date.now()}_${idx}`,
-                            name: tc.function?.name || '',
-                            arguments: tc.function?.arguments || ''
-                          });
-                        } else {
-                          const existing = toolCallsMap.get(idx);
-                          if (tc.id) existing.id = tc.id;
-                          if (tc.function?.name) {
-                            if (!existing.name) {
-                              existing.name = tc.function.name;
-                            } else if (existing.name !== tc.function.name && !existing.name.endsWith(tc.function.name)) {
-                              existing.name += tc.function.name;
-                            }
-                          }
-                          if (tc.function?.arguments) {
-                            existing.arguments += tc.function.arguments;
-                          }
+                    parsed = JSON.parse(trimmed.slice(6));
+                  } catch (_) {
+                    continue;
+                  }
+                  if (parsed.error) {
+                    throw new Error(extractAiErrorMessage(parsed, 500));
+                  }
+                  const parts = parsed.candidates?.[0]?.content?.parts;
+                  if (Array.isArray(parts)) {
+                    for (const p of parts) {
+                      rawModelParts.push(p);
+                      if (p.text) {
+                        if (!stepSpacingAdded && stepCount > 1 && lastAccumulatedText && !lastAccumulatedText.endsWith('\n')) {
+                          emitChunk('\n\n');
+                          lastAccumulatedText += '\n\n';
                         }
+                        stepSpacingAdded = true;
+                        accumulatedText += p.text;
+                        lastAccumulatedText += p.text;
+                        emitChunk(p.text);
+                      }
+                      if (p.functionCall) {
+                        toolCalls.push(p.functionCall);
                       }
                     }
-                  } catch (_) {}
+                  }
                 }
               }
 
-              if (toolCallsMap.size === 0) {
+              if (toolCalls.length === 0) {
                 const reply = accumulatedText.trim() || lastAccumulatedText.trim() || 'He procesado tu consulta.';
                 emitStatus('done', 'Listo');
-                return {
-                  success: true,
-                  response: { role: 'assistant', content: reply }
-                };
+                return { success: true, response: { role: 'assistant', content: reply } };
               }
 
-              const toolCallsArray = Array.from(toolCallsMap.values()).map(tc => ({
-                id: tc.id,
-                type: 'function',
-                function: { name: tc.name, arguments: tc.arguments }
-              }));
-
-              conversation.push({
-                role: 'assistant',
-                content: accumulatedText || null,
-                tool_calls: toolCallsArray
+              contents.push({
+                role: 'model',
+                parts: rawModelParts.length > 0 ? rawModelParts : toolCalls.map(tc => ({ functionCall: tc }))
               });
 
-              for (const tc of toolCallsArray) {
-                let fnName = (tc.function?.name || '').trim();
-                let fnArgs = {};
-                try { fnArgs = JSON.parse(tc.function.arguments); } catch (e) { fnArgs = {}; }
-
-                const matched = PWA_TOOLS.find(t => fnName === t.function.name || fnName.startsWith(t.function.name) || fnName.includes(t.function.name));
-                if (matched) fnName = matched.function.name;
-
+              for (const tc of toolCalls) {
+                const rawFnName = tc.name;
+                const fnName = normalizeToolName(rawFnName);
+                const fnArgs = (tc.args && typeof tc.args === 'object') ? tc.args : {};
                 emitStatus('streaming', `Ejecutando: ${fnName}...`);
-                let resultMessage = '';
+
+                let resultData;
                 try {
-                  resultMessage = await executePwaTool(fnName, fnArgs);
-                } catch (e) {
-                  resultMessage = JSON.stringify({ error: e.message });
+                  const r = await executePwaTool(fnName, fnArgs);
+                  resultData = { result: typeof r === 'string' ? r : JSON.stringify(r) };
+                } catch (execErr) {
+                  resultData = { error: execErr.message };
                 }
 
-                conversation.push({
-                  role: 'tool',
-                  tool_call_id: tc.id,
-                  name: fnName,
-                  content: resultMessage
+                contents.push({
+                  role: 'function',
+                  parts: [{
+                    functionResponse: {
+                      name: rawFnName || fnName,
+                      response: resultData
+                    }
+                  }]
                 });
               }
             }
@@ -1253,8 +2647,209 @@
               response: { role: 'assistant', content: lastAccumulatedText.trim() || 'Acciones registradas correctamente.' }
             };
           }
+
+          // Proveedor OpenRouter
+          const openRouterMessages = (messages || []).map(msg => {
+            if (!Array.isArray(msg.content)) return msg;
+            const normalizedParts = msg.content.map(part => {
+              if (part.type === 'file_url' && part.file_url) {
+                if (part.file_url.extractedText && part.file_url.extractedText.trim()) {
+                  return {
+                    type: 'text',
+                    text: `\n\n📄 **[DOCUMENTO ADJUNTO: ${part.file_url.name || 'documento'}]**\n\`\`\`\n${part.file_url.extractedText.trim()}\n\`\`\`\n`
+                  };
+                }
+                if (part.file_url.url) {
+                  return {
+                    type: 'file',
+                    file: {
+                      filename: part.file_url.name || 'documento.pdf',
+                      file_data: part.file_url.url
+                    }
+                  };
+                }
+              }
+              return part;
+            });
+            return { ...msg, content: normalizedParts };
+          }).slice(-8);
+
+          const primaryModel = model || 'openrouter/free';
+          const effectiveModel = primaryModel === 'openrouter/free' ? 'minimax/minimax-m3.1-flash:free' : primaryModel;
+          const fallbackPool = [effectiveModel, 'minimax/minimax-m3.1-flash:free', 'google/gemma-4-31b-it:free', 'openrouter/free'];
+          const fallbackModels = fallbackPool.filter((m, i, arr) => m && arr.indexOf(m) === i).slice(0, 3);
+
+          const conversation = [
+            { role: 'system', content: systemText },
+            ...openRouterMessages
+          ];
+
+          const MAX_STEPS = 6;
+          let step = 0;
+          let lastAccumulatedText = '';
+
+          while (step < MAX_STEPS) {
+            step++;
+            if (currentAbortController?.signal?.aborted) throw new Error('Operación cancelada');
+
+            emitStatus('streaming', step === 1 ? 'Generando respuesta...' : 'Procesando acción pastoral...');
+
+            const payload = {
+              model: effectiveModel,
+              models: fallbackModels,
+              messages: conversation,
+              stream: true,
+              temperature: 0.7,
+              max_tokens: 8192,
+              tools: PWA_TOOLS,
+              tool_choice: 'auto'
+            };
+
+            const response = await fetch(`${OPENROUTER_BASE_URL}/chat/completions`, {
+              method: 'POST',
+              headers: {
+                'Authorization': `Bearer ${cleanKey}`,
+                'Content-Type': 'application/json',
+                'HTTP-Referer': typeof window !== 'undefined' ? window.location.origin : 'https://pastoral.app',
+                'X-Title': 'Organizador Pastoral PWA'
+              },
+              body: JSON.stringify(payload),
+              signal: currentAbortController.signal
+            });
+
+            if (!response.ok) {
+              const errText = await response.text().catch(() => '');
+              throw new Error(`Error OpenRouter (${response.status}): ${extractAiErrorMessage(errText, response.status)}`);
+            }
+
+            const reader = response.body.getReader();
+            const decoder = new TextDecoder('utf-8');
+            let buffer = '';
+            let accumulatedText = '';
+            let stepSpacingAdded = false;
+            const toolCallsMap = new Map();
+
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+
+              buffer += decoder.decode(value, { stream: true });
+              const lines = buffer.split('\n');
+              buffer = lines.pop() || '';
+
+              for (const line of lines) {
+                const trimmed = line.trim();
+                if (!trimmed || trimmed === 'data: [DONE]' || !trimmed.startsWith('data: ')) continue;
+                let parsed;
+                try {
+                  parsed = JSON.parse(trimmed.slice(6));
+                } catch (_) {
+                  continue;
+                }
+                if (parsed.error) {
+                  throw new Error(`Error OpenRouter: ${extractAiErrorMessage(parsed, 500)}`);
+                }
+                const delta = parsed.choices?.[0]?.delta;
+                if (!delta) continue;
+
+                if (delta.content) {
+                  if (!stepSpacingAdded && step > 1 && lastAccumulatedText && !lastAccumulatedText.endsWith('\n')) {
+                    emitChunk('\n\n');
+                    lastAccumulatedText += '\n\n';
+                  }
+                  stepSpacingAdded = true;
+                  accumulatedText += delta.content;
+                  lastAccumulatedText += delta.content;
+                  emitChunk(delta.content);
+                }
+
+                if (delta.tool_calls && Array.isArray(delta.tool_calls)) {
+                  for (const tc of delta.tool_calls) {
+                    const idx = tc.index ?? 0;
+                    if (!toolCallsMap.has(idx)) {
+                      toolCallsMap.set(idx, {
+                        id: tc.id || `call_${Date.now()}_${idx}`,
+                        name: tc.function?.name || '',
+                        arguments: tc.function?.arguments || ''
+                      });
+                    } else {
+                      const existing = toolCallsMap.get(idx);
+                      if (tc.id) existing.id = tc.id;
+                      if (tc.function?.name) {
+                        if (!existing.name) {
+                          existing.name = tc.function.name;
+                        } else if (existing.name !== tc.function.name && !existing.name.endsWith(tc.function.name)) {
+                          existing.name += tc.function.name;
+                        }
+                      }
+                      if (tc.function?.arguments) {
+                        existing.arguments += tc.function.arguments;
+                      }
+                    }
+                  }
+                }
+              }
+            }
+
+            if (toolCallsMap.size === 0) {
+              const reply = accumulatedText.trim() || lastAccumulatedText.trim() || 'He procesado tu consulta.';
+              emitStatus('done', 'Listo');
+              return { success: true, response: { role: 'assistant', content: reply } };
+            }
+
+            const toolCallsArray = Array.from(toolCallsMap.values()).map(tc => ({
+              id: tc.id,
+              type: 'function',
+              function: { name: tc.name, arguments: tc.arguments }
+            }));
+
+            conversation.push({
+              role: 'assistant',
+              content: accumulatedText || null,
+              tool_calls: toolCallsArray
+            });
+
+            for (const tc of toolCallsArray) {
+              const fnName = normalizeToolName(tc.function?.name);
+              const { args: fnArgs, parseError } = parseToolArguments(tc.function?.arguments);
+
+              if (parseError) {
+                conversation.push({
+                  role: 'tool',
+                  tool_call_id: tc.id,
+                  name: fnName,
+                  content: JSON.stringify({
+                    success: false,
+                    error: `Argumentos JSON inválidos o truncados (${parseError}). Divide la operación en lotes de máx. 20 elementos.`
+                  })
+                });
+                continue;
+              }
+
+              emitStatus('streaming', `Ejecutando: ${fnName}...`);
+              let resultMessage = '';
+              try {
+                resultMessage = await executePwaTool(fnName, fnArgs);
+              } catch (e) {
+                resultMessage = JSON.stringify({ error: e.message });
+              }
+
+              conversation.push({
+                role: 'tool',
+                tool_call_id: tc.id,
+                name: fnName,
+                content: resultMessage
+              });
+            }
+          }
+
+          emitStatus('done', 'Listo');
+          return {
+            success: true,
+            response: { role: 'assistant', content: lastAccumulatedText.trim() || 'Acciones registradas correctamente.' }
+          };
         } catch (err) {
-          if (err.name === 'AbortError') {
+          if (err.name === 'AbortError' || err.message?.includes('cancelada')) {
             emitStatus('cancelled', 'Cancelado por el usuario');
             return { success: false, cancelled: true, aborted: true };
           }
@@ -1275,13 +2870,85 @@
         return { success: true };
       },
 
-      async analyzeImage(params) {
-        // En PWA: Análisis visual con Gemini
-        return { success: true, text: 'Función de visión disponible con Google Gemini' };
+      async analyzeImage(params = {}) {
+        const { provider = 'gemini', apiKey, model, imageDataUrl, instructions = '' } = params;
+        const cleanKey = (apiKey || '').trim();
+        if (!cleanKey) {
+          return { success: false, error: 'Configura tu Clave de API en Ajustes para analizar imágenes.' };
+        }
+        if (!imageDataUrl) {
+          return { success: false, error: 'No se recibió una imagen válida.' };
+        }
+        try {
+          const prompt = `Analiza con cuidado la imagen adjunta (afiche, documento, pizarra o horario pastoral).
+Genera una nota estructurada en formato JSON estricto:
+{
+  "title": "Título conciso y representativo",
+  "body": "Contenido completo en Markdown con fechas, acuerdos o detalles relevantes",
+  "tags": ["etiqueta1", "etiqueta2"]
+}
+${instructions ? `Instrucciones adicionales: ${instructions}` : ''}
+Responde ÚNICAMENTE con el objeto JSON válido.`;
+          const rawContent = await callDirectTextAI({ provider, apiKey: cleanKey, model, imageDataUrl, prompt, temperature: 0.4 });
+          const parsed = parseStrictJsonObject(rawContent);
+          return {
+            success: true,
+            note: {
+              title: parsed?.title || 'Nota desde imagen',
+              body: parsed?.body || rawContent || '',
+              tags: Array.isArray(parsed?.tags) ? parsed.tags : ['Desde imagen']
+            }
+          };
+        } catch (err) {
+          return { success: false, error: err.message };
+        }
       },
 
-      async generateEventAnnouncement(params) {
-        return { success: true, text: `Se invita cordialmente a la comunidad a participar en ${params.title || 'la actividad pastoral'}.` };
+      async generateEventAnnouncement({ eventData = {}, target = 'apoderados' } = {}) {
+        try {
+          const data = await PastoralWebAdapter.getData();
+          const schoolName = data.settings?.schoolName || 'Colegio Católico';
+          const pastorName = data.settings?.pastorName || 'Equipo Pastoral';
+          const cloudSettings = data.settings?.cloud;
+
+          if (cloudSettings && cloudSettings.apiKey) {
+            try {
+              const guidelines = {
+                apoderados: 'Formato circular formal y cercana para familias y apoderados.',
+                profesores: 'Formato aviso interno práctico para docentes y personal.',
+                whatsapp: 'Mensaje claro con emojis moderados y viñetas para difusión en WhatsApp.'
+              };
+              const prompt = `Eres el Encargado de Pastoral de "${schoolName}". Redacta una convocatoria para:
+- Evento: ${eventData.title || 'Encuentro Pastoral'}
+- Categoría: ${eventData.category || 'Celebración'}
+- Fecha: ${eventData.date || 'Próxima fecha'}
+- Hora: ${eventData.time || 'Por confirmar'}
+- Lugar: ${eventData.location || 'Colegio'}
+${eventData.attendees ? `- Convocados: ${eventData.attendees}` : ''}
+${eventData.description ? `- Detalles: ${eventData.description}` : ''}
+Destinatario: ${target.toUpperCase()}. Estilo: ${guidelines[target] || guidelines.apoderados}.
+Firma como "${pastorName} - Equipo Pastoral ${schoolName}". Responde solo con el texto final.`;
+              const text = await callDirectTextAI({
+                provider: cloudSettings.provider || 'gemini',
+                apiKey: cloudSettings.apiKey,
+                model: cloudSettings.model || 'gemini-2.5-flash',
+                temperature: 0.65,
+                prompt
+              });
+              if (text && text.trim()) {
+                return { success: true, text: text.trim(), isAi: true };
+              }
+            } catch (_) {}
+          }
+
+          return {
+            success: true,
+            text: formatCircularFallback(eventData, target, schoolName, pastorName),
+            isAi: false
+          };
+        } catch (err) {
+          return { success: false, error: err.message };
+        }
       },
 
       onStreamChunk(callback) {
@@ -1301,49 +2968,45 @@
     },
 
     get cloud() {
-      return window.pastoralFirebase || null;
+      return global.pastoralFirebase || null;
     }
   };
 
-  function emitChunk(chunk) {
-    streamChunkListeners.forEach(cb => {
-      try { cb(chunk); } catch (e) { console.error(e); }
-    });
+  if (global) {
+    global.pastoral = PastoralWebAdapter;
+    global.__PastoralPwaInternals = {
+      formatLocalDateYMD,
+      normalizeYmdDate,
+      normalizePwaData,
+      parseToolArguments,
+      normalizeToolName,
+      PWA_TOOLS,
+      executePwaTool
+    };
   }
 
-  function emitStatus(status, text) {
-    const textMsg = text || (typeof status === 'string' ? status : 'Pensando...');
-    streamStatusListeners.forEach(cb => {
-      try { cb(textMsg); } catch (e) { console.error(e); }
-    });
-  }
-
-  // Exponer API en el objeto global de la ventana
-  window.pastoral = PastoralWebAdapter;
-
-  // Registrar Service Worker para PWA en iOS y navegadores con auto-actualización inmediata
-  if ('serviceWorker' in navigator && (window.location.protocol === 'https:' || window.location.hostname === 'localhost')) {
+  if (
+    typeof navigator !== 'undefined' &&
+    'serviceWorker' in navigator &&
+    typeof window !== 'undefined' &&
+    (window.location.protocol === 'https:' || window.location.hostname === 'localhost')
+  ) {
     let refreshing = false;
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       if (!refreshing) {
         refreshing = true;
-        console.log('[Pastoral PWA] Nueva versión activada. Recargando la aplicación...');
         window.location.reload();
       }
     });
 
     window.addEventListener('load', () => {
       navigator.serviceWorker.register('./sw.js').then((reg) => {
-        console.log('[Pastoral PWA] Service Worker registrado con éxito:', reg.scope);
-        // Chequeo forzado de actualización
         reg.update();
-
         reg.addEventListener('updatefound', () => {
           const newWorker = reg.installing;
           if (newWorker) {
             newWorker.addEventListener('statechange', () => {
               if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
-                console.log('[Pastoral PWA] Nueva versión disponible. Activando...');
                 newWorker.postMessage({ action: 'skipWaiting' });
               }
             });
@@ -1354,14 +3017,14 @@
       });
     });
 
-    // Rechequear cada vez que el usuario vuelve a la app (ej: desde segundo plano en el teléfono)
-    document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') {
-        navigator.serviceWorker.getRegistration().then((reg) => {
-          if (reg) reg.update();
-        });
-      }
-    });
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') {
+          navigator.serviceWorker.getRegistration().then((reg) => {
+            if (reg) reg.update();
+          });
+        }
+      });
+    }
   }
-
-})();
+})(typeof window !== 'undefined' ? window : globalThis);

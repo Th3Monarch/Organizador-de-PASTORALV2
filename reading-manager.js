@@ -58,7 +58,7 @@ function stripPromotionalFooters(text) {
       if (l.includes('evangeliodeldia.org') || l.includes('evangelizo.org')) return false;
       if (l.includes('para recibir cada mañana') || l.includes('para recibir el evangelio')) return false;
       if (l.includes('extraído de la biblia') || l.includes('libro del pueblo de dios')) return false;
-      if (l.includes('registrarse:') || l.includes('por correo electrónico, registrarse') || l.includes('registrarse')) return false;
+      if (l.includes('registrarse:') || l.includes('por correo electrónico, registrarse') || /^registrarse\b/.test(l)) return false;
       if (l.startsWith('fuente:') || l.includes('copyright') || l.includes('todos los derechos reservados')) return false;
       return true;
     })
@@ -164,27 +164,28 @@ async function getDailyReadings({ targetDate = new Date(), force = false, curren
   let psalmText = null;
 
   try {
-    // 1. Título litúrgico
-    const rawLit = await fetchEvangelizoText(`date=${dateStr}&lang=SP&type=liturgic_t`);
-    if (rawLit) liturgicTitle = cleanHtmlToText(rawLit);
-
-    // 2. Evangelio
-    const [rawGspLt, rawGsp] = await Promise.all([
+    // Consultar lectura litúrgica, evangelio, primera lectura y salmo en paralelo (máx 8s en lugar de 24s secuenciales)
+    const [
+      rawLit,
+      rawGspLt,
+      rawGsp,
+      rawFrLt,
+      rawFr,
+      rawPsLt,
+      rawPs
+    ] = await Promise.all([
+      fetchEvangelizoText(`date=${dateStr}&lang=SP&type=liturgic_t`),
       fetchEvangelizoText(`date=${dateStr}&lang=SP&type=reading_lt&content=GSP`),
-      fetchEvangelizoText(`date=${dateStr}&lang=SP&type=reading&content=GSP`)
-    ]);
-
-    if (rawGspLt) gospelTitle = cleanHtmlToText(rawGspLt);
-    if (rawGsp) gospelText = cleanHtmlToText(rawGsp);
-
-    // 3. Primera lectura y Salmo
-    const [rawFrLt, rawFr, rawPsLt, rawPs] = await Promise.all([
+      fetchEvangelizoText(`date=${dateStr}&lang=SP&type=reading&content=GSP`),
       fetchEvangelizoText(`date=${dateStr}&lang=SP&type=reading_lt&content=FR`),
       fetchEvangelizoText(`date=${dateStr}&lang=SP&type=reading&content=FR`),
       fetchEvangelizoText(`date=${dateStr}&lang=SP&type=reading_lt&content=PS`),
       fetchEvangelizoText(`date=${dateStr}&lang=SP&type=reading&content=PS`)
     ]);
 
+    if (rawLit) liturgicTitle = cleanHtmlToText(rawLit);
+    if (rawGspLt) gospelTitle = cleanHtmlToText(rawGspLt);
+    if (rawGsp) gospelText = cleanHtmlToText(rawGsp);
     if (rawFrLt) firstReadingTitle = cleanHtmlToText(rawFrLt);
     if (rawFr) firstReadingText = cleanHtmlToText(rawFr);
     if (rawPsLt) psalmTitle = cleanHtmlToText(rawPsLt);
@@ -332,7 +333,8 @@ Estructura requerida (responde exclusivamente en formato JSON válido sin markdo
         rawContent = await cloudManager.generateDirectText({
           provider: cloudSettings.provider || 'gemini',
           apiKey: cloudSettings.apiKey,
-          model: cloudSettings.model || 'gemini-flash-latest',
+          model: cloudSettings.model || 'gemini-2.5-flash',
+          temperature: 0.7,
           prompt
         });
       } else if (typeof cloudManager.generateChatResponse === 'function') {

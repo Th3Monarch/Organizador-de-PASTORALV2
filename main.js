@@ -5,7 +5,7 @@
  * Autor: Manuel Guia
  */
 
-const { app, BrowserWindow, ipcMain, dialog, shell, Notification, Menu, MenuItem } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Notification, Menu, MenuItem, safeStorage } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const http = require('http');
@@ -40,12 +40,25 @@ function startLocalServer() {
     '.ico': 'image/x-icon'
   };
 
+  const rendererRoot = path.resolve(__dirname, 'renderer');
   return new Promise((resolve) => {
     localServer = http.createServer((req, res) => {
-      let cleanUrl = req.url.split('?')[0];
+      let cleanUrl = (req.url || '/').split('?')[0];
+      try {
+        cleanUrl = decodeURIComponent(cleanUrl);
+      } catch {
+        res.writeHead(400, { 'Content-Type': 'text/plain' });
+        res.end('Bad Request');
+        return;
+      }
       if (cleanUrl === '/' || cleanUrl === '') cleanUrl = '/index.html';
-      const safePath = path.normalize(cleanUrl).replace(/^(\.\.[\/\\])+/, '');
-      const filePath = path.join(__dirname, 'renderer', safePath);
+      const relPath = cleanUrl.replace(/^[/\\]+/, '');
+      const filePath = path.resolve(rendererRoot, relPath);
+      if (filePath !== rendererRoot && !filePath.startsWith(rendererRoot + path.sep)) {
+        res.writeHead(403, { 'Content-Type': 'text/plain' });
+        res.end('Forbidden');
+        return;
+      }
 
       fs.readFile(filePath, (err, data) => {
         if (err) {
@@ -54,10 +67,21 @@ function startLocalServer() {
           return;
         }
         const ext = path.extname(filePath).toLowerCase();
-        res.writeHead(200, {
+        const headers = {
           'Content-Type': mimeTypes[ext] || 'application/octet-stream',
-          'Access-Control-Allow-Origin': '*'
-        });
+          'X-Content-Type-Options': 'nosniff',
+          'X-Frame-Options': 'DENY',
+          'Referrer-Policy': 'strict-origin-when-cross-origin'
+        };
+        if (ext === '.html') {
+          headers['Content-Security-Policy'] = "default-src 'self' data: blob: https:; img-src 'self' data: blob: https:; style-src 'self' 'unsafe-inline' https:; font-src 'self' data: https:; script-src 'self' https://www.gstatic.com https://apis.google.com https://*.firebaseapp.com https://*.googleapis.com https://accounts.google.com https://cdnjs.cloudflare.com; worker-src 'self' blob:; frame-src 'self' https: https://*.firebaseapp.com https://accounts.google.com; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; connect-src 'self' https: wss:;";
+        }
+        const origin = req.headers.origin;
+        if (origin && /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(origin)) {
+          headers['Access-Control-Allow-Origin'] = origin;
+          headers['Vary'] = 'Origin';
+        }
+        res.writeHead(200, headers);
         res.end(data);
       });
     });
@@ -110,6 +134,12 @@ const DEFAULT_DATA = {
     backgroundStyle: 'tinted', // 'tinted' | 'neutral'
     showWelcome: true,
     notifications: true,
+    reminderDaysBefore: 3,
+    workspace: {
+      id: '',
+      name: '',
+      role: 'coordinador'
+    },
     cloud: {
       provider: 'gemini', // 'gemini' | 'openrouter'
       apiKey: '',
@@ -117,6 +147,83 @@ const DEFAULT_DATA = {
     }
   }
 };
+
+const DELETED_ID_TTL_MS = 90 * 24 * 60 * 60 * 1000;
+
+function encryptSecret(plain) {
+  if (!plain || typeof plain !== 'string') return '';
+  if (plain.startsWith('enc:')) return plain;
+  try {
+    if (safeStorage && typeof safeStorage.isEncryptionAvailable === 'function' && safeStorage.isEncryptionAvailable()) {
+      return 'enc:' + safeStorage.encryptString(plain).toString('base64');
+    }
+  } catch (err) {
+    console.warn('[main] safeStorage.encryptString fallback:', err.message);
+  }
+  return plain;
+}
+
+function decryptSecret(stored) {
+  if (!stored || typeof stored !== 'string') return '';
+  if (!stored.startsWith('enc:')) return stored;
+  try {
+    if (safeStorage && typeof safeStorage.isEncryptionAvailable === 'function' && safeStorage.isEncryptionAvailable()) {
+      return safeStorage.decryptString(Buffer.from(stored.slice(4), 'base64'));
+    }
+  } catch (err) {
+    console.warn('[main] No se pudo descifrar secreto guardado:', err.message);
+  }
+  return '';
+}
+
+function pruneDeletedIds(deletedIds, now = Date.now()) {
+  if (!deletedIds || typeof deletedIds !== 'object' || Array.isArray(deletedIds)) return {};
+  const pruned = {};
+  for (const [id, ts] of Object.entries(deletedIds)) {
+    const num = Number(ts);
+    if (Number.isFinite(num) && num > 0 && (now - num) <= DELETED_ID_TTL_MS) {
+      pruned[id] = num;
+    }
+  }
+  return pruned;
+}
+
+function cloneDeep(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+
+function formatLocalDateYMD(date = new Date()) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function normalizeYmdDate(rawDate) {
+  if (!rawDate || typeof rawDate !== 'string') return rawDate;
+  const trimmed = rawDate.trim();
+  const match = trimmed.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (!match) return trimmed;
+  return `${match[1]}-${match[2].padStart(2, '0')}-${match[3].padStart(2, '0')}`;
+}
+
+function resolveSafeChildPath(baseDir, filename) {
+  if (!filename || typeof filename !== 'string') return null;
+  const cleanName = path.basename(filename);
+  if (cleanName !== filename || !cleanName.endsWith('.json')) return null;
+  const root = path.resolve(baseDir);
+  const resolved = path.resolve(root, cleanName);
+  if (!resolved.startsWith(root + path.sep)) return null;
+  return resolved;
+}
+
+function recordDeletedId(data, id) {
+  if (!data || !id) return;
+  if (!data.deletedIds || typeof data.deletedIds !== 'object' || Array.isArray(data.deletedIds)) {
+    data.deletedIds = {};
+  }
+  data.deletedIds[id] = Date.now();
+}
 
 /**
  * Asegura la existencia de directorios necesarios.
@@ -131,17 +238,23 @@ function ensureDirectories() {
  * Migración por mezcla superficial (shallow merge sobre valores por defecto).
  */
 function shallowMerge(defaults, target) {
-  if (!target || typeof target !== 'object') return { ...defaults };
-  const merged = { ...defaults, ...target };
+  if (!target || typeof target !== 'object') return cloneDeep(defaults);
+  const base = cloneDeep(defaults);
+  const merged = { ...base, ...target };
   if (target.settings && typeof target.settings === 'object') {
-    merged.settings = { ...defaults.settings, ...target.settings };
+    merged.settings = { ...base.settings, ...target.settings };
     if (target.settings.cloud && typeof target.settings.cloud === 'object') {
-      merged.settings.cloud = { ...defaults.settings.cloud, ...target.settings.cloud };
+      merged.settings.cloud = { ...base.settings.cloud, ...target.settings.cloud };
+    }
+    if (target.settings.workspace && typeof target.settings.workspace === 'object') {
+      merged.settings.workspace = { ...base.settings.workspace, ...target.settings.workspace };
     }
   }
-  // Migración y normalización inteligente de configuración IA
+  merged.deletedIds = pruneDeletedIds(merged.deletedIds);
+  // Descifrar clave API en memoria y normalizar configuración IA
   if (merged.settings && merged.settings.cloud) {
     const c = merged.settings.cloud;
+    c.apiKey = decryptSecret(c.apiKey);
     // Si tiene clave de Gemini (AQ. o AIza) pero el proveedor no estaba en gemini, ajustarlo
     if (c.apiKey && (c.apiKey.startsWith('AQ.') || c.apiKey.startsWith('AIza'))) {
       c.provider = 'gemini';
@@ -196,17 +309,24 @@ function loadData() {
   } catch (err) {
     console.error('Error al cargar pastoral-data.json:', err);
   }
-  saveDataAtomic(DEFAULT_DATA);
-  return { ...DEFAULT_DATA };
+  const initialData = cloneDeep(DEFAULT_DATA);
+  saveDataAtomic(initialData);
+  return initialData;
 }
 
 /**
- * Guarda los datos de forma atómica (escribe a .tmp y renombra).
+ * Guarda los datos de forma atómica (escribe a .tmp y renombra),
+ * cifrando la clave API en reposo y purgando tombstones expirados (>90 días).
  */
 function saveDataAtomic(data) {
   ensureDirectories();
+  const payload = cloneDeep(data || DEFAULT_DATA);
+  payload.deletedIds = pruneDeletedIds(payload.deletedIds);
+  if (payload.settings && payload.settings.cloud && typeof payload.settings.cloud.apiKey === 'string') {
+    payload.settings.cloud.apiKey = encryptSecret(payload.settings.cloud.apiKey);
+  }
   const tmpPath = `${dataFilePath}.tmp`;
-  const jsonContent = JSON.stringify(data, null, 2);
+  const jsonContent = JSON.stringify(payload, null, 2);
   try {
     fs.writeFileSync(tmpPath, jsonContent, 'utf-8');
     fs.renameSync(tmpPath, dataFilePath);
@@ -225,7 +345,7 @@ function saveDataAtomic(data) {
  */
 function checkDailyBackup() {
   ensureDirectories();
-  const todayStr = new Date().toISOString().split('T')[0];
+  const todayStr = formatLocalDateYMD(new Date());
   const todayBackupPath = path.join(backupsDir, `pastoral-${todayStr}.json`);
 
   if (!fs.existsSync(todayBackupPath) && fs.existsSync(dataFilePath)) {
@@ -353,6 +473,13 @@ app.on('window-all-closed', () => {
   }
 });
 
+app.on('will-quit', () => {
+  if (localServer) {
+    try { localServer.close(); } catch (_) {}
+    localServer = null;
+  }
+});
+
 // ========================================================
 // IPC Handlers: Datos y Persistencia
 // ========================================================
@@ -399,10 +526,11 @@ ipcMain.handle('pastoral:backup-list', async () => {
       .map(filename => {
         const full = path.join(backupsDir, filename);
         const stat = fs.statSync(full);
+        const createdAt = (stat.birthtimeMs && stat.birthtimeMs > 0) ? stat.birthtime : stat.mtime;
         return {
           filename,
           sizeBytes: stat.size,
-          createdAt: stat.birthtime || stat.mtime
+          createdAt
         };
       })
       .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
@@ -416,7 +544,7 @@ ipcMain.handle('pastoral:backup-create', async () => {
   ensureDirectories();
   try {
     const now = new Date();
-    const datePart = now.toISOString().split('T')[0];
+    const datePart = formatLocalDateYMD(now);
     const timePart = `${now.getHours().toString().padStart(2, '0')}-${now.getMinutes().toString().padStart(2, '0')}-${now.getSeconds().toString().padStart(2, '0')}`;
     const filename = `pastoral-${datePart}_${timePart}.json`;
     const targetPath = path.join(backupsDir, filename);
@@ -435,7 +563,10 @@ ipcMain.handle('pastoral:backup-create', async () => {
 
 ipcMain.handle('pastoral:backup-restore', async (event, filename) => {
   ensureDirectories();
-  const sourcePath = path.join(backupsDir, filename);
+  const sourcePath = resolveSafeChildPath(backupsDir, filename);
+  if (!sourcePath) {
+    return { success: false, error: 'Nombre de archivo de respaldo inválido.' };
+  }
   if (!fs.existsSync(sourcePath)) {
     return { success: false, error: 'El archivo de copia de seguridad no existe.' };
   }
@@ -443,13 +574,18 @@ ipcMain.handle('pastoral:backup-restore', async (event, filename) => {
   try {
     const preRestoreDate = new Date().toISOString().replace(/[:.]/g, '-');
     const preRestorePath = path.join(backupsDir, `pastoral-pre-restore-${preRestoreDate}.json`);
+    const existingLocal = loadData();
     if (fs.existsSync(dataFilePath)) {
       fs.copyFileSync(dataFilePath, preRestorePath);
     }
 
     const content = fs.readFileSync(sourcePath, 'utf-8');
     const parsed = JSON.parse(content);
-    saveDataAtomic(shallowMerge(DEFAULT_DATA, parsed));
+    const merged = shallowMerge(DEFAULT_DATA, parsed);
+    if (!merged.settings.cloud.apiKey && existingLocal?.settings?.cloud?.apiKey) {
+      merged.settings.cloud.apiKey = existingLocal.settings.cloud.apiKey;
+    }
+    saveDataAtomic(merged);
     cleanOldBackups();
     return { success: true };
   } catch (err) {
@@ -459,7 +595,10 @@ ipcMain.handle('pastoral:backup-restore', async (event, filename) => {
 
 ipcMain.handle('pastoral:backup-delete', async (event, filename) => {
   ensureDirectories();
-  const targetPath = path.join(backupsDir, filename);
+  const targetPath = resolveSafeChildPath(backupsDir, filename);
+  if (!targetPath) {
+    return { success: false, error: 'Nombre de archivo inválido.' };
+  }
   try {
     if (fs.existsSync(targetPath)) {
       fs.unlinkSync(targetPath);
@@ -475,7 +614,7 @@ ipcMain.handle('pastoral:backup-export', async () => {
   if (!mainWindow) return { success: false };
   const { canceled, filePath } = await dialog.showSaveDialog(mainWindow, {
     title: 'Exportar respaldo de datos de Pastoral',
-    defaultPath: `respaldo-pastoral-${new Date().toISOString().split('T')[0]}.json`,
+    defaultPath: `respaldo-pastoral-${formatLocalDateYMD(new Date())}.json`,
     filters: [{ name: 'Archivos JSON', extensions: ['json'] }]
   });
 
@@ -483,7 +622,12 @@ ipcMain.handle('pastoral:backup-export', async () => {
 
   try {
     const currentData = loadData();
-    fs.writeFileSync(filePath, JSON.stringify(currentData, null, 2), 'utf-8');
+    // Redactar apiKey privada antes de exportar JSON para evitar filtración accidental al compartir
+    const safeExport = cloneDeep(currentData);
+    if (safeExport.settings && safeExport.settings.cloud) {
+      safeExport.settings.cloud.apiKey = '';
+    }
+    fs.writeFileSync(filePath, JSON.stringify(safeExport, null, 2), 'utf-8');
     return { success: true, filePath };
   } catch (err) {
     return { success: false, error: err.message };
@@ -501,9 +645,13 @@ ipcMain.handle('pastoral:backup-import', async () => {
   if (canceled || !filePaths || filePaths.length === 0) return { success: false, canceled: true };
 
   try {
+    const existingLocal = loadData();
     const content = fs.readFileSync(filePaths[0], 'utf-8');
     const parsed = JSON.parse(content);
     const merged = shallowMerge(DEFAULT_DATA, parsed);
+    if (!merged.settings.cloud.apiKey && existingLocal?.settings?.cloud?.apiKey) {
+      merged.settings.cloud.apiKey = existingLocal.settings.cloud.apiKey;
+    }
     saveDataAtomic(merged);
     return { success: true, data: merged };
   } catch (err) {
@@ -551,8 +699,9 @@ ipcMain.handle('pastoral:print-to-pdf', async (event, defaultName = 'reporte-pas
   try {
     const pdfData = await mainWindow.webContents.printToPDF({
       printBackground: true,
+      preferCSSPageSize: true,
       pageSize: 'A4',
-      margins: { top: 0.5, bottom: 0.5, left: 0.5, right: 0.5 }
+      margins: { top: 0.35, bottom: 0.35, left: 0.4, right: 0.4 }
     });
     fs.writeFileSync(filePath, pdfData);
     return { success: true, filePath };
@@ -806,8 +955,9 @@ ipcMain.handle('pastoral:parse-song-lyrics', async (event, { text, semitones = 0
 ipcMain.handle('pastoral:reset-default-songs', async () => {
   try {
     const data = loadData();
-    const customSongs = (data.songs || []).filter(s => !s.id.startsWith('song-') || parseInt(s.id.replace('song-', ''), 10) > 25);
-    data.songs = [...songData.DEFAULT_SONGS, ...customSongs];
+    const defaultIds = new Set(songData.DEFAULT_SONGS.map(s => s.id));
+    const customSongs = (data.songs || []).filter(s => s && !defaultIds.has(s.id));
+    data.songs = [...cloneDeep(songData.DEFAULT_SONGS), ...customSongs];
     saveDataAtomic(data);
     return { success: true, songs: data.songs };
   } catch (err) {
@@ -890,38 +1040,46 @@ ipcMain.handle('pastoral:ai-chat-start', async (event, { provider, apiKey, model
           mainWindow.webContents.send('pastoral:ai-stream-chunk', chunk);
         }
       },
-      onToolExecute: async (rawToolName, toolArgs) => {
+      onToolExecute: async (rawToolName, toolArgs = {}) => {
         const KNOWN_TOOLS = [
           'create_note', 'edit_note', 'delete_note',
-          'batch_create_events', 'create_event', 'edit_event', 'reschedule_event', 'cancel_event',
+          'batch_create_events', 'create_event', 'edit_event', 'delete_event',
+          'toggle_event_checklist_item', 'generate_event_announcement',
+          'reschedule_event', 'cancel_event',
           'create_task', 'edit_task', 'delete_task',
           'create_group', 'edit_group', 'delete_group',
           'create_person', 'edit_person', 'delete_person',
           'create_song', 'edit_song', 'delete_song',
           'create_liturgical_script', 'edit_liturgical_script', 'delete_liturgical_script',
-          'get_daily_gospel_and_saint'
+          'get_daily_gospel_and_saint', 'search_records', 'preview_batch_events'
         ];
-        let toolName = (rawToolName || '').trim();
-        const matched = KNOWN_TOOLS.find(t => toolName === t || toolName.startsWith(t) || toolName.includes(t));
-        if (matched) {
-          toolName = matched;
+        const cleanRaw = (rawToolName || '').trim();
+        let toolName = KNOWN_TOOLS.find(t => cleanRaw === t);
+        if (!toolName) {
+          const sortedByLen = [...KNOWN_TOOLS].sort((a, b) => b.length - a.length);
+          toolName = sortedByLen.find(t => cleanRaw.startsWith(t) || cleanRaw.includes(t)) || cleanRaw;
         }
+        if (toolName === 'reschedule_event') toolName = 'edit_event';
+        if (toolName === 'cancel_event') toolName = 'delete_event';
 
         const currentData = loadData();
         const id = 'id_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5);
 
-        // Helper para buscar elementos por ID o por coincidencia de texto
+        // Helper para buscar elementos por ID o por coincidencia de texto segura
         const findEntity = (list, targetId, searchKey, query) => {
           if (!Array.isArray(list)) return { item: null, index: -1 };
           if (targetId) {
-            const idx = list.findIndex(x => x.id === targetId);
+            const idx = list.findIndex(x => x && x.id === targetId);
             if (idx !== -1) return { item: list[idx], index: idx };
           }
           if (query && typeof query === 'string' && query.trim()) {
             const q = query.trim().toLowerCase();
-            let idx = list.findIndex(x => (x[searchKey] || '').toLowerCase() === q);
+            let idx = list.findIndex(x => (x?.[searchKey] || '').trim().toLowerCase() === q);
             if (idx !== -1) return { item: list[idx], index: idx };
-            idx = list.findIndex(x => (x[searchKey] || '').toLowerCase().includes(q) || q.includes((x[searchKey] || '').toLowerCase()));
+            idx = list.findIndex(x => {
+              const val = (x?.[searchKey] || '').trim().toLowerCase();
+              return Boolean(val) && (val.includes(q) || q.includes(val));
+            });
             if (idx !== -1) return { item: list[idx], index: idx };
           }
           return { item: null, index: -1 };
@@ -929,10 +1087,11 @@ ipcMain.handle('pastoral:ai-chat-start', async (event, { provider, apiKey, model
 
         // --- NOTAS ---
         if (toolName === 'create_note') {
+          if (!Array.isArray(currentData.notes)) currentData.notes = [];
           const newNote = {
             id,
             title: toolArgs.title || 'Nueva Nota Pastoral',
-            body: toolArgs.body || '',
+            body: toolArgs.body ?? toolArgs.content ?? '',
             tags: Array.isArray(toolArgs.tags) ? toolArgs.tags : ['IA'],
             createdAt: new Date().toISOString(),
             updatedAt: new Date().toISOString()
@@ -951,7 +1110,8 @@ ipcMain.handle('pastoral:ai-chat-start', async (event, { provider, apiKey, model
             return `No se encontró la nota "${toolArgs.search_title || toolArgs.id}". Por favor verifica el título o el ID.`;
           }
           if (toolArgs.title !== undefined) item.title = toolArgs.title;
-          if (toolArgs.body !== undefined) item.body = toolArgs.body;
+          const nextBody = toolArgs.body !== undefined ? toolArgs.body : toolArgs.content;
+          if (nextBody !== undefined) item.body = nextBody;
           if (Array.isArray(toolArgs.tags)) item.tags = toolArgs.tags;
           item.updatedAt = new Date().toISOString();
           saveDataAtomic(currentData);
@@ -962,11 +1122,12 @@ ipcMain.handle('pastoral:ai-chat-start', async (event, { provider, apiKey, model
         }
 
         if (toolName === 'delete_note') {
-          const { item, index } = findEntity(currentData.notes, toolArgs.id, 'title', toolArgs.search_title);
+          const { item, index } = findEntity(currentData.notes, toolArgs.id, 'title', toolArgs.search_title || toolArgs.title);
           if (!item) {
             return `No se encontró la nota "${toolArgs.search_title || toolArgs.id}" para eliminar.`;
           }
           const removedTitle = item.title;
+          recordDeletedId(currentData, item.id);
           currentData.notes.splice(index, 1);
           saveDataAtomic(currentData);
           if (!mainWindow?.isDestroyed()) {
@@ -981,16 +1142,31 @@ ipcMain.handle('pastoral:ai-chat-start', async (event, { provider, apiKey, model
           if (list.length === 0) {
             return 'No se recibieron eventos válidos para registrar.';
           }
+          if (!Array.isArray(currentData.events)) currentData.events = [];
+          const existingKeys = new Set(currentData.events.map(e =>
+            `${normalizeYmdDate(e?.date || '')}|${(e?.title || '').trim().toLowerCase()}|${(e?.time || '').trim()}`
+          ));
           let added = 0;
+          let skippedDuplicates = 0;
           for (let i = 0; i < list.length; i++) {
             const ev = list[i];
             if (!ev || !ev.date || !ev.title) continue;
+            const normDate = normalizeYmdDate(ev.date);
+            const normTitle = String(ev.title).trim();
+            const normTime = String(ev.time || '').trim();
+            if (!normTitle || !normDate) continue;
+            const dedupKey = `${normDate}|${normTitle.toLowerCase()}|${normTime}`;
+            if (existingKeys.has(dedupKey)) {
+              skippedDuplicates++;
+              continue;
+            }
+            existingKeys.add(dedupKey);
             const eventId = 'ev_' + Date.now() + '_' + i + '_' + Math.random().toString(36).substr(2, 4);
             const newEv = {
               id: eventId,
-              title: ev.title.trim(),
-              date: ev.date.trim(),
-              time: ev.time || '',
+              title: normTitle,
+              date: normDate,
+              time: normTime,
               location: ev.location || '',
               category: ev.category || 'Otro',
               repeat: 'none',
@@ -1007,13 +1183,18 @@ ipcMain.handle('pastoral:ai-chat-start', async (event, { provider, apiKey, model
           if (!mainWindow?.isDestroyed()) {
             mainWindow.webContents.send('pastoral:data-updated', { type: 'event', action: 'batch_created', count: added });
           }
-          return `Se registraron exitosamente ${added} eventos en el calendario pastoral.`;
+          const dupNote = skippedDuplicates > 0 ? ` (${skippedDuplicates} duplicados omitidos)` : '';
+          const partialNote = toolArgs._partialRecovered
+            ? ' Nota: el JSON original se cortó por longitud, pero se rescataron estos eventos completos; si quedaron fechas pendientes, envíalas en un lote adicional más pequeño.'
+            : '';
+          return `Se registraron exitosamente ${added} eventos en el calendario pastoral${dupNote}.${partialNote}`;
         }
 
         if (toolName === 'create_event') {
           if (!toolArgs.date) {
             throw new Error('La fecha del evento es obligatoria.');
           }
+          if (!Array.isArray(currentData.events)) currentData.events = [];
           let checklist = [];
           if (Array.isArray(toolArgs.checklist)) {
             checklist = toolArgs.checklist.map((item, idx) => {
@@ -1026,12 +1207,12 @@ ipcMain.handle('pastoral:ai-chat-start', async (event, { provider, apiKey, model
           const newEvent = {
             id,
             title: toolArgs.title || 'Nuevo Evento',
-            date: toolArgs.date,
+            date: normalizeYmdDate(toolArgs.date),
             time: toolArgs.time || '',
             location: toolArgs.location || '',
             category: toolArgs.category || 'Otro',
             repeat: toolArgs.repeat || 'none',
-            repeatUntil: toolArgs.repeatUntil || '',
+            repeatUntil: normalizeYmdDate(toolArgs.repeatUntil || ''),
             description: toolArgs.description || '',
             attendees: toolArgs.attendees || '',
             scriptId: toolArgs.scriptId || null,
@@ -1051,13 +1232,13 @@ ipcMain.handle('pastoral:ai-chat-start', async (event, { provider, apiKey, model
             return `No se encontró el evento "${toolArgs.search_title || toolArgs.id}". Verifica el título o la fecha.`;
           }
           if (toolArgs.title !== undefined) item.title = toolArgs.title;
-          if (toolArgs.date !== undefined) item.date = toolArgs.date;
+          if (toolArgs.date !== undefined) item.date = normalizeYmdDate(toolArgs.date);
           if (toolArgs.time !== undefined) item.time = toolArgs.time;
           if (toolArgs.location !== undefined) item.location = toolArgs.location;
           if (toolArgs.category !== undefined) item.category = toolArgs.category;
           if (toolArgs.description !== undefined) item.description = toolArgs.description;
           if (toolArgs.repeat !== undefined) item.repeat = toolArgs.repeat;
-          if (toolArgs.repeatUntil !== undefined) item.repeatUntil = toolArgs.repeatUntil;
+          if (toolArgs.repeatUntil !== undefined) item.repeatUntil = normalizeYmdDate(toolArgs.repeatUntil);
           if (toolArgs.attendees !== undefined) item.attendees = toolArgs.attendees;
           if (toolArgs.scriptId !== undefined) item.scriptId = toolArgs.scriptId || null;
           if (Array.isArray(toolArgs.checklist)) {
@@ -1081,14 +1262,18 @@ ipcMain.handle('pastoral:ai-chat-start', async (event, { provider, apiKey, model
           }
           if (!Array.isArray(item.checklist)) item.checklist = [];
           const query = (toolArgs.task_text || '').toLowerCase().trim();
-          let taskItem = item.checklist.find(c => c.text.toLowerCase().includes(query) || query.includes(c.text.toLowerCase()));
-          if (!taskItem && query) {
+          if (!query) {
+            return 'No se especificó la tarea del checklist para actualizar.';
+          }
+          let taskItem = item.checklist.find(c => {
+            const txt = (c.text || '').toLowerCase().trim();
+            return Boolean(txt) && (txt.includes(query) || query.includes(txt));
+          });
+          if (!taskItem) {
             taskItem = { id: 'chk_' + Date.now(), text: toolArgs.task_text.trim(), done: Boolean(toolArgs.done) };
             item.checklist.push(taskItem);
-          } else if (taskItem) {
-            taskItem.done = Boolean(toolArgs.done);
           } else {
-            return `No se especificó la tarea del checklist para actualizar.`;
+            taskItem.done = Boolean(toolArgs.done);
           }
           saveDataAtomic(currentData);
           if (!mainWindow?.isDestroyed()) {
@@ -1102,12 +1287,12 @@ ipcMain.handle('pastoral:ai-chat-start', async (event, { provider, apiKey, model
           const target = toolArgs.target || 'apoderados';
           const schoolName = currentData.settings?.schoolName || 'Colegio Católico';
           const pastorName = currentData.settings?.pastorName || 'Equipo Pastoral';
-          
+
           const evTitle = item ? item.title : (toolArgs.search_event || 'Encuentro Pastoral');
           const evDate = item ? item.date : '';
           const evTime = item ? item.time : '';
-          const evLoc = item ? item.location : 'Colegio';
-          const evCat = item ? item.category : 'Celebración';
+          const evLoc = item ? (item.location || 'Colegio') : 'Colegio';
+          const evCat = item ? (item.category || 'Celebración') : 'Celebración';
           const evDesc = item ? item.description : '';
           const evAtt = item ? item.attendees : '';
 
@@ -1127,11 +1312,12 @@ ipcMain.handle('pastoral:ai-chat-start', async (event, { provider, apiKey, model
         }
 
         if (toolName === 'delete_event') {
-          const { item, index } = findEntity(currentData.events, toolArgs.id, 'title', toolArgs.search_title);
+          const { item, index } = findEntity(currentData.events, toolArgs.id, 'title', toolArgs.search_title || toolArgs.title);
           if (!item) {
             return `No se encontró el evento "${toolArgs.search_title || toolArgs.id}" para eliminar.`;
           }
           const removedTitle = item.title;
+          recordDeletedId(currentData, item.id);
           currentData.events.splice(index, 1);
           saveDataAtomic(currentData);
           if (!mainWindow?.isDestroyed()) {
@@ -1142,10 +1328,11 @@ ipcMain.handle('pastoral:ai-chat-start', async (event, { provider, apiKey, model
 
         // --- TAREAS ---
         if (toolName === 'create_task') {
+          if (!Array.isArray(currentData.tasks)) currentData.tasks = [];
           const newTask = {
             id,
             title: toolArgs.title || 'Nueva Tarea',
-            due: toolArgs.due || '',
+            due: normalizeYmdDate(toolArgs.due ?? toolArgs.dueDate ?? ''),
             priority: toolArgs.priority || 'media',
             notes: toolArgs.notes || '',
             done: false,
@@ -1165,7 +1352,8 @@ ipcMain.handle('pastoral:ai-chat-start', async (event, { provider, apiKey, model
             return `No se encontró la tarea "${toolArgs.search_title || toolArgs.id}". Verifica el nombre en tu lista.`;
           }
           if (toolArgs.title !== undefined) item.title = toolArgs.title;
-          if (toolArgs.due !== undefined) item.due = toolArgs.due;
+          const nextDue = toolArgs.due !== undefined ? toolArgs.due : toolArgs.dueDate;
+          if (nextDue !== undefined) item.due = normalizeYmdDate(nextDue);
           if (toolArgs.priority !== undefined) item.priority = toolArgs.priority;
           if (toolArgs.notes !== undefined) item.notes = toolArgs.notes;
           if (toolArgs.done !== undefined) item.done = Boolean(toolArgs.done);
@@ -1178,11 +1366,12 @@ ipcMain.handle('pastoral:ai-chat-start', async (event, { provider, apiKey, model
         }
 
         if (toolName === 'delete_task') {
-          const { item, index } = findEntity(currentData.tasks, toolArgs.id, 'title', toolArgs.search_title);
+          const { item, index } = findEntity(currentData.tasks, toolArgs.id, 'title', toolArgs.search_title || toolArgs.title);
           if (!item) {
             return `No se encontró la tarea "${toolArgs.search_title || toolArgs.id}" para eliminar.`;
           }
           const removedTitle = item.title;
+          recordDeletedId(currentData, item.id);
           currentData.tasks.splice(index, 1);
           saveDataAtomic(currentData);
           if (!mainWindow?.isDestroyed()) {
@@ -1193,6 +1382,7 @@ ipcMain.handle('pastoral:ai-chat-start', async (event, { provider, apiKey, model
 
         // --- GRUPOS ---
         if (toolName === 'create_group') {
+          if (!Array.isArray(currentData.groups)) currentData.groups = [];
           const newGroup = {
             id,
             name: toolArgs.name || 'Nuevo Grupo',
@@ -1225,11 +1415,12 @@ ipcMain.handle('pastoral:ai-chat-start', async (event, { provider, apiKey, model
         }
 
         if (toolName === 'delete_group') {
-          const { item, index } = findEntity(currentData.groups, toolArgs.id, 'name', toolArgs.search_name);
+          const { item, index } = findEntity(currentData.groups, toolArgs.id, 'name', toolArgs.search_name || toolArgs.name);
           if (!item) {
             return `No se encontró el grupo "${toolArgs.search_name || toolArgs.id}" para eliminar.`;
           }
           const removedName = item.name;
+          recordDeletedId(currentData, item.id);
           currentData.groups.splice(index, 1);
           saveDataAtomic(currentData);
           if (!mainWindow?.isDestroyed()) {
@@ -1240,6 +1431,7 @@ ipcMain.handle('pastoral:ai-chat-start', async (event, { provider, apiKey, model
 
         // --- PERSONAS ---
         if (toolName === 'create_person') {
+          if (!Array.isArray(currentData.persons)) currentData.persons = [];
           const newPerson = {
             id,
             name: toolArgs.name || 'Nueva Persona',
@@ -1274,11 +1466,12 @@ ipcMain.handle('pastoral:ai-chat-start', async (event, { provider, apiKey, model
         }
 
         if (toolName === 'delete_person') {
-          const { item, index } = findEntity(currentData.persons, toolArgs.id, 'name', toolArgs.search_name);
+          const { item, index } = findEntity(currentData.persons, toolArgs.id, 'name', toolArgs.search_name || toolArgs.name);
           if (!item) {
             return `No se encontró a la persona "${toolArgs.search_name || toolArgs.id}" para eliminar.`;
           }
           const removedName = item.name;
+          recordDeletedId(currentData, item.id);
           currentData.persons.splice(index, 1);
           saveDataAtomic(currentData);
           if (!mainWindow?.isDestroyed()) {
@@ -1296,7 +1489,7 @@ ipcMain.handle('pastoral:ai-chat-start', async (event, { provider, apiKey, model
             category: toolArgs.category || 'Entrada',
             key: toolArgs.key || 'C',
             tempo: toolArgs.tempo || '',
-            lyricsWithChords: toolArgs.lyrics || ''
+            lyricsWithChords: toolArgs.lyrics ?? toolArgs.lyricsWithChords ?? ''
           };
           if (!Array.isArray(currentData.songs)) currentData.songs = [];
           currentData.songs.unshift(newSong);
@@ -1317,7 +1510,8 @@ ipcMain.handle('pastoral:ai-chat-start', async (event, { provider, apiKey, model
           if (toolArgs.category !== undefined) item.category = toolArgs.category;
           if (toolArgs.key !== undefined) item.key = toolArgs.key;
           if (toolArgs.tempo !== undefined) item.tempo = toolArgs.tempo;
-          if (toolArgs.lyrics !== undefined) item.lyricsWithChords = toolArgs.lyrics;
+          const nextLyrics = toolArgs.lyrics !== undefined ? toolArgs.lyrics : toolArgs.lyricsWithChords;
+          if (nextLyrics !== undefined) item.lyricsWithChords = nextLyrics;
           saveDataAtomic(currentData);
           if (!mainWindow?.isDestroyed()) {
             mainWindow.webContents.send('pastoral:data-updated', { type: 'song', action: 'updated', item });
@@ -1326,11 +1520,12 @@ ipcMain.handle('pastoral:ai-chat-start', async (event, { provider, apiKey, model
         }
 
         if (toolName === 'delete_song') {
-          const { item, index } = findEntity(currentData.songs, toolArgs.id, 'title', toolArgs.search_title);
+          const { item, index } = findEntity(currentData.songs, toolArgs.id, 'title', toolArgs.search_title || toolArgs.title);
           if (!item) {
             return `No se encontró el canto "${toolArgs.search_title || toolArgs.id}" para eliminar.`;
           }
           const removedTitle = item.title;
+          recordDeletedId(currentData, item.id);
           currentData.songs.splice(index, 1);
           saveDataAtomic(currentData);
           if (!mainWindow?.isDestroyed()) {
@@ -1345,7 +1540,7 @@ ipcMain.handle('pastoral:ai-chat-start', async (event, { provider, apiKey, model
             id,
             title: toolArgs.title || 'Nueva Celebración',
             type: toolArgs.type || 'Misa Escolar',
-            date: toolArgs.date || '',
+            date: normalizeYmdDate(toolArgs.date || ''),
             course: toolArgs.course || '',
             celebrant: toolArgs.celebrant || '',
             theme: toolArgs.theme || '',
@@ -1397,7 +1592,7 @@ ipcMain.handle('pastoral:ai-chat-start', async (event, { provider, apiKey, model
 
           if (toolArgs.title !== undefined) item.title = toolArgs.title;
           if (toolArgs.type !== undefined) item.type = toolArgs.type;
-          if (toolArgs.date !== undefined) item.date = toolArgs.date;
+          if (toolArgs.date !== undefined) item.date = normalizeYmdDate(toolArgs.date);
           if (toolArgs.course !== undefined) item.course = toolArgs.course;
           if (toolArgs.celebrant !== undefined) item.celebrant = toolArgs.celebrant;
           if (toolArgs.theme !== undefined) item.theme = toolArgs.theme;
@@ -1423,11 +1618,12 @@ ipcMain.handle('pastoral:ai-chat-start', async (event, { provider, apiKey, model
         }
 
         if (toolName === 'delete_liturgical_script') {
-          const { item, index } = findEntity(currentData.liturgicalScripts, toolArgs.id, 'title', toolArgs.search_title);
+          const { item, index } = findEntity(currentData.liturgicalScripts, toolArgs.id, 'title', toolArgs.search_title || toolArgs.title);
           if (!item) {
             return `No se encontró el guión litúrgico "${toolArgs.search_title || toolArgs.id}" para eliminar.`;
           }
           const removedTitle = item.title;
+          recordDeletedId(currentData, item.id);
           currentData.liturgicalScripts.splice(index, 1);
           saveDataAtomic(currentData);
           if (!mainWindow?.isDestroyed()) {
@@ -1464,6 +1660,89 @@ ipcMain.handle('pastoral:ai-chat-start', async (event, { provider, apiKey, model
           }
 
           return result || 'Lecturas y santoral no disponibles en este momento.';
+        }
+
+        if (toolName === 'search_records') {
+          const mod = toolArgs.module || 'all';
+          const q = String(toolArgs.query || '').trim().toLowerCase();
+          const dateFrom = normalizeYmdDate(toolArgs.dateFrom || '');
+          const dateTo = normalizeYmdDate(toolArgs.dateTo || '');
+          const limit = Math.min(50, Math.max(1, parseInt(toolArgs.limit, 10) || 25));
+
+          const targetMods = mod === 'all'
+            ? ['events', 'notes', 'tasks', 'groups', 'persons', 'songs', 'liturgicalScripts']
+            : [mod];
+
+          const matches = [];
+          for (const m of targetMods) {
+            const arr = Array.isArray(currentData[m]) ? currentData[m] : [];
+            for (const rec of arr) {
+              if (!rec) continue;
+              const recDate = normalizeYmdDate(rec.date || rec.due || '');
+              if (dateFrom && (!recDate || recDate < dateFrom)) continue;
+              if (dateTo && (!recDate || recDate > dateTo)) continue;
+              if (q) {
+                const hay = JSON.stringify(rec).toLowerCase();
+                if (!hay.includes(q)) continue;
+              }
+              matches.push({
+                module: m,
+                id: rec.id,
+                title: rec.title || rec.name || 'Sin título',
+                date: recDate || undefined,
+                category: rec.category || rec.type || rec.role || undefined,
+                sacraments: Array.isArray(rec.sacraments) ? rec.sacraments : undefined
+              });
+              if (matches.length >= limit) break;
+            }
+            if (matches.length >= limit) break;
+          }
+
+          if (matches.length === 0) {
+            return `No se encontraron registros que coincidan con "${toolArgs.query || mod}".`;
+          }
+          return `Resultados encontrados (${matches.length}, límite ${limit}):\n` + JSON.stringify(matches, null, 2);
+        }
+
+        if (toolName === 'preview_batch_events') {
+          const list = Array.isArray(toolArgs.events) ? toolArgs.events : [];
+          if (list.length === 0) {
+            return 'No se recibieron eventos para mostrar en la vista previa.';
+          }
+          const existingKeys = new Set((currentData.events || []).map(e =>
+            `${normalizeYmdDate(e?.date || '')}|${(e?.title || '').trim().toLowerCase()}|${(e?.time || '').trim()}`
+          ));
+          const previewEvents = list
+            .filter(ev => ev && ev.title && ev.date)
+            .map((ev, idx) => {
+              const date = normalizeYmdDate(ev.date);
+              const title = String(ev.title).trim();
+              const time = String(ev.time || '').trim();
+              const dedupKey = `${date}|${title.toLowerCase()}|${time}`;
+              return {
+                tempId: `prev_${Date.now()}_${idx}`,
+                title,
+                date,
+                time,
+                location: ev.location || '',
+                category: ev.category || 'Otro',
+                description: ev.description || '',
+                duplicate: existingKeys.has(dedupKey)
+              };
+            });
+
+          const dupCount = previewEvents.filter(e => e.duplicate).length;
+          const previewPayload = {
+            type: 'event',
+            action: 'batch_preview',
+            previewId: 'preview_' + Date.now(),
+            sourceLabel: toolArgs.sourceLabel || 'Cronograma detectado por IA',
+            events: previewEvents
+          };
+          if (!mainWindow?.isDestroyed()) {
+            mainWindow.webContents.send('pastoral:data-updated', previewPayload);
+          }
+          return `Vista previa interactiva abierta con ${previewEvents.length} evento(s) (${dupCount} duplicado(s) detectados). El usuario podrá editar fechas/títulos y confirmar el guardado desde la tabla.`;
         }
 
         console.warn(`[AI Tools] Herramienta desconocida solicitada: "${rawToolName}" -> "${toolName}"`);

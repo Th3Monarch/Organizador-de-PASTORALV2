@@ -4991,15 +4991,48 @@ body.theme-dark .pill-vibrant {
   transform: scale(1.05);
 }
 
+@page {
+  size: A4;
+  margin: 12mm 14mm;
+}
+
 @media print {
-  body {
-    background: #ffffff !important;
-    color: #000000 !important;
-    overflow: visible !important;
-    height: auto !important;
+  html,
+  body,
+  body.theme-dark,
+  #print-area {
+    --bg-app: #ffffff;
+    --bg-surface: #ffffff;
+    --bg-surface-hover: #f8fafc;
+    --bg-elevated: #f8fafc;
+    --text-primary: #0f172a;
+    --text-secondary: #334155;
+    --text-muted: #64748b;
+    --border-color: #cbd5e1;
+    --border-subtle: #e2e8f0;
   }
 
+  html,
+  body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    overflow: visible !important;
+    height: auto !important;
+    width: auto !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  .app-layout,
   .sidebar,
+  .sidebar-backdrop,
+  .mobile-top-bar,
+  .ios-mobile-bottom-nav,
+  .cal-detail-drawer,
+  .cal-drawer-backdrop,
+  .projector-overlay,
   .view-header-actions,
   .calendar-controls-bar,
   .filters-row,
@@ -5007,23 +5040,480 @@ body.theme-dark .pill-vibrant {
   .chat-quick-suggestions,
   .ai-guide-banner,
   .modal-backdrop,
-  .toast-container {
+  .toast-container,
+  .code-copy-btn {
     display: none !important;
   }
 
-  .main-content {
-    overflow: visible !important;
-    height: auto !important;
-  }
-
-  .view-panel {
+  #print-area,
+  #print-area.print-only {
     display: block !important;
-    padding: 0 !important;
+    position: static !important;
+    width: 100% !important;
     max-width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
   }
 
-  .print-only {
-    display: block !important;
+  .print-doc {
+    width: 100%;
+    max-width: 100%;
+    margin: 0;
+    padding: 0;
+    color: #0f172a;
+    font-size: 10.5pt;
+    line-height: 1.55;
+    box-sizing: border-box;
+  }
+
+  .print-doc *,
+  .print-doc *::before,
+  .print-doc *::after {
+    box-sizing: border-box;
+  }
+
+  .print-doc--serif {
+    font-family: Georgia, 'Times New Roman', serif;
+    line-height: 1.65;
+  }
+
+  .print-doc--sans {
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+  }
+
+  .print-doc-header {
+    border-bottom: 2px solid #d97706;
+    padding-bottom: 9pt;
+    margin-bottom: 13pt;
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+
+  .print-doc-header--center {
+    text-align: center;
+  }
+
+  .print-doc-header--crimson {
+    border-bottom-color: #991b1b;
+  }
+
+  .print-doc-kicker {
+    font-size: 8.5pt;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: #b45309;
+    margin-bottom: 3pt;
+  }
+
+  .print-doc-kicker--crimson {
+    color: #991b1b;
+  }
+
+  .print-doc-title {
+    margin: 2pt 0 4pt 0;
+    font-size: 18pt;
+    line-height: 1.2;
+    color: #0f172a;
+  }
+
+  .print-doc-subtitle,
+  .print-doc-meta {
+    margin: 2pt 0 0 0;
+    font-size: 9.5pt;
+    color: #475569;
+  }
+
+  .print-doc-footer {
+    margin-top: 18pt;
+    padding-top: 8pt;
+    border-top: 1px solid #cbd5e1;
+    text-align: center;
+    font-size: 8pt;
+    color: #64748b;
+  }
+
+  .print-callout {
+    padding: 9pt 12pt;
+    margin: 10pt 0;
+    border-radius: 4pt;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .print-callout--blue {
+    background: #f8fafc !important;
+    border-left: 3pt solid #2563eb;
+    font-style: italic;
+  }
+
+  .print-callout--amber {
+    background: #fffbeb !important;
+    border: 1px solid #fde68a;
+  }
+
+  .print-prayer-sign {
+    text-align: center;
+    font-weight: 700;
+    font-style: italic;
+    color: #92400e;
+    margin: 8pt 0 12pt 0;
+  }
+
+  .print-prayer-closing {
+    text-align: center;
+    font-weight: 700;
+    color: #0f172a;
+    margin-top: 16pt;
+  }
+
+  .print-paragraph {
+    margin: 0 0 8pt 0;
+  }
+
+  .print-section-subtitle {
+    margin: 0 0 6pt 0;
+    color: #b45309;
+    font-size: 10.5pt;
+  }
+
+  .print-section-heading {
+    margin: 14pt 0 6pt 0;
+    font-size: 12pt;
+    color: #1d4ed8;
+    border-bottom: 1px solid #e2e8f0;
+    padding-bottom: 3pt;
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+
+  .print-liturgy-heading {
+    margin: 14pt 0 6pt 0;
+    font-size: 11.5pt;
+    color: #991b1b;
+    border-bottom: 1px solid #e2e8f0;
+    padding-bottom: 3pt;
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+
+  .print-script-theme {
+    margin: 6pt 0 0 0;
+    font-weight: 700;
+    color: #991b1b;
+    font-size: 11pt;
+  }
+
+  .print-script-label {
+    color: #991b1b;
+  }
+
+  .print-script-row {
+    margin: 0 0 8pt 0;
+  }
+
+  .print-list {
+    margin: 4pt 0 10pt 0;
+    padding-left: 16pt;
+  }
+
+  .print-list li {
+    margin-bottom: 4pt;
+  }
+
+  .print-table,
+  #print-area .chat-table,
+  #print-area table {
+    width: 100%;
+    max-width: 100%;
+    border-collapse: collapse;
+    table-layout: fixed;
+    font-size: 9pt;
+    margin: 8pt 0 14pt 0;
+  }
+
+  .print-table thead,
+  #print-area table thead {
+    display: table-header-group;
+  }
+
+  .print-table tr,
+  #print-area table tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .print-table th,
+  .print-table td,
+  #print-area .chat-table th,
+  #print-area .chat-table td {
+    border: 1px solid #cbd5e1;
+    padding: 5pt 6pt;
+    text-align: left;
+    vertical-align: top;
+    white-space: normal !important;
+    min-width: 0 !important;
+    max-width: none !important;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    color: #0f172a !important;
+  }
+
+  .print-table th,
+  #print-area .chat-table th {
+    background: #f1f5f9 !important;
+    font-weight: 700;
+  }
+
+  .print-cell-strong {
+    font-weight: 700;
+    color: #0f172a;
+  }
+
+  .print-cell-sub {
+    font-size: 8pt;
+    color: #475569;
+    margin-top: 2pt;
+  }
+
+  .print-empty {
+    color: #64748b;
+    font-style: italic;
+    text-align: center;
+  }
+
+  .print-note-card {
+    margin-bottom: 14pt;
+    border: 1px solid #cbd5e1;
+    border-radius: 4pt;
+    padding: 10pt 12pt;
+    background: #ffffff;
+  }
+
+  .print-note-card-header {
+    break-after: avoid;
+    page-break-after: avoid;
+    margin-bottom: 6pt;
+    border-bottom: 1px solid #e2e8f0;
+    padding-bottom: 4pt;
+  }
+
+  .print-note-card-title {
+    margin: 0 0 3pt 0;
+    font-size: 12.5pt;
+    color: #0f172a;
+  }
+
+  .print-note-card-meta {
+    font-size: 8.5pt;
+    color: #64748b;
+  }
+
+  .print-note-tags {
+    color: #b45309;
+    font-weight: 600;
+  }
+
+  #print-area .markdown-body {
+    color: #0f172a !important;
+    font-size: 10pt;
+    line-height: 1.55;
+    max-width: 100%;
+    overflow: visible;
+  }
+
+  #print-area .markdown-body h1,
+  #print-area .markdown-body h2,
+  #print-area .markdown-body h3,
+  #print-area .markdown-body h4 {
+    color: #0f172a !important;
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+
+  #print-area .markdown-body a {
+    color: #1d4ed8 !important;
+    text-decoration: underline;
+    word-break: break-all;
+  }
+
+  #print-area .markdown-body blockquote {
+    background: #f8fafc !important;
+    border-left: 3pt solid #94a3b8 !important;
+    color: #334155 !important;
+    padding: 6pt 10pt;
+    margin: 8pt 0;
+  }
+
+  #print-area .code-block-wrapper {
+    background: #f8fafc !important;
+    border: 1px solid #cbd5e1 !important;
+    border-radius: 4pt;
+    margin: 8pt 0;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  #print-area .code-block-header {
+    background: #e2e8f0 !important;
+    color: #334155 !important;
+    border-bottom: 1px solid #cbd5e1 !important;
+    padding: 3pt 8pt;
+    font-size: 8pt;
+  }
+
+  #print-area .code-block-wrapper pre {
+    white-space: pre-wrap !important;
+    word-break: break-word;
+    overflow: visible !important;
+    color: #0f172a !important;
+    background: transparent !important;
+    padding: 8pt !important;
+    margin: 0;
+    font-size: 8.5pt;
+  }
+
+  #print-area .inline-code,
+  #print-area code {
+    background: #f1f5f9 !important;
+    color: #0f172a !important;
+  }
+
+  #print-area .chat-md-image {
+    max-width: 100% !important;
+    height: auto !important;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  #print-area .ai-thought-details {
+    background: #f8fafc !important;
+    border: 1px solid #cbd5e1 !important;
+    color: #334155 !important;
+  }
+
+  #print-area .md-table-scroll {
+    overflow: visible !important;
+    width: 100%;
+  }
+
+  .print-song-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    gap: 12pt;
+  }
+
+  .print-song-badge {
+    display: inline-block;
+    font-size: 8.5pt;
+    padding: 3pt 8pt;
+    border: 1px solid #b45309;
+    border-radius: 4pt;
+    font-weight: 700;
+    color: #b45309;
+    white-space: nowrap;
+  }
+
+  .print-song-section {
+    margin-bottom: 12pt;
+    padding-left: 4pt;
+  }
+
+  .print-song-section.is-chorus {
+    border-left: 3pt solid #b45309;
+    padding: 4pt 0 4pt 10pt;
+    background: #fffbeb !important;
+  }
+
+  .print-song-section-label {
+    font-size: 8.5pt;
+    font-weight: 700;
+    color: #b45309;
+    text-transform: uppercase;
+    margin: 4pt 0 3pt 0;
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+
+  .print-song-spacer {
+    height: 7pt;
+  }
+
+  .print-song-chord-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    margin-bottom: 2pt;
+    line-height: 1;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .print-song-token {
+    display: inline-flex;
+    flex-direction: column;
+    vertical-align: bottom;
+    min-width: max-content;
+  }
+
+  .print-song-chord {
+    font-family: 'Consolas', monospace;
+    font-weight: 700;
+    font-size: 8.5pt;
+    color: #b45309;
+    line-height: 1.2;
+    min-height: 1.2em;
+    white-space: pre;
+  }
+
+  .print-song-lyric {
+    font-size: 10.5pt;
+    line-height: 1.38;
+    color: #111111;
+    white-space: pre;
+  }
+
+  .print-song-clean-line {
+    font-size: 10.5pt;
+    line-height: 1.5;
+    color: #111111;
+    margin-bottom: 2pt;
+  }
+
+  .print-song-clean-line.is-chorus {
+    font-weight: 600;
+  }
+
+  .print-song-pre {
+    font-family: inherit;
+    font-size: 10pt;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    margin: 0;
+  }
+
+  .print-repertoire-item {
+    margin-bottom: 16pt;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .print-repertoire-banner {
+    background: #f1f5f9 !important;
+    padding: 5pt 10pt;
+    font-weight: 700;
+    border-left: 3.5pt solid #b45309;
+    margin-bottom: 6pt;
+    color: #0f172a;
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+
+  .print-repertoire-lyrics {
+    padding-left: 10pt;
   }
 }
 
@@ -5246,4 +5736,685 @@ body.theme-dark .pill-vibrant {
   background: rgba(239, 68, 68, 0.15);
   color: #ef4444;
   border: 1px solid rgba(239, 68, 68, 0.3);
+}
+
+.cal-drawer-backdrop {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
+  z-index: 1040;
+}
+
+/* ========================================================
+   v2.6.0 MODULOS NUEVOS: UNDO, PROYECTOR/ATRIL, LIBRO CELEBRANTE,
+   VISTA PREVIA CRONOGRAMA, RECORDATORIOS, SACRAMENTOS Y WORKSPACES
+   ======================================================== */
+
+.toast-undo {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  border-left: 4px solid var(--primary);
+  border: 1px solid var(--border-color);
+  box-shadow: var(--shadow-lg);
+}
+
+.toast-undo-btn {
+  background: var(--primary);
+  color: var(--primary-text, #fff);
+  border: none;
+  border-radius: var(--radius-sm);
+  padding: 5px 11px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.toast-undo-btn:hover {
+  opacity: 0.92;
+}
+
+.dash-prep-card {
+  background: var(--bg-surface);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  border-left: 4px solid var(--accent, #f59e0b);
+  border-radius: var(--radius-lg);
+  padding: 14px 18px;
+  margin-bottom: 18px;
+}
+
+.dash-prep-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.dash-prep-header h3 {
+  margin: 0;
+  font-size: 0.96rem;
+  color: var(--text-primary);
+}
+
+.dash-prep-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+  gap: 10px;
+}
+
+.dash-prep-item {
+  background: var(--bg-surface-alt);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.dash-prep-item-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.dash-prep-badge {
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(245, 158, 11, 0.16);
+  color: var(--primary);
+  white-space: nowrap;
+}
+
+.sacraments-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 8px;
+}
+
+.sacrament-badge {
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--primary-light);
+  color: var(--primary);
+  border: 1px solid var(--border-color);
+}
+
+.sacrament-checkboxes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+  padding: 8px 10px;
+  background: var(--bg-surface-alt);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+}
+
+.sacrament-chk-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.84rem;
+  cursor: pointer;
+}
+
+.chat-msg-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.chat-save-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-color);
+  background: var(--bg-surface-alt);
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.chat-save-action-btn:hover {
+  background: var(--primary-light);
+  color: var(--primary);
+  border-color: var(--primary);
+}
+
+/* Proyector y Atril Misa */
+.projector-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 3000;
+  display: flex;
+  flex-direction: column;
+  background: #070b14;
+  color: #f8fafc;
+}
+
+.projector-overlay.mode-atril {
+  background: #0f172a;
+}
+
+.projector-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 12px 20px;
+  background: rgba(15, 23, 42, 0.94);
+  border-bottom: 1px solid rgba(148, 163, 184, 0.2);
+}
+
+.projector-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.projector-mode-badge {
+  font-size: 0.7rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(245, 158, 11, 0.22);
+  color: #fbbf24;
+  border: 1px solid rgba(251, 191, 36, 0.45);
+}
+
+.projector-song-meta strong {
+  display: block;
+  font-size: 1.05rem;
+}
+
+.projector-song-meta small {
+  color: #94a3b8;
+  font-size: 0.8rem;
+}
+
+.projector-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.projector-btn-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: rgba(255, 255, 255, 0.06);
+  padding: 3px;
+  border-radius: 8px;
+}
+
+.proj-btn, .proj-select {
+  background: transparent;
+  color: #e2e8f0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  padding: 5px 10px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.proj-select {
+  background: #1e293b;
+}
+
+.proj-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.proj-btn.active {
+  background: #f59e0b;
+  color: #0f172a;
+}
+
+.proj-btn-close {
+  background: rgba(239, 68, 68, 0.2);
+  color: #fca5a5;
+  border-color: rgba(239, 68, 68, 0.35);
+}
+
+.proj-key-pill {
+  font-weight: 700;
+  color: #fbbf24;
+  padding: 0 6px;
+  font-size: 0.85rem;
+}
+
+.projector-setlist-bar {
+  display: flex;
+  gap: 8px;
+  padding: 8px 20px;
+  overflow-x: auto;
+  background: rgba(15, 23, 42, 0.7);
+  border-bottom: 1px solid rgba(148, 163, 184, 0.15);
+}
+
+.proj-setlist-pill {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: 6px 12px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  color: #cbd5e1;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.proj-setlist-pill.active {
+  background: rgba(245, 158, 11, 0.2);
+  border-color: #fbbf24;
+  color: #fff;
+}
+
+.proj-setlist-pill small {
+  font-size: 0.68rem;
+  text-transform: uppercase;
+  color: #fbbf24;
+}
+
+.projector-stage {
+  flex: 1;
+  overflow-y: auto;
+  padding: 40px 28px 90px;
+  display: flex;
+  justify-content: center;
+}
+
+.projector-lyrics-canvas {
+  width: 100%;
+  max-width: 960px;
+  line-height: 1.65;
+  text-align: center;
+}
+
+.mode-atril .projector-lyrics-canvas {
+  text-align: left;
+  line-height: 2.05;
+}
+
+.proj-section-label {
+  display: inline-block;
+  margin: 22px 0 10px;
+  padding: 3px 12px;
+  font-size: 0.72em;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  border-radius: 999px;
+  background: rgba(245, 158, 11, 0.18);
+  color: #fbbf24;
+}
+
+.proj-spacer {
+  height: 14px;
+}
+
+.proj-lyric-line {
+  margin-bottom: 6px;
+}
+
+.proj-chord-badge {
+  display: inline-block;
+  margin: 0 3px;
+  padding: 1px 6px;
+  font-size: 0.78em;
+  font-weight: 800;
+  border-radius: 5px;
+  background: rgba(251, 191, 36, 0.22);
+  color: #fde68a;
+  border: 1px solid rgba(251, 191, 36, 0.4);
+  vertical-align: middle;
+}
+
+.projector-bottombar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 20px;
+  background: rgba(15, 23, 42, 0.94);
+  border-top: 1px solid rgba(148, 163, 184, 0.2);
+}
+
+.projector-hint {
+  font-size: 0.76rem;
+  color: #94a3b8;
+}
+
+.projector-nav-btns {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* Batch Cronograma Modal */
+.batch-preview-window {
+  width: min(96vw, 1080px);
+}
+
+.batch-quick-paste-box {
+  background: var(--bg-surface-alt);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  padding: 10px 12px;
+  margin-bottom: 12px;
+}
+
+.batch-quick-paste-box label {
+  display: block;
+  font-size: 0.8rem;
+  margin-bottom: 6px;
+  color: var(--text-secondary);
+}
+
+.batch-paste-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.batch-paste-row textarea {
+  flex: 1;
+  min-width: 240px;
+  font-size: 0.84rem;
+}
+
+.batch-paste-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.batch-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.batch-table-wrap {
+  max-height: 46vh;
+  overflow: auto;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+}
+
+.batch-preview-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.84rem;
+}
+
+.batch-preview-table th,
+.batch-preview-table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border-color);
+  vertical-align: middle;
+}
+
+.batch-preview-table th {
+  background: var(--bg-surface-alt);
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  text-align: left;
+}
+
+.batch-preview-table tr.is-duplicate {
+  background: rgba(245, 158, 11, 0.08);
+}
+
+.batch-input {
+  width: 100%;
+  padding: 4px 6px;
+  font-size: 0.82rem;
+}
+
+.batch-badge {
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.batch-badge.ok {
+  background: rgba(16, 185, 129, 0.14);
+  color: #10b981;
+}
+
+.batch-badge.dup {
+  background: rgba(245, 158, 11, 0.18);
+  color: #d97706;
+}
+
+.batch-empty-cell {
+  text-align: center;
+  padding: 28px !important;
+  color: var(--text-muted);
+}
+
+.batch-progress-wrap {
+  margin-top: 10px;
+}
+
+.batch-progress-bar {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--bg-surface-alt);
+  overflow: hidden;
+  margin-bottom: 4px;
+}
+
+.batch-progress-fill {
+  height: 100%;
+  width: 0%;
+  background: var(--primary);
+  transition: width 0.2s ease;
+}
+
+/* Espacio Compartido del Colegio (Workspaces) */
+.workspace-card-box {
+  background: var(--bg-surface-alt);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  padding: 14px;
+  margin: 14px 0;
+}
+
+.workspace-card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.workspace-status-line {
+  font-size: 0.82rem;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.workspace-role-pill {
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--primary-light);
+  color: var(--primary);
+}
+
+.workspace-controls-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 12px;
+}
+
+.workspace-action-col label {
+  display: block;
+  font-size: 0.8rem;
+  margin-bottom: 5px;
+  color: var(--text-secondary);
+}
+
+.workspace-code-result {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  border: 1px dashed var(--primary);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.85rem;
+}
+
+.workspace-members-wrap {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-color);
+}
+
+.workspace-member-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border-light);
+  font-size: 0.83rem;
+}
+
+.workspace-modal-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  margin-bottom: 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface-alt);
+  border: 1px solid var(--border-color);
+  font-size: 0.82rem;
+}
+
+/* Libro del Celebrante (Impresión Letra Grande) */
+@media print {
+  .print-only {
+    display: block !important;
+  }
+
+  .celebrant-book-doc {
+    font-family: Georgia, 'Times New Roman', serif;
+    color: #111;
+    width: 100%;
+    max-width: 100%;
+    margin: 0;
+    padding: 0;
+    line-height: 1.75;
+    font-size: 13.5pt;
+  }
+  .celeb-cover-header {
+    border-bottom: 3px solid #92400e;
+    padding-bottom: 14px;
+    margin-bottom: 20px;
+  }
+  .celeb-school {
+    font-size: 10pt;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: #92400e;
+    font-weight: bold;
+  }
+  .celeb-title {
+    margin: 6px 0 8px;
+    font-size: 20pt;
+  }
+  .celeb-meta-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 14px;
+    font-size: 11pt;
+    color: #334155;
+  }
+  .celeb-section-title {
+    margin: 20px 0 12px;
+    font-size: 15pt;
+    color: #92400e;
+    border-bottom: 1px solid #cbd5e1;
+    padding-bottom: 4px;
+  }
+  .celeb-page-break {
+    page-break-before: always;
+  }
+  .celeb-block {
+    margin-bottom: 16px;
+    page-break-inside: avoid;
+  }
+  .celeb-role-badge {
+    font-family: Arial, sans-serif;
+    font-size: 9.5pt;
+    font-weight: bold;
+    letter-spacing: 0.05em;
+    color: #78350f;
+    background: #fef3c7;
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 4px;
+    margin-bottom: 6px;
+  }
+  .celeb-song-box {
+    border-left: 3px solid #92400e;
+    padding: 8px 14px;
+    margin: 12px 0;
+    background: #f8fafc;
+    page-break-inside: avoid;
+  }
+  .celeb-song-header {
+    font-weight: bold;
+    margin-bottom: 4px;
+  }
+  .celeb-song-lyrics {
+    font-size: 11.5pt;
+    line-height: 1.55;
+  }
+  .celeb-response {
+    color: #78350f;
+    margin-top: 3px;
+  }
 }

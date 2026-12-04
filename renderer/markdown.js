@@ -27,6 +27,24 @@
       .replace(/'/g, '&#039;');
   }
 
+  function isValidTableSeparator(line) {
+    if (!line || typeof line !== 'string') return false;
+    const trimmed = line.trim();
+    if (!trimmed.includes('|') && !trimmed.includes('-')) return false;
+    const stripped = trimmed.replace(/^\|/, '').replace(/\|$/, '');
+    const cols = stripped.split('|').map(c => c.trim());
+    return cols.length >= 1 && cols.every(c => /^:?-{2,}:?$/.test(c));
+  }
+
+  function isTableStart(lines, idx) {
+    if (idx + 1 >= lines.length) return false;
+    const header = (lines[idx] || '').trim();
+    const sep = (lines[idx + 1] || '').trim();
+    if (!header.includes('|') || !isValidTableSeparator(sep)) return false;
+    const headerCols = header.replace(/^\|/, '').replace(/\|$/, '').replace(/\\\|/g, '_').split('|');
+    return headerCols.length >= 1 && headerCols.some(c => c.trim().length > 0);
+  }
+
   const MarkdownRenderer = {
     /**
      * Renderiza texto Markdown a HTML seguro y estructurado.
@@ -36,32 +54,36 @@
     render(md, options = {}) {
       if (!md || typeof md !== 'string') return '';
 
-      const opts = Object.assign({ interactiveCheckboxes: false, _taskCounter: 0 }, options);
+      const isRoot = !options._shared;
+      const shared = options._shared || { codeBlocks: [], inlineCodes: [] };
+      const opts = options._shared ? options : Object.assign({ interactiveCheckboxes: false, _taskCounter: 0, _shared: shared }, options);
 
       // Normalizar saltos de línea
       let text = md.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
 
-      // 1. Extraer bloques de reflexión interna (<thought>...</thought> o <think>...</think>)
-      text = text.replace(/<(?:thought|think)>([\s\S]*?)(?:<\/(?:thought|think)>|$)/gi, (match, thought) => {
-        return `\n\n:::thought\n${thought.trim()}\n:::\n\n`;
-      });
+      if (isRoot) {
+        // 1. Extraer bloques de reflexión interna (<thought>...</thought> o <think>...</think>)
+        text = text.replace(/<(?:thought|think)>([\s\S]*?)(?:<\/(?:thought|think)>|$)/gi, (match, thought) => {
+          return `\n\n:::thought\n${thought.trim()}\n:::\n\n`;
+        });
 
-      // 2. Extraer bloques de código cercados ```lang ... ```
-      const codeBlocks = [];
-      text = text.replace(/```([a-zA-Z0-9_\-\.\+]*)\n?([\s\S]*?)(?:```|$)/g, (match, lang, code) => {
-        const idx = codeBlocks.length;
-        const cleanLang = (lang || '').trim() || 'text';
-        codeBlocks.push({ lang: cleanLang, code: escapeHtml(code.trimEnd()) });
-        return `\n\x1ACODEBLOCK${idx}\x1A\n`;
-      });
+        // 2. Extraer bloques de código cercados ```lang ... ```
+        text = text.replace(/```([a-zA-Z0-9_\-\.\+]*)\n?([\s\S]*?)(?:```|$)/g, (match, lang, code) => {
+          const idx = shared.codeBlocks.length;
+          const cleanLang = (lang || '').trim() || 'text';
+          shared.codeBlocks.push({ lang: cleanLang, code: escapeHtml(code.trimEnd()) });
+          return `\n\x1ACODEBLOCK${idx}\x1A\n`;
+        });
 
-      // 3. Extraer código inline `...`
-      const inlineCodes = [];
-      text = text.replace(/`([^`\n]+)`/g, (match, code) => {
-        const idx = inlineCodes.length;
-        inlineCodes.push(escapeHtml(code));
-        return `\x1AINLINECODE${idx}\x1A`;
-      });
+        // 3. Extraer código inline `...`
+        text = text.replace(/`([^`\n]+)`/g, (match, code) => {
+          const idx = shared.inlineCodes.length;
+          shared.inlineCodes.push(escapeHtml(code));
+          return `\x1AINLINECODE${idx}\x1A`;
+        });
+      }
+      const codeBlocks = shared.codeBlocks;
+      const inlineCodes = shared.inlineCodes;
 
       // 4. Procesar bloques línea por línea
       const lines = text.split('\n');
@@ -112,7 +134,7 @@
           out.push(
             `<details class="ai-thought-details">` +
               `<summary class="ai-thought-summary"><span>💭 Proceso de reflexión interna</span></summary>` +
-              `<div class="ai-thought-content">${this.render(thoughtLines.join('\n'))}</div>` +
+              `<div class="ai-thought-content">${this.render(thoughtLines.join('\n'), opts)}</div>` +
             `</details>`
           );
           continue;
@@ -142,43 +164,41 @@
             quoteLines.push(lines[i].trim().replace(/^>\s?/, ''));
             i++;
           }
-          const quoteInner = this.render(quoteLines.join('\n'));
+          const quoteInner = this.render(quoteLines.join('\n'), opts);
           out.push(`<blockquote class="chat-blockquote">${quoteInner}</blockquote>`);
           continue;
         }
 
-        // Tablas Markdown (| Header 1 | Header 2 |)
-        if (trimmed.startsWith('|') && i + 1 < lines.length) {
-          const nextTrimmed = lines[i + 1].trim();
-          if (nextTrimmed.startsWith('|') && /\|?\s*:?-+:?\s*\|?/.test(nextTrimmed)) {
-            const tableRows = [];
-            while (i < lines.length && lines[i].trim().startsWith('|')) {
-              let r = lines[i].trim();
-              if (!r.endsWith('|')) r += ' |';
-              tableRows.push(r);
-              i++;
-            }
-            out.push(this.renderTable(tableRows));
-            continue;
+        // Tablas Markdown estrictas (fila separadora válida | :--- | :---: |)
+        if (isTableStart(lines, i)) {
+          const tableRows = [];
+          while (i < lines.length && lines[i].trim().includes('|')) {
+            const r = lines[i].trim();
+            if (!r) break;
+            tableRows.push(r);
+            i++;
           }
+          out.push(this.renderTable(tableRows));
+          continue;
         }
 
-        // Listas (ordenadas, desordenadas y checklists con soporte de anidación)
-        const listMatch = trimmed.match(/^(\s*)([-*+]|\d+\.)\s+(.*)$/);
+        // Listas (ordenadas con . o ), desordenadas y checklists con soporte de anidación)
+        const listMatch = trimmed.match(/^(\s*)([-*+]|\d+[.)])\s+(.*)$/);
         if (listMatch) {
           const listItems = [];
           while (i < lines.length) {
             const l = lines[i];
-            const m = l.match(/^(\s*)([-*+]|\d+\.)\s+(.*)$/);
+            const m = l.match(/^(\s*)([-*+]|\d+[.)])\s+(.*)$/);
             if (m) {
+              const isOrdered = /^\d+[.)]$/.test(m[2]);
               listItems.push({
                 indent: m[1].length,
-                type: /^\d+\./.test(m[2]) ? 'ol' : 'ul',
+                type: isOrdered ? 'ol' : 'ul',
+                num: isOrdered ? parseInt(m[2], 10) : 1,
                 text: m[3]
               });
               i++;
-            } else if (l.trim() && listItems.length > 0 && /^\s{2,}/.test(l)) {
-              // Continuación del ítem anterior
+            } else if (l.trim() && listItems.length > 0 && /^\s{2,}/.test(l) && !/^\s*(#{1,6}\s|```|>)/.test(l)) {
               listItems[listItems.length - 1].text += ' ' + l.trim();
               i++;
             } else {
@@ -195,8 +215,7 @@
           const l = lines[i];
           const t = l.trim();
           if (!t) break;
-          // Si ya tenemos líneas y la siguiente es inicio de otro bloque conocido, cortar párrafo
-          if (paraLines.length > 0 && /^(#{1,6}\s+|```|:::thought|>\s?|[-*+]\s+|\d+\.\s+|\|.+\||(\*{3,}|-{3,}|_{3,})$)/.test(t)) {
+          if (paraLines.length > 0 && (/^(#{1,6}\s+|```|:::thought|>\s?|[-*+]\s+|\d+[.)]\s+|\x1ACODEBLOCK\d+\x1A$|(\*{3,}|-{3,}|_{3,})$)/.test(t) || isTableStart(lines, i))) {
             break;
           }
           paraLines.push(t);
@@ -210,21 +229,27 @@
 
       let result = out.join('\n');
 
-      // 5. Restaurar códigos inline
-      result = result.replace(/\x1AINLINECODE(\d+)\x1A/g, (match, idx) => {
-        const code = inlineCodes[parseInt(idx, 10)] || '';
-        return `<code class="chat-inline-code">${code}</code>`;
-      });
+      // 5. Restaurar códigos inline solo en la pasada raíz
+      if (isRoot) {
+        result = result.replace(/\x1AINLINECODE(\d+)\x1A/g, (match, idx) => {
+          const code = inlineCodes[parseInt(idx, 10)] || '';
+          return `<code class="chat-inline-code">${code}</code>`;
+        });
+      }
 
       return result;
     },
 
     /**
-     * Renderiza tablas con alineación y encabezado.
+     * Renderiza tablas con alineación y encabezado respetando pipes escapados (`\|`).
      */
     renderTable(rows) {
       if (rows.length < 2) return '';
-      const splitRow = (r) => r.replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim());
+      const splitRow = (r) => {
+        const stripped = r.trim().replace(/^\|/, '').replace(/\|$/, '');
+        const masked = stripped.replace(/\\\|/g, '\x1APIPE\x1A');
+        return masked.split('|').map(c => c.trim().replace(/\x1APIPE\x1A/g, '|'));
+      };
 
       const headers = splitRow(rows[0]);
       const alignRow = splitRow(rows[1]);
@@ -270,20 +295,22 @@
         const it = items[i];
         let content = this.parseInline(it.text);
 
-        // Soporte para checklists (- [ ] o - [x])
-        if (/^\[ \]\s+/.test(content)) {
+        // Soporte para checklists (- [ ] o - [x], incluso vacíos o numerados)
+        if (/^\[ \](?:\s+|$)/.test(content)) {
           const taskIdx = (options && typeof options._taskCounter === 'number') ? options._taskCounter++ : 0;
+          const restText = content.replace(/^\[ \](?:\s+|$)/, '');
           if (isInteractive) {
-            content = `<input type="checkbox" class="chat-checkbox note-interactive-task-cb" data-task-index="${taskIdx}"> ` + content.replace(/^\[ \]\s+/, '');
+            content = `<input type="checkbox" class="chat-checkbox note-interactive-task-cb" data-task-index="${taskIdx}"> ${restText}`;
           } else {
-            content = `<input type="checkbox" disabled class="chat-checkbox"> ` + content.replace(/^\[ \]\s+/, '');
+            content = `<input type="checkbox" disabled class="chat-checkbox"> ${restText}`;
           }
-        } else if (/^\[[xX]\]\s+/.test(content)) {
+        } else if (/^\[[xX]\](?:\s+|$)/.test(content)) {
           const taskIdx = (options && typeof options._taskCounter === 'number') ? options._taskCounter++ : 0;
+          const restText = content.replace(/^\[[xX]\](?:\s+|$)/, '');
           if (isInteractive) {
-            content = `<input type="checkbox" checked class="chat-checkbox note-interactive-task-cb" data-task-index="${taskIdx}"> ` + content.replace(/^\[[xX]\]\s+/, '');
+            content = `<input type="checkbox" checked class="chat-checkbox note-interactive-task-cb" data-task-index="${taskIdx}"> ${restText}`;
           } else {
-            content = `<input type="checkbox" checked disabled class="chat-checkbox"> ` + content.replace(/^\[[xX]\]\s+/, '');
+            content = `<input type="checkbox" checked disabled class="chat-checkbox"> ${restText}`;
           }
         }
 
@@ -293,14 +320,18 @@
           html += `</li></${top.type}>`;
         }
 
+        const openListTag = (it.type === 'ol' && it.num && it.num !== 1)
+          ? `<ol start="${it.num}" class="chat-list chat-ol">`
+          : `<${it.type} class="chat-list chat-${it.type}">`;
+
         // Si es un nuevo nivel de indentación más profundo
         if (stack.length === 0 || it.indent > stack[stack.length - 1].indent) {
-          html += `<${it.type} class="chat-list chat-${it.type}"><li>${content}`;
+          html += `${openListTag}<li>${content}`;
           stack.push({ type: it.type, indent: it.indent });
         } else if (it.type !== stack[stack.length - 1].type) {
           // Mismo nivel pero diferente tipo (ul vs ol)
           const top = stack.pop();
-          html += `</li></${top.type}><${it.type} class="chat-list chat-${it.type}"><li>${content}`;
+          html += `</li></${top.type}>${openListTag}<li>${content}`;
           stack.push({ type: it.type, indent: it.indent });
         } else {
           // Mismo nivel y tipo
@@ -317,37 +348,64 @@
     },
 
     /**
-     * Procesa elementos en línea: negrita, cursiva, enlaces, etc.
+     * Procesa elementos en línea: escapes, imágenes seguras, enlaces, negrita y cursiva.
      */
     parseInline(text) {
       if (!text) return '';
-      let s = text;
+      // Escapar HTML crudo para prevenir inyección XSS antes de aplicar formato Markdown
+      let s = escapeHtml(text);
 
-      // Escapar etiquetas HTML crudas para seguridad
-      s = s.replace(/<(?!\/?(strong|em|code|del|a|span|details|summary|div|p|br|table|thead|tbody|tr|th|td|ul|ol|li|hr|blockquote|input)[> ])/gi, '&lt;');
-
-      // Negrita + Cursiva (*** o ___)
-      s = s.replace(/(\*\*\*|___)([\s\S]+?)\1/g, '<strong><em>$2</em></strong>');
-
-      // Negrita (** o __)
-      s = s.replace(/(\*\*|__)([\s\S]+?)\1/g, '<strong>$2</strong>');
-
-      // Cursiva (* o _)
-      s = s.replace(/(^|[^\*])\*([^\*\n]+?)\*(?!\*)/g, '$1<em>$2</em>');
-      s = s.replace(/(^|[^_])_([^_\n]+?)_(?!_)/g, '$1<em>$2</em>');
-
-      // Tachado (~~)
-      s = s.replace(/~~([\s\S]+?)~~/g, '<del>$1</del>');
-
-      // Enlaces Markdown [texto](url)
-      s = s.replace(/\[([^\]]+)\]\(((?:https?:\/\/|mailto:)[^\s\)]+)\)/g, (m, label, url) => {
-        return `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" class="chat-link">${label}</a>`;
+      // Proteger secuencias escapadas con backslash (ya HTML-escaped)
+      const escapes = [];
+      s = s.replace(/\\([\\`*_{}\[\]()#+\-.!|~]|&amp;|&lt;|&gt;|&quot;|&#0?39;)/g, (_, ch) => {
+        const idx = escapes.length;
+        escapes.push(ch);
+        return `\x1AESC${idx}\x1A`;
       });
 
-      // Enlaces planos http(s)://
-      s = s.replace(/(^|\s)(https?:\/\/[^\s<)]+)/g, (m, sp, url) => {
-        return `${sp}<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" class="chat-link">${escapeHtml(url)}</a>`;
+      const applyEmphasis = (str) => str
+        .replace(/(\*\*\*|___)([^\s\*_](?:[^\n]*?[^\s\*_])?)\1/g, '<strong><em>$2</em></strong>')
+        .replace(/(\*\*|__)([^\s](?:[^\n]*?[^\s])?)\1(?!\*|_)/g, '<strong>$2</strong>')
+        .replace(/(^|[^\*])\*(?!\s)([^\*\n]*?[^\s\*]|[^\s\*])\*(?!\*)/g, '$1<em>$2</em>')
+        .replace(/(^|[^\w_])_(?!\s)([^_\n]*?[^\s_]|[^\s_])_(?![\w_])/g, '$1<em>$2</em>')
+        .replace(/~~(?!\s)([^\n]*?[^\s]|[^\s])~~/g, '<del>$1</del>');
+
+      const links = [];
+      const cleanSafeUrl = (rawUrl) => rawUrl
+        .replace(/&amp;/g, '&')
+        .replace(/(?:&quot;|&#0?39;|&lt;|&gt;|[.,;:!?])+$/, '');
+
+      const pushLink = (labelHtml, rawUrl) => {
+        const cleanUrl = cleanSafeUrl(rawUrl);
+        if (!/^(https?:\/\/|mailto:)/i.test(cleanUrl)) return labelHtml;
+        const idx = links.length;
+        links.push(`<a href="${escapeHtml(cleanUrl)}" target="_blank" rel="noopener noreferrer" class="chat-link">${labelHtml}</a>`);
+        return `\x1ALINK${idx}\x1A`;
+      };
+
+      // Imágenes Markdown ![alt](https://...) (solo HTTP/HTTPS seguros, nunca javascript:)
+      s = s.replace(/!\[([^\]]*)\]\((https?:\/\/(?:(?!&(?:quot|#0?39|lt|gt);)[^\s\)])+)\)/gi, (m, alt, url) => {
+        const cleanUrl = cleanSafeUrl(url);
+        if (!/^https?:\/\//i.test(cleanUrl)) return escapeHtml(alt);
+        const idx = links.length;
+        links.push(`<img src="${escapeHtml(cleanUrl)}" alt="${alt}" class="chat-md-image" loading="lazy">`);
+        return `\x1ALINK${idx}\x1A`;
       });
+
+      // Extraer enlaces antes del formato para no alterar URLs que contengan guiones bajos (_)
+      s = s.replace(/\[([^\]]+)\]\(((?:https?:\/\/|mailto:)(?:(?!&(?:quot|#0?39|lt|gt);)[^\s\)])+)\)/gi, (m, label, url) => {
+        return pushLink(applyEmphasis(label), url);
+      });
+
+      s = s.replace(/(^|\s)(https?:\/\/(?:(?!&(?:quot|#0?39|lt|gt);)[^\s<)])+)/gi, (m, sp, url) => {
+        const displayUrl = cleanSafeUrl(url);
+        const trailing = url.slice(displayUrl.length);
+        return `${sp}${pushLink(escapeHtml(displayUrl), url)}${trailing}`;
+      });
+
+      s = applyEmphasis(s);
+      s = s.replace(/\x1ALINK(\d+)\x1A/g, (m, idx) => links[parseInt(idx, 10)] || '');
+      s = s.replace(/\x1AESC(\d+)\x1A/g, (m, idx) => escapes[parseInt(idx, 10)] || '');
 
       return s;
     }

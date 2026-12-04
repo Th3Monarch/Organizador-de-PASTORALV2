@@ -409,3 +409,7 @@ const LiturgicalCalendar = (() => {
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = LiturgicalCalendar;
 }
+if (typeof window !== 'undefined') {
+  window.LiturgicalCalendar = LiturgicalCalendar;
+}
+
