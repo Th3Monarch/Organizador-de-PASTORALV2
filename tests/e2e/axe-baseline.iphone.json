@@ -5,13 +5,13 @@
       "id": "color-contrast",
       "impact": "serious",
       "help": "Elements must meet minimum color contrast ratio thresholds",
-      "nodes": 7,
+      "nodes": 8,
       "targets": [
+        "#mobile-cloud-sync-badge",
         "#pwa-banner-instructions",
         "#pwa-banner-instructions > em",
         "#dash-liturgical-upcoming",
-        ".ios-nav-item[data-view=\"liturgical-scripts\"] > span",
-        ".ios-nav-item[data-view=\"songbook\"] > span"
+        ".ios-nav-item[data-view=\"liturgical-scripts\"] > span"
       ]
     },
     {

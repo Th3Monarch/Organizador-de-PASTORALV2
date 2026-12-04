@@ -5,9 +5,10 @@
       "id": "color-contrast",
       "impact": "serious",
       "help": "Elements must meet minimum color contrast ratio thresholds",
-      "nodes": 4,
+      "nodes": 5,
       "targets": [
         "#sidebar-cloud-name",
+        "#sidebar-cloud-sync-badge",
         "#sidebar-songs-count",
         "#dash-liturgical-upcoming",
         "#gospel-liturgic-title"
