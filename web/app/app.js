@@ -5020,10 +5020,31 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
 
   let currentSelectedSongId = null;
   let currentSongSemitones = 0;
+  let currentSongCapo = 0;
+  let lastCapoSongKey = null;
+  const sessionSongCapoMap = new Map();
   let showChordsInSong = true;
   let songNotation = 'latin'; // 'latin' (Do, Re, Mi) o 'anglo' (C, D, E)
   let songFontSize = 15; // px (12 a 24)
   let activeSongCategoryFilter = 'all';
+
+  function clampSongCapo(val) {
+    const n = parseInt(val, 10);
+    return Number.isFinite(n) ? Math.max(0, Math.min(7, n)) : 0;
+  }
+
+  function getSongCapoSessionKey(song) {
+    if (!song) return '';
+    return String(song.id || song.title || '');
+  }
+
+  function resolveSongCapo(song) {
+    const key = getSongCapoSessionKey(song);
+    if (key && sessionSongCapoMap.has(key)) {
+      return sessionSongCapoMap.get(key);
+    }
+    return clampSongCapo(song && song.capo);
+  }
 
   const CHROMATIC_SCALE = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
   const CHROMATIC_FLATS = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'];
@@ -5033,6 +5054,9 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
   };
 
   function formatChordNotationLocal(chord, notation = songNotation) {
+    if (window.PastoralSongData && typeof window.PastoralSongData.formatChordNotation === 'function') {
+      return window.PastoralSongData.formatChordNotation(chord, notation);
+    }
     if (!chord) return '';
     if (notation === 'anglo') return chord;
     return chord.replace(/([A-G])([b#]?)/g, (m, note, acc) => {
@@ -5041,6 +5065,9 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
   }
 
   function transposeSingleChord(chord, semitones) {
+    if (window.PastoralSongData && typeof window.PastoralSongData.transposeChord === 'function') {
+      return window.PastoralSongData.transposeChord(chord, semitones);
+    }
     if (!chord || semitones === 0) return chord;
     const match = chord.match(/^([A-G][b#]?)(.*)$/);
     if (!match) return chord;
@@ -5061,12 +5088,18 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
   }
 
   function transposeSongLyrics(text, semitones) {
+    if (window.PastoralSongData && typeof window.PastoralSongData.transposeText === 'function') {
+      return window.PastoralSongData.transposeText(text, semitones);
+    }
     if (!text) return '';
     if (semitones === 0) return text;
     return text.replace(/\[([A-G][b#]?(?:m|maj|min|dim|aug|sus[24]?|[0-9]+|\/[A-G][b#]?)?)\]/g, (_, c) => `[${transposeSingleChord(c, semitones)}]`);
   }
 
   function stripSongChords(text) {
+    if (window.PastoralSongData && typeof window.PastoralSongData.stripChords === 'function') {
+      return window.PastoralSongData.stripChords(text);
+    }
     if (!text) return '';
     return text.replace(/\[([A-G][b#]?(?:m|maj|min|dim|aug|sus[24]?|[0-9]+|\/[A-G][b#]?)?)\]/g, '').replace(/  +/g, ' ');
   }
@@ -5074,6 +5107,9 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
   const SECTION_TAG_REGEX = /^\s*\[(CORO|ESTRIBILLO|ESTROFA\s*\d*|PUENTE|INTRO|FINAL|ESTROFA)\]\s*$/i;
 
   function parseChordLyricsLocal(lyricsText, semitones = 0, notation = songNotation) {
+    if (window.PastoralSongData && typeof window.PastoralSongData.parseChordLyrics === 'function') {
+      return window.PastoralSongData.parseChordLyrics(lyricsText, semitones, notation);
+    }
     if (!lyricsText) return { sections: [], chordsUsed: [] };
     const lines = lyricsText.split(/\r?\n/);
     const sections = [];
@@ -5221,6 +5257,9 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
           const songId = item.dataset.id;
           currentSelectedSongId = songId;
           currentSongSemitones = 0;
+          const clickedSong = songs.find(s => s.id === songId);
+          currentSongCapo = resolveSongCapo(clickedSong);
+          lastCapoSongKey = getSongCapoSessionKey(clickedSong);
           renderSongbookView();
         });
       });
@@ -5238,14 +5277,27 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
     const viewer = document.getElementById('song-viewer-container');
     if (!viewer || !song) return;
 
-    // Calcular tono base y tono actual
+    const songCapoKey = getSongCapoSessionKey(song);
+    if (songCapoKey !== lastCapoSongKey) {
+      currentSongCapo = resolveSongCapo(song);
+      lastCapoSongKey = songCapoKey;
+    }
+    const safeCapo = clampSongCapo(currentSongCapo);
+
+    // Calcular tono base y tono actual (tono que suena, independiente de la cejilla)
     const baseKey = song.key || 'C';
     const currentKeyRaw = transposeSingleChord(baseKey, currentSongSemitones);
     const currentKeyDisplay = formatChordNotationLocal(currentKeyRaw, songNotation);
     const baseKeyDisplay = formatChordNotationLocal(baseKey, songNotation);
 
+    // Posiciones con cejilla (-N semitonos) sin cambiar el tono que suena
+    const effectiveSemitones = currentSongSemitones - safeCapo;
+    const playedKeyDisplay = safeCapo > 0
+      ? formatChordNotationLocal(transposeSingleChord(baseKey, effectiveSemitones), songNotation)
+      : currentKeyDisplay;
+
     // Parsear canción en bloques de estrofa/coro y fichas armónicas
-    const parsed = parseChordLyricsLocal(song.lyricsWithChords || '', currentSongSemitones, songNotation);
+    const parsed = parseChordLyricsLocal(song.lyricsWithChords || '', effectiveSemitones, songNotation);
     const catSlug = getCategorySlug(song.category);
 
     // Generar HTML de la letra
@@ -5296,7 +5348,7 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
     // Tira de acordes utilizados
     const chordsPaletteHtml = parsed.chordsUsed.length > 0 ? `
       <div class="chord-palette-bar">
-        <span class="chord-palette-title">🎸 Acordes en este tono (${currentKeyDisplay}):</span>
+        <span class="chord-palette-title">🎸 Acordes${safeCapo > 0 ? ` (Cejilla ${safeCapo} · pos. ${escapeHtml(playedKeyDisplay)}, suena ${escapeHtml(currentKeyDisplay)})` : ` en este tono (${escapeHtml(currentKeyDisplay)})`}:</span>
         <div class="chord-palette-chips">
           ${parsed.chordsUsed.map(c => `<span class="chord-palette-chip">${escapeHtml(c)}</span>`).join('')}
         </div>
@@ -5310,7 +5362,8 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
           <div class="song-viewer-meta">
             ${song.author ? `<span class="meta-chip">👤 ${escapeHtml(song.author)}</span>` : ''}
             <span class="moment-badge badge-${catSlug}">${escapeHtml(song.category || 'Misa')}</span>
-            <span class="meta-chip">🎼 Tono base: <strong>${baseKeyDisplay}</strong></span>
+            <span class="meta-chip">🎼 Tono base: <strong>${escapeHtml(baseKeyDisplay)}</strong></span>
+            ${safeCapo > 0 ? `<span class="meta-chip meta-chip-capo">🎸 Cejilla ${safeCapo}</span>` : ''}
             ${song.tempo ? `<span class="meta-chip">⏱️ ${escapeHtml(song.tempo)}</span>` : ''}
             ${song.timeSignature ? `<span class="meta-chip">🎵 Compás: ${escapeHtml(song.timeSignature)}</span>` : ''}
           </div>
@@ -5342,9 +5395,25 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
         <div class="control-cluster">
           <span class="control-label">Tono:</span>
           <button class="btn btn-sm btn-secondary" id="btn-transpose-down" title="Bajar medio tono">-1/2</button>
-          <span class="chord-current-badge">${currentKeyDisplay} ${currentSongSemitones !== 0 ? `(${currentSongSemitones > 0 ? '+' : ''}${currentSongSemitones})` : ''}</span>
+          <span class="chord-current-badge">${escapeHtml(currentKeyDisplay)} ${currentSongSemitones !== 0 ? `(${currentSongSemitones > 0 ? '+' : ''}${currentSongSemitones})` : ''}</span>
           <button class="btn btn-sm btn-secondary" id="btn-transpose-up" title="Subir medio tono">+1/2</button>
           ${currentSongSemitones !== 0 ? `<button class="btn btn-sm btn-ghost" id="btn-transpose-reset" title="Restaurar tono base">Restaurar</button>` : ''}
+        </div>
+
+        <!-- Grupo 1b: Cejilla (0 a 7) -->
+        <div class="control-cluster">
+          <label class="control-label" for="select-song-capo">Cejilla:</label>
+          <select class="form-control song-capo-select" id="select-song-capo" title="Cejilla en traste 0 a 7">
+            <option value="0"${safeCapo === 0 ? ' selected' : ''}>Cejilla 0</option>
+            <option value="1"${safeCapo === 1 ? ' selected' : ''}>Cejilla 1</option>
+            <option value="2"${safeCapo === 2 ? ' selected' : ''}>Cejilla 2</option>
+            <option value="3"${safeCapo === 3 ? ' selected' : ''}>Cejilla 3</option>
+            <option value="4"${safeCapo === 4 ? ' selected' : ''}>Cejilla 4</option>
+            <option value="5"${safeCapo === 5 ? ' selected' : ''}>Cejilla 5</option>
+            <option value="6"${safeCapo === 6 ? ' selected' : ''}>Cejilla 6</option>
+            <option value="7"${safeCapo === 7 ? ' selected' : ''}>Cejilla 7</option>
+          </select>
+          <button class="btn btn-sm btn-ghost" id="btn-save-song-capo" title="Guardar cejilla en este canto">💾</button>
         </div>
 
         <!-- Grupo 2: Sistema de Notación -->
@@ -5397,6 +5466,26 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
       renderSongViewer(song);
     });
 
+    document.getElementById('select-song-capo')?.addEventListener('change', (e) => {
+      const nextCapo = clampSongCapo(e.target.value);
+      currentSongCapo = nextCapo;
+      const key = getSongCapoSessionKey(song);
+      if (key) sessionSongCapoMap.set(key, nextCapo);
+      renderSongViewer(song);
+    });
+
+    document.getElementById('btn-save-song-capo')?.addEventListener('click', () => {
+      const savedCapo = clampSongCapo(currentSongCapo);
+      song.capo = savedCapo;
+      const key = getSongCapoSessionKey(song);
+      if (key) sessionSongCapoMap.set(key, savedCapo);
+      persistData();
+      if (window.pastoralFirebase && typeof window.pastoralFirebase.pushState === 'function') {
+        window.pastoralFirebase.pushState(state, true);
+      }
+      showToast(savedCapo > 0 ? `Cejilla ${savedCapo} guardada en «${song.title}»` : `Cejilla quitada de «${song.title}»`, 'success');
+    });
+
     document.getElementById('btn-notation-latin')?.addEventListener('click', () => {
       songNotation = 'latin';
       renderSongViewer(song);
@@ -5442,21 +5531,47 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
         window.PastoralProjector.openProjector(song, {
           initialMode: showChordsInSong ? 'atril' : 'projector',
           semitones: currentSongSemitones,
-          notation: songNotation
+          capo: safeCapo,
+          notation: songNotation,
+          onCapoChange: (changedSong, newCapo) => {
+            if (changedSong && changedSong.id === song.id) {
+              currentSongCapo = clampSongCapo(newCapo);
+              const key = getSongCapoSessionKey(song);
+              if (key) sessionSongCapoMap.set(key, currentSongCapo);
+              renderSongViewer(song);
+            }
+          },
+          onSaveCapo: (savedSong, savedCapo) => {
+            if (savedSong) {
+              const cleanCapo = clampSongCapo(savedCapo);
+              savedSong.capo = cleanCapo;
+              const key = getSongCapoSessionKey(savedSong);
+              if (key) sessionSongCapoMap.set(key, cleanCapo);
+              persistData();
+              if (window.pastoralFirebase && typeof window.pastoralFirebase.pushState === 'function') {
+                window.pastoralFirebase.pushState(state, true);
+              }
+              if (savedSong.id === song.id) {
+                currentSongCapo = cleanCapo;
+                renderSongViewer(song);
+              }
+              showToast(cleanCapo > 0 ? `Cejilla ${cleanCapo} guardada en «${savedSong.title}»` : `Cejilla quitada de «${savedSong.title}»`, 'success');
+            }
+          }
         });
       }
     });
 
     document.getElementById('btn-copy-active-song')?.addEventListener('click', () => {
       const cleanLyrics = stripSongChords(song.lyricsWithChords || '');
-      const fullText = `${song.title}\n${song.author ? 'Autor: ' + song.author + '\n' : ''}Tono: ${currentKeyDisplay}\n\n${cleanLyrics}`;
+      const fullText = `${song.title}\n${song.author ? 'Autor: ' + song.author + '\n' : ''}Tono: ${currentKeyDisplay}${safeCapo > 0 ? ` (Cejilla ${safeCapo})` : ''}\n\n${cleanLyrics}`;
       navigator.clipboard.writeText(fullText).then(() => {
         showToast('¡Letra copiada al portapapeles!', 'success');
       });
     });
 
     document.getElementById('btn-print-active-song')?.addEventListener('click', () => {
-      printSongSheet(song, currentSongSemitones, showChordsInSong, songNotation);
+      printSongSheet(song, currentSongSemitones, showChordsInSong, songNotation, safeCapo);
     });
 
     document.getElementById('btn-delete-active-song')?.addEventListener('click', () => {
@@ -5579,6 +5694,7 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
     }
 
     const id = document.getElementById('song-edit-id').value || `song-${Date.now()}`;
+    const existingSong = Array.isArray(state.songs) ? state.songs.find(s => s.id === id) : null;
     const songData = {
       id,
       title,
@@ -5588,6 +5704,9 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
       tempo: document.getElementById('song-input-tempo').value.trim(),
       lyricsWithChords: lyrics
     };
+    if (existingSong && existingSong.capo) {
+      songData.capo = clampSongCapo(existingSong.capo);
+    }
 
     if (!Array.isArray(state.songs)) state.songs = [];
     const idx = state.songs.findIndex(s => s.id === id);
@@ -5606,18 +5725,22 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
   });
 
   // Imprimir Hoja de Canción Maquetada Limpia
-  async function printSongSheet(song, semitones = 0, withChords = true, notation = songNotation) {
+  async function printSongSheet(song, semitones = 0, withChords = true, notation = songNotation, capo = clampSongCapo(song && song.capo)) {
     if (!song || !window.PastoralExports) return;
-    const parsed = parseChordLyricsLocal(song.lyricsWithChords || '', semitones, notation);
+    const safeCapo = clampSongCapo(capo);
+    const effectiveSemitones = withChords ? (semitones - safeCapo) : semitones;
+    const parsed = parseChordLyricsLocal(song.lyricsWithChords || '', effectiveSemitones, notation);
     const keyRaw = transposeSingleChord(song.key || 'C', semitones);
-    const keyDisplay = formatChordNotationLocal(keyRaw, notation);
+    const baseKeyDisplay = formatChordNotationLocal(keyRaw, notation);
+    const keyDisplay = safeCapo > 0 ? `${baseKeyDisplay} (Cejilla ${safeCapo})` : baseKeyDisplay;
     const html = window.PastoralExports.buildSongSheetPrintHtml(song, {
       schoolName: state.settings.schoolName || 'Colegio Católico',
       parsed,
       keyDisplay,
       withChords,
       notation,
-      semitones
+      semitones,
+      capo: safeCapo
     });
     const prefix = withChords ? 'canto-acordes-' : 'canto-letra-';
     const safeName = window.PastoralExports.sanitizePdfFilename(prefix, song.title, 'cancion');

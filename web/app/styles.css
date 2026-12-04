@@ -7386,3 +7386,107 @@ body.theme-dark .btn-google-login:hover {
     margin-top: 3px;
   }
 }
+
+/* === music === */
+.mode-atril .projector-lyrics-canvas {
+  text-align: left;
+  line-height: 1.45;
+  word-break: normal;
+  overflow-wrap: normal;
+}
+
+.mode-atril .proj-lyric-with-chords {
+  margin-bottom: 12px;
+  line-height: 1.25;
+  word-break: normal;
+  overflow-wrap: normal;
+}
+
+.proj-word {
+  display: inline-block;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+
+.proj-chord-col {
+  display: inline-block;
+  vertical-align: bottom;
+  text-align: left;
+}
+
+.proj-chord {
+  display: block;
+  font-family: var(--font-mono, 'Consolas', monospace);
+  font-size: 0.78em;
+  font-weight: 800;
+  line-height: 1.2;
+  min-height: 1.25em;
+  color: #fbbf24;
+  user-select: none;
+  white-space: pre;
+}
+
+.proj-chord.has-chord {
+  padding-right: 0.35em;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+}
+
+.proj-syllable {
+  display: block;
+  line-height: 1.35;
+  white-space: pre;
+}
+
+.proj-capo-banner {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 12px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-size: 0.78em;
+  font-weight: 700;
+  background: rgba(245, 158, 11, 0.16);
+  color: #fde68a;
+  border: 1px solid rgba(251, 191, 36, 0.38);
+}
+
+.proj-capo-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 4px;
+  padding-left: 6px;
+  border-left: 1px solid rgba(148, 163, 184, 0.25);
+}
+
+.proj-capo-label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #cbd5e1;
+}
+
+.proj-capo-save-btn {
+  padding: 4px 7px;
+  font-size: 0.82rem;
+}
+
+.song-capo-select {
+  width: auto;
+  min-width: 102px;
+  padding: 4px 8px;
+  font-size: 0.82rem;
+  height: auto;
+}
+
+.meta-chip-capo {
+  background: rgba(245, 158, 11, 0.14);
+  color: #b45309;
+  font-weight: 700;
+}
+
+.theme-dark .meta-chip-capo {
+  background: rgba(245, 158, 11, 0.22);
+  color: #fcd34d;
+}
+

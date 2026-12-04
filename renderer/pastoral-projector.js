@@ -11,30 +11,79 @@
 
   const SECTION_LINE_RE = /^\s*\[([^\]]+)\]\s*$/;
   const INLINE_CHORD_RE = /\[([^\]]+)\]/g;
-  const CHORD_TOKEN_RE = /^([A-G]|Do|Re|Mi|Fa|Sol|La|Si)[b#]?(?:(?:maj|min|dim|aug|sus[24]?|add[0-9]+|[mM]|[0-9]+|[b#][59])*)(?:\/([A-G]|Do|Re|Mi|Fa|Sol|La|Si)[b#]?)?$/i;
+  const NOTE_ROOT_SRC = '(?:Do|Re|Mi|Fa|Sol|La|Si|DO|RE|MI|FA|SOL|LA|SI|[A-G])[b#]?';
+  const CHORD_SUFFIX_SRC = '(?:maj|min|dim|aug|mMaj|sus(?:[24])?|add(?:2|4|6|9|11|13)|[mM+°ø]|6\\/9|(?:11|13|[245679])|[b#+-](?:5|9|11|13)|\\((?:maj7|add(?:2|4|6|9|11|13)|[b#+-]?(?:5|7|9|11|13))\\))*';
+  const CHORD_EXACT_RE = new RegExp(`^(${NOTE_ROOT_SRC})(${CHORD_SUFFIX_SRC})(?:\\/(${NOTE_ROOT_SRC}))?$`);
 
   const CHROMATIC_SHARPS = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
   const CHROMATIC_FLATS  = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'];
   const LOCAL_ANGLO_TO_LATIN = { C: 'Do', D: 'Re', E: 'Mi', F: 'Fa', G: 'Sol', A: 'La', B: 'Si' };
+  const LOCAL_LATIN_TO_ANGLO = { do: 'C', re: 'D', mi: 'E', fa: 'F', sol: 'G', la: 'A', si: 'B' };
+  const LOCAL_ENHARMONIC = { Cb: 11, 'B#': 0, 'E#': 5, Fb: 4 };
+
+  const sessionCapoMap = new Map();
+
+  function clampCapo(val) {
+    const n = parseInt(val, 10);
+    return Number.isFinite(n) ? Math.max(0, Math.min(7, n)) : 0;
+  }
+
+  function getSongSessionKey(song) {
+    if (!song) return '__default__';
+    return String(song.id || song.title || '__default__');
+  }
+
+  function parseChordPartsFallback(chord) {
+    if (!chord || typeof chord !== 'string') return null;
+    const m = chord.trim().match(CHORD_EXACT_RE);
+    if (!m) return null;
+    return { root: m[1], suffix: m[2] || '', bass: m[3] || '' };
+  }
+
+  function normalizeRootFallback(rootStr) {
+    if (!rootStr) return null;
+    const m = String(rootStr).trim().match(/^(Do|Re|Mi|Fa|Sol|La|Si|DO|RE|MI|FA|SOL|LA|SI|[A-G])([b#]?)$/);
+    if (!m) return null;
+    const base = m[1];
+    const acc = m[2] || '';
+    if (base.length === 1) return { anglo: base + acc, isLatin: false };
+    const angloBase = LOCAL_LATIN_TO_ANGLO[base.toLowerCase()];
+    return angloBase ? { anglo: angloBase + acc, isLatin: true } : null;
+  }
+
+  function transposeNoteFallback(noteStr, semitones) {
+    const norm = normalizeRootFallback(noteStr);
+    if (!norm || !semitones) return noteStr;
+    const anglo = norm.anglo;
+    let idx = CHROMATIC_SHARPS.indexOf(anglo);
+    if (idx === -1) idx = CHROMATIC_FLATS.indexOf(anglo);
+    if (idx === -1 && anglo in LOCAL_ENHARMONIC) idx = LOCAL_ENHARMONIC[anglo];
+    if (idx === -1) return noteStr;
+    let next = (idx + semitones) % 12;
+    if (next < 0) next += 12;
+    const useFlat = anglo.includes('b') || (!anglo.includes('#') && ['F', 'Bb', 'Eb', 'Ab'].includes(CHROMATIC_FLATS[next]));
+    const transposedAnglo = useFlat ? CHROMATIC_FLATS[next] : CHROMATIC_SHARPS[next];
+    if (!norm.isLatin) return transposedAnglo;
+    return (LOCAL_ANGLO_TO_LATIN[transposedAnglo[0]] || transposedAnglo[0]) + transposedAnglo.slice(1);
+  }
 
   function transposeChordFallback(chord, semitones) {
     if (!chord || !semitones) return chord;
-    const match = String(chord).match(/^([A-G][b#]?)(.*)$/);
-    if (!match) return chord;
-    const root = match[1];
-    const suffix = match[2] || '';
-    let idx = CHROMATIC_SHARPS.indexOf(root);
-    if (idx === -1) idx = CHROMATIC_FLATS.indexOf(root);
-    if (idx === -1) return chord;
-    let next = (idx + semitones) % 12;
-    if (next < 0) next += 12;
-    const useFlat = root.includes('b') || ['F', 'Bb', 'Eb', 'Ab'].includes(CHROMATIC_FLATS[next]);
-    const newRoot = useFlat ? CHROMATIC_FLATS[next] : CHROMATIC_SHARPS[next];
-    if (suffix.includes('/')) {
-      const parts = suffix.split('/');
-      return `${newRoot}${parts[0]}/${transposeChordFallback(parts[1], semitones)}`;
+    const parts = parseChordPartsFallback(chord);
+    if (!parts) return chord;
+    const newRoot = transposeNoteFallback(parts.root, semitones);
+    if (parts.bass) {
+      return `${newRoot}${parts.suffix}/${transposeNoteFallback(parts.bass, semitones)}`;
     }
-    return `${newRoot}${suffix}`;
+    return `${newRoot}${parts.suffix}`;
+  }
+
+  function isValidChordToken(token, lib) {
+    if (!token) return false;
+    if (lib && typeof lib.isValidChord === 'function') {
+      return lib.isValidChord(token);
+    }
+    return CHORD_EXACT_RE.test(String(token).trim());
   }
 
   function transposeTextFallback(text, semitones) {
@@ -42,13 +91,21 @@
     return String(text).replace(INLINE_CHORD_RE, (full, inner) => {
       const clean = inner.trim();
       if (/^(CORO|ESTRIBILLO|ESTROFA\s*\d*|PUENTE|INTRO|FINAL)$/i.test(clean)) return full;
-      return CHORD_TOKEN_RE.test(clean) ? `[${transposeChordFallback(clean, semitones)}]` : full;
+      return CHORD_EXACT_RE.test(clean) ? `[${transposeChordFallback(clean, semitones)}]` : full;
     });
   }
 
   function formatNotationFallback(chord, notation = 'anglo') {
-    if (!chord || notation === 'anglo') return chord || '';
-    return String(chord).replace(/([A-G])([b#]?)/g, (_, n, acc) => (LOCAL_ANGLO_TO_LATIN[n] || n) + acc);
+    if (!chord) return '';
+    const parts = parseChordPartsFallback(chord);
+    if (!parts) return chord;
+    const fmt = (noteStr) => {
+      const norm = normalizeRootFallback(noteStr);
+      if (!norm) return noteStr;
+      if (notation === 'anglo') return norm.anglo;
+      return (LOCAL_ANGLO_TO_LATIN[norm.anglo[0]] || norm.anglo[0]) + norm.anglo.slice(1);
+    };
+    return `${fmt(parts.root)}${parts.suffix}${parts.bass ? '/' + fmt(parts.bass) : ''}`;
   }
 
   function escapeHtml(str) {
@@ -74,7 +131,7 @@
         return line
           .replace(INLINE_CHORD_RE, (full, inner) => {
             const clean = inner.trim();
-            return CHORD_TOKEN_RE.test(clean) ? '' : full;
+            return CHORD_EXACT_RE.test(clean) ? '' : full;
           })
           .replace(/\s{2,}/g, ' ')
           .trimEnd();
@@ -82,22 +139,97 @@
       .join('\n');
   }
 
-  function renderLyricsLinesHtml(lyricsText, { showChords = false, semitones = 0, notation = 'anglo', songDataLib = null } = {}) {
+  function tokenizeLineToWords(rawLine, { semitones = 0, notation = 'anglo', lib = null } = {}) {
+    const segments = [];
+    const re = new RegExp(INLINE_CHORD_RE.source, 'g');
+    let lastIndex = 0;
+    let m;
+
+    while ((m = re.exec(rawLine)) !== null) {
+      const candidate = m[1].trim();
+      if (isValidChordToken(candidate, lib)) {
+        if (m.index > lastIndex) {
+          segments.push({ type: 'text', text: rawLine.slice(lastIndex, m.index) });
+        }
+        const transposed = (lib && typeof lib.transposeChord === 'function')
+          ? lib.transposeChord(candidate, semitones)
+          : transposeChordFallback(candidate, semitones);
+        const formatted = (lib && typeof lib.formatChordNotation === 'function')
+          ? lib.formatChordNotation(transposed, notation)
+          : formatNotationFallback(transposed, notation);
+        segments.push({ type: 'chord', chord: formatted });
+        lastIndex = re.lastIndex;
+      }
+    }
+    if (lastIndex < rawLine.length) {
+      segments.push({ type: 'text', text: rawLine.slice(lastIndex) });
+    }
+
+    const words = [];
+    let currentWord = null;
+    let pendingChord = null;
+
+    const flushWord = () => {
+      if (currentWord && currentWord.length > 0) {
+        words.push(currentWord);
+        currentWord = null;
+      }
+    };
+    const ensureWord = () => {
+      if (!currentWord) currentWord = [];
+    };
+
+    for (const seg of segments) {
+      if (seg.type === 'chord') {
+        if (pendingChord !== null) {
+          ensureWord();
+          currentWord.push({ chord: pendingChord, text: '\u00A0' });
+        }
+        pendingChord = seg.chord;
+      } else {
+        const parts = seg.text.split(/(\s+)/);
+        for (const part of parts) {
+          if (!part) continue;
+          if (/^\s+$/.test(part)) {
+            if (currentWord !== null && pendingChord !== null) {
+              currentWord.push({ chord: pendingChord, text: '\u00A0' });
+              pendingChord = null;
+              flushWord();
+            } else if (currentWord !== null) {
+              flushWord();
+            }
+          } else {
+            ensureWord();
+            currentWord.push({ chord: pendingChord, text: part });
+            pendingChord = null;
+          }
+        }
+      }
+    }
+
+    if (pendingChord !== null) {
+      ensureWord();
+      currentWord.push({ chord: pendingChord, text: '\u00A0' });
+      pendingChord = null;
+    }
+    flushWord();
+    return words;
+  }
+
+  function renderLyricsLinesHtml(lyricsText, { showChords = false, semitones = 0, capo = 0, notation = 'anglo', songDataLib = null } = {}) {
     const lib = songDataLib || (global && global.PastoralSongData) || null;
+    const safeCapo = clampCapo(capo);
+    const effectiveSemitones = (Number(semitones) || 0) - (showChords ? safeCapo : 0);
     let working = String(lyricsText || '');
 
-    if (showChords && semitones !== 0) {
-      working = (lib && typeof lib.transposeText === 'function')
-        ? lib.transposeText(working, semitones)
-        : transposeTextFallback(working, semitones);
-    } else if (!showChords) {
+    if (!showChords) {
       working = stripSongChords(working);
     }
 
     const lines = working.split(/\r?\n/);
-    return lines.map(raw => {
+    const linesHtml = lines.map(raw => {
       const secMatch = raw.match(SECTION_LINE_RE);
-      if (secMatch) {
+      if (secMatch && !isValidChordToken(secMatch[1].trim(), lib)) {
         return `<div class="proj-section-label">${escapeHtml(secMatch[1].trim())}</div>`;
       }
       if (!raw.trim()) {
@@ -107,27 +239,29 @@
         return `<div class="proj-lyric-line">${escapeHtml(raw.trim())}</div>`;
       }
 
-      // Renderizado con acordes destacados en dorado sobre la sílaba/posición
-      let html = '';
-      let lastIndex = 0;
-      const re = new RegExp(INLINE_CHORD_RE.source, 'g');
-      let m;
-      while ((m = re.exec(raw)) !== null) {
-        if (m.index > lastIndex) {
-          html += escapeHtml(raw.slice(lastIndex, m.index));
-        }
-        const token = m[1].trim();
-        const formatted = (lib && typeof lib.formatChordNotation === 'function')
-          ? lib.formatChordNotation(token, notation)
-          : formatNotationFallback(token, notation);
-        html += `<span class="proj-chord-badge">${escapeHtml(formatted)}</span>`;
-        lastIndex = re.lastIndex;
+      // Modo Atril: acordes apilados sobre la sílaba exacta en columnas inline-block sin partir palabras
+      const words = tokenizeLineToWords(raw, {
+        semitones: effectiveSemitones,
+        notation,
+        lib
+      });
+      if (words.length === 0) {
+        return '<div class="proj-spacer"></div>';
       }
-      if (lastIndex < raw.length) {
-        html += escapeHtml(raw.slice(lastIndex));
-      }
-      return `<div class="proj-lyric-line proj-lyric-with-chords">${html}</div>`;
+      const wordsHtml = words.map(wordCols => {
+        const colsHtml = wordCols.map(col => (
+          `<span class="proj-chord-col"><span class="proj-chord${col.chord ? ' has-chord' : ''}">${col.chord ? escapeHtml(col.chord) : '&nbsp;'}</span><span class="proj-syllable">${escapeHtml(col.text)}</span></span>`
+        )).join('');
+        return `<span class="proj-word">${colsHtml}</span>`;
+      }).join(' ');
+
+      return `<div class="proj-lyric-line proj-lyric-with-chords">${wordsHtml}</div>`;
     }).join('');
+
+    if (showChords && safeCapo > 0) {
+      return `<div class="proj-capo-banner">🎸 Cejilla ${safeCapo}</div>${linesHtml}`;
+    }
+    return linesHtml;
   }
 
   /**
@@ -264,11 +398,25 @@
     let semitones = Number(options.semitones) || 0;
     let notation = options.notation === 'latin' ? 'latin' : 'anglo';
     let fontScale = mode === 'projector' ? 1.35 : 1.05;
+
+    function resolveInitialCapo(song, allowOptionsCapo) {
+      if (allowOptionsCapo && options.capo !== undefined && options.capo !== null) {
+        return clampCapo(options.capo);
+      }
+      const key = getSongSessionKey(song);
+      if (sessionCapoMap.has(key)) {
+        return sessionCapoMap.get(key);
+      }
+      return clampCapo(song && song.capo);
+    }
+
+    let capo = resolveInitialCapo(items[currentIndex].song, true);
     let autoScroll = false;
     let scrollSpeed = 2; // 1..5
     let scrollRafId = null;
     let lastTs = null;
     let scrollAccum = 0;
+    let capoSaveTimer = null;
 
     const overlay = document.createElement('div');
     overlay.id = 'pastoral-projector-overlay';
@@ -292,6 +440,20 @@
             <span class="proj-key-pill" id="proj-key-pill">0</span>
             <button type="button" class="proj-btn" id="proj-trans-up" title="Subir medio tono">♯ +½</button>
             <button type="button" class="proj-btn" id="proj-notation-btn" title="Alternar Do Re Mi / C D E">Do/C</button>
+            <span class="proj-capo-group">
+              <label class="proj-capo-label" for="proj-capo-select">Cejilla:</label>
+              <select class="proj-select proj-capo-select" id="proj-capo-select" title="Cejilla en traste 0 a 7">
+                <option value="0">Cejilla 0</option>
+                <option value="1">Cejilla 1</option>
+                <option value="2">Cejilla 2</option>
+                <option value="3">Cejilla 3</option>
+                <option value="4">Cejilla 4</option>
+                <option value="5">Cejilla 5</option>
+                <option value="6">Cejilla 6</option>
+                <option value="7">Cejilla 7</option>
+              </select>
+              <button type="button" class="proj-btn proj-capo-save-btn" id="proj-capo-save" title="Guardar cejilla en esta canción">💾</button>
+            </span>
           </div>
           <div class="projector-btn-group">
             <button type="button" class="proj-btn" id="proj-font-down" title="Reducir letra">A-</button>
@@ -340,6 +502,8 @@
     const chordControls = overlay.querySelector('#proj-chord-controls');
     const keyPill = overlay.querySelector('#proj-key-pill');
     const notationBtn = overlay.querySelector('#proj-notation-btn');
+    const capoSelect = overlay.querySelector('#proj-capo-select');
+    const capoSaveBtn = overlay.querySelector('#proj-capo-save');
     const autoBtn = overlay.querySelector('#proj-autoscroll-toggle');
     const speedSel = overlay.querySelector('#proj-autoscroll-speed');
     const setlistBar = overlay.querySelector('#proj-setlist-bar');
@@ -420,11 +584,18 @@
       const formattedKey = transposedKey
         ? ((lib && typeof lib.formatChordNotation === 'function') ? lib.formatChordNotation(transposedKey, notation) : formatNotationFallback(transposedKey, notation))
         : '';
+      const playedKey = (capo > 0 && song.key)
+        ? ((lib && typeof lib.transposeChord === 'function') ? lib.transposeChord(song.key, semitones - capo) : transposeChordFallback(song.key, semitones - capo))
+        : '';
+      const formattedPlayedKey = playedKey
+        ? ((lib && typeof lib.formatChordNotation === 'function') ? lib.formatChordNotation(playedKey, notation) : formatNotationFallback(playedKey, notation))
+        : '';
 
       if (subEl) {
         const parts = [current.role];
         if (song.author) parts.push(song.author);
         if (mode === 'atril' && formattedKey) parts.push(`Tono: ${formattedKey}`);
+        if (mode === 'atril' && capo > 0) parts.push(`Cejilla ${capo}${formattedPlayedKey ? ` (pos. ${formattedPlayedKey})` : ''}`);
         if (song.tempo) parts.push(song.tempo);
         subEl.textContent = parts.filter(Boolean).join(' • ');
       }
@@ -434,11 +605,15 @@
       if (notationBtn) {
         notationBtn.textContent = notation === 'latin' ? 'Do Re Mi' : 'C D E';
       }
+      if (capoSelect) {
+        capoSelect.value = String(capo);
+      }
 
       canvas.style.fontSize = `${(1.15 * fontScale).toFixed(2)}rem`;
       canvas.innerHTML = renderLyricsLinesHtml(song.lyricsWithChords || '', {
         showChords: mode === 'atril',
         semitones,
+        capo,
         notation,
         songDataLib: lib
       });
@@ -454,6 +629,7 @@
           btn.addEventListener('click', () => {
             currentIndex = parseInt(btn.dataset.idx, 10);
             semitones = 0;
+            capo = resolveInitialCapo(items[currentIndex].song, false);
             renderView(true);
           });
         });
@@ -469,6 +645,10 @@
 
     function cleanupAndClose() {
       stopAutoScroll();
+      if (capoSaveTimer) {
+        clearTimeout(capoSaveTimer);
+        capoSaveTimer = null;
+      }
       document.removeEventListener('keydown', onKeyDown);
       if (document.fullscreenElement === overlay && typeof document.exitFullscreen === 'function') {
         document.exitFullscreen().catch(() => {});
@@ -484,11 +664,13 @@
         e.preventDefault();
         currentIndex = (currentIndex + 1) % items.length;
         semitones = 0;
+        capo = resolveInitialCapo(items[currentIndex].song, false);
         renderView(true);
       } else if (e.key === 'ArrowLeft' && items.length > 1) {
         e.preventDefault();
         currentIndex = (currentIndex - 1 + items.length) % items.length;
         semitones = 0;
+        capo = resolveInitialCapo(items[currentIndex].song, false);
         renderView(true);
       } else if (e.key === ' ' || e.code === 'Space') {
         e.preventDefault();
@@ -520,6 +702,31 @@
       notation = notation === 'latin' ? 'anglo' : 'latin';
       renderView(false);
     });
+    capoSelect?.addEventListener('change', (e) => {
+      capo = clampCapo(e.target.value);
+      const currentSong = items[currentIndex].song;
+      sessionCapoMap.set(getSongSessionKey(currentSong), capo);
+      if (typeof options.onCapoChange === 'function') {
+        options.onCapoChange(currentSong, capo);
+      }
+      renderView(false);
+    });
+    capoSaveBtn?.addEventListener('click', () => {
+      const currentSong = items[currentIndex].song;
+      currentSong.capo = capo;
+      sessionCapoMap.set(getSongSessionKey(currentSong), capo);
+      if (typeof options.onSaveCapo === 'function') {
+        options.onSaveCapo(currentSong, capo);
+      }
+      capoSaveBtn.textContent = '✓';
+      if (capoSaveTimer) clearTimeout(capoSaveTimer);
+      capoSaveTimer = setTimeout(() => {
+        capoSaveTimer = null;
+        if (typeof document !== 'undefined' && document.body && document.body.contains(capoSaveBtn)) {
+          capoSaveBtn.textContent = '💾';
+        }
+      }, 1200);
+    });
     overlay.querySelector('#proj-font-down')?.addEventListener('click', () => {
       fontScale = Math.max(0.75, +(fontScale - 0.1).toFixed(2));
       renderView(false);
@@ -542,11 +749,13 @@
     overlay.querySelector('#proj-prev-btn')?.addEventListener('click', () => {
       currentIndex = (currentIndex - 1 + items.length) % items.length;
       semitones = 0;
+      capo = resolveInitialCapo(items[currentIndex].song, false);
       renderView(true);
     });
     overlay.querySelector('#proj-next-btn')?.addEventListener('click', () => {
       currentIndex = (currentIndex + 1) % items.length;
       semitones = 0;
+      capo = resolveInitialCapo(items[currentIndex].song, false);
       renderView(true);
     });
 
