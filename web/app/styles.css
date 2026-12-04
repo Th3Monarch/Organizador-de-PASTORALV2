@@ -7386,3 +7386,103 @@ body.theme-dark .btn-google-login:hover {
     margin-top: 3px;
   }
 }
+
+/* === liturgy === */
+.custom-celebrations-form-grid {
+  display: grid;
+  grid-template-columns: 2fr 1fr 0.7fr 1fr 1fr;
+  gap: 10px;
+  align-items: end;
+}
+
+@media (max-width: 768px) {
+  .custom-celebrations-form-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+.custom-celebrations-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.custom-celebration-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-color);
+  background: var(--bg-surface-alt);
+  flex-wrap: wrap;
+}
+
+.custom-celebration-info {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.custom-celeb-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  border: 1px solid rgba(0, 0, 0, 0.15);
+}
+
+.custom-celeb-meta {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.custom-celeb-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.templates-io-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.liturgical-templates-section-title {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.custom-tmpl-badge {
+  background: rgba(59, 130, 246, 0.14);
+  color: #1d4ed8;
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+
+.custom-template-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+
+.custom-templates-empty {
+  grid-column: 1 / -1;
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  border: 1px dashed var(--border-color);
+  color: var(--text-muted);
+  font-size: 0.85rem;
+  background: var(--bg-surface-alt);
+}

@@ -16,6 +16,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     chat: [],
     songs: [],
     liturgicalScripts: [],
+    customTemplates: [],
     saintOfTheDay: null,
     dailyReadings: null,
     settings: {
@@ -28,6 +29,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       showWelcome: true,
       notifications: true,
       reminderDaysBefore: 3,
+      customCelebrations: [],
       workspace: { id: '', name: '', role: 'coordinador' },
       cloud: {
         apiKey: '',
@@ -35,6 +37,17 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
     }
   };
+
+  function getCustomCelebrations() {
+    if (!state.settings || typeof state.settings !== 'object') state.settings = {};
+    if (!Array.isArray(state.settings.customCelebrations)) state.settings.customCelebrations = [];
+    return state.settings.customCelebrations;
+  }
+
+  function getCustomTemplates() {
+    if (!Array.isArray(state.customTemplates)) state.customTemplates = [];
+    return state.customTemplates;
+  }
 
   let undoManager = null;
   function initUndoSupport() {
@@ -105,6 +118,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
         if (!state.settings) state.settings = {};
         if (!state.settings.cloud) state.settings.cloud = {};
+        getCustomCelebrations();
+        getCustomTemplates();
 
         // Asegurar que las canciones litúrgicas por defecto estén cargadas
         if (!Array.isArray(state.songs) || state.songs.length === 0) {
@@ -863,7 +878,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   function renderDashboard() {
     // 1. Liturgia
-    const litInfo = LiturgicalCalendar.getLiturgicalInfo(new Date());
+    const litInfo = LiturgicalCalendar.getLiturgicalInfo(new Date(), { customCelebrations: getCustomCelebrations() });
     const ribbonColor = document.getElementById('liturgical-ribbon-color');
     const seasonBadge = document.getElementById('dash-liturgical-season');
     const colorLabel = document.getElementById('dash-liturgical-color');
@@ -2766,7 +2781,7 @@ Encargado de Pastoral                Representante de Profesores`,
       cell.className = `cal-day-cell ${isToday ? 'today' : ''} ${isSelected ? 'selected' : ''}`;
       cell.dataset.date = dateStr;
 
-      const litInfo = LiturgicalCalendar.getLiturgicalInfo(dateObj);
+      const litInfo = LiturgicalCalendar.getLiturgicalInfo(dateObj, { customCelebrations: getCustomCelebrations() });
       let dayEvents = monthEventsMap[dateStr] || [];
 
       // Filtro de categoría activa
@@ -2876,7 +2891,7 @@ Encargado de Pastoral                Representante de Profesores`,
     filteredGroups.forEach(group => {
       const dateParts = group.dateStr.split('-');
       const dateObj = new Date(parseInt(dateParts[0]), parseInt(dateParts[1]) - 1, parseInt(dateParts[2]));
-      const litInfo = LiturgicalCalendar.getLiturgicalInfo(dateObj);
+      const litInfo = LiturgicalCalendar.getLiturgicalInfo(dateObj, { customCelebrations: getCustomCelebrations() });
       const friendlyDate = dayFormatter.format(dateObj);
 
       const groupDiv = document.createElement('div');
@@ -3800,8 +3815,12 @@ Encargado de Pastoral                Representante de Profesores`,
     }
     if (!window.PastoralExports) return;
 
+    const tzid = (typeof Intl !== 'undefined' && typeof Intl.DateTimeFormat === 'function')
+      ? (Intl.DateTimeFormat().resolvedOptions().timeZone || '')
+      : '';
     const { ics, exportedCount, skippedCount } = window.PastoralExports.buildIcsResult(state.events, {
-      schoolName: state.settings.schoolName || 'Pastoral Escolar'
+      schoolName: state.settings.schoolName || 'Pastoral Escolar',
+      tzid
     });
     if (exportedCount === 0) {
       showToast('No hay eventos con fecha válida para exportar a .ics', 'warning');
@@ -4622,15 +4641,30 @@ Encargado de Pastoral                Representante de Profesores`,
   });
 
   // Modal de edición de guión
-  function openScriptEditorModal(script = null) {
+  function openScriptEditorModal(script = null, options = {}) {
     const modal = document.getElementById('script-editor-modal');
     if (!modal) return;
 
-    const isEdit = Boolean(script && script.id && !script.id.startsWith('template-'));
+    const editingTemplateId = options?.editingTemplateId ? String(options.editingTemplateId) : '';
+    const isEdit = Boolean(!editingTemplateId && script && script.id && !script.id.startsWith('template-'));
+    const templateEditInput = document.getElementById('script-edit-template-id');
+    if (templateEditInput) templateEditInput.value = editingTemplateId;
+
     document.getElementById('script-edit-id').value = isEdit ? script.id : '';
-    document.getElementById('script-modal-title').textContent = isEdit 
-      ? 'Editar Guión Litúrgico' 
-      : (script?.title ? `Nuevo Guión: ${script.title}` : 'Nuevo Guión Litúrgico');
+    const saveBtn = document.getElementById('script-editor-save-btn');
+    const saveAsTmplBtn = document.getElementById('script-editor-save-template-btn');
+
+    if (editingTemplateId) {
+      document.getElementById('script-modal-title').textContent = 'Editar Plantilla Propia';
+      if (saveBtn) saveBtn.textContent = 'Guardar Plantilla';
+      if (saveAsTmplBtn) saveAsTmplBtn.style.display = 'none';
+    } else {
+      document.getElementById('script-modal-title').textContent = isEdit
+        ? 'Editar Guión Litúrgico'
+        : (script?.title ? `Nuevo Guión: ${script.title}` : 'Nuevo Guión Litúrgico');
+      if (saveBtn) saveBtn.textContent = 'Guardar Guión';
+      if (saveAsTmplBtn) saveAsTmplBtn.style.display = '';
+    }
 
     document.getElementById('script-input-title').value = script?.title || '';
     document.getElementById('script-input-type').value = script?.type || 'Misa Escolar';
@@ -4776,15 +4810,8 @@ Encargado de Pastoral                Representante de Profesores`,
     });
   });
 
-  // Guardar Guión
-  document.getElementById('script-editor-save-btn')?.addEventListener('click', () => {
+  function collectScriptFormData(id = '') {
     const title = document.getElementById('script-input-title').value.trim();
-    if (!title) {
-      showToast('Por favor ingresa un título para la celebración', 'warning');
-      return;
-    }
-
-    const id = document.getElementById('script-edit-id').value || `script-${Date.now()}`;
 
     // Recoger peticiones
     const petitions = [];
@@ -4802,7 +4829,7 @@ Encargado de Pastoral                Representante de Profesores`,
       if (item) offerings.push({ item, meaning });
     });
 
-    const scriptData = {
+    return {
       id,
       title,
       type: document.getElementById('script-input-type').value,
@@ -4836,6 +4863,76 @@ Encargado de Pastoral                Representante de Profesores`,
         recessionalSong: document.getElementById('script-input-recessional-song').value.trim()
       }
     };
+  }
+
+  function saveCustomTemplateFromForm(existingId = '') {
+    const rawData = collectScriptFormData(existingId);
+    if (!rawData.title) {
+      showToast('Por favor ingresa un título para la plantilla', 'warning');
+      return null;
+    }
+
+    const templatesApi = window.PastoralTemplates;
+    let normalized;
+    if (templatesApi && typeof templatesApi.validateAndNormalizeTemplate === 'function') {
+      const res = templatesApi.validateAndNormalizeTemplate(rawData, { preserveId: Boolean(existingId) });
+      if (!res.ok) {
+        showToast(res.error || 'No se pudo validar la plantilla', 'warning');
+        return null;
+      }
+      normalized = res.template;
+    } else {
+      normalized = {
+        ...rawData,
+        id: existingId || `custom-tmpl-${Date.now()}`,
+        isCustom: true,
+        updatedAt: new Date().toISOString()
+      };
+    }
+
+    const list = getCustomTemplates();
+    const idx = existingId ? list.findIndex(t => t && t.id === existingId) : -1;
+    if (idx >= 0) {
+      list[idx] = normalized;
+    } else {
+      list.unshift(normalized);
+    }
+
+    persistData();
+    if (window.pastoralFirebase && typeof window.pastoralFirebase.pushState === 'function') {
+      window.pastoralFirebase.pushState(state, true);
+    }
+    return normalized;
+  }
+
+  // Guardar como Plantilla desde el editor
+  document.getElementById('script-editor-save-template-btn')?.addEventListener('click', () => {
+    const saved = saveCustomTemplateFromForm('');
+    if (saved) {
+      showToast(`Plantilla "${saved.title}" guardada en Mis plantillas`, 'success');
+    }
+  });
+
+  // Guardar Guión (o actualizar Plantilla Propia en modo edición de plantilla)
+  document.getElementById('script-editor-save-btn')?.addEventListener('click', () => {
+    const editingTemplateId = document.getElementById('script-edit-template-id')?.value || '';
+    if (editingTemplateId) {
+      const updated = saveCustomTemplateFromForm(editingTemplateId);
+      if (!updated) return;
+      document.getElementById('script-editor-modal').style.display = 'none';
+      showToast('Plantilla actualizada con éxito', 'success');
+      openLiturgicalTemplatesModal();
+      return;
+    }
+
+    const title = document.getElementById('script-input-title').value.trim();
+    if (!title) {
+      showToast('Por favor ingresa un título para la celebración', 'warning');
+      return;
+    }
+
+    const id = document.getElementById('script-edit-id').value || `script-${Date.now()}`;
+    const scriptData = collectScriptFormData(id);
 
     if (!Array.isArray(state.liturgicalScripts)) state.liturgicalScripts = [];
     const idx = state.liturgicalScripts.findIndex(s => s.id === id);
@@ -4867,6 +4964,94 @@ Encargado de Pastoral                Representante de Profesores`,
   // MODAL: CATÁLOGO INDEPENDIENTE DE PLANTILLAS LITÚRGICAS
   // ========================================================
 
+  function renderLiturgicalTemplateCard(t, isCustom, idx) {
+    if (window.PastoralTemplates && typeof window.PastoralTemplates.renderTemplateCardHtml === 'function') {
+      return window.PastoralTemplates.renderTemplateCardHtml(t, { isCustom, index: idx });
+    }
+    const petitionsCount = Array.isArray(t.petitions) ? t.petitions.length : 0;
+    const offeringsCount = Array.isArray(t.offertory?.offerings) ? t.offertory.offerings.length : 0;
+    const safeId = escapeHtml(t.id || '');
+    return `
+      <div class="template-preset-card liturgical-preset-card${isCustom ? ' custom-template-card' : ''}" data-template-id="${safeId}" data-template-idx="${idx}">
+        <div class="template-preset-header">
+          <div>
+            <h4 class="template-preset-title">${escapeHtml(t.title)}</h4>
+            <p class="template-preset-desc">${escapeHtml(t.theme || '')}</p>
+          </div>
+          <span class="legend-chip cat-misa" style="white-space:nowrap; font-size:0.75rem;">${escapeHtml(t.type || 'Misa')}</span>
+        </div>
+        <div class="template-preset-meta" style="flex-wrap:wrap; gap:8px;">
+          <span>🙌 ${petitionsCount} peticiones</span>
+          &bull;
+          <span>🍞 ${offeringsCount} ofrendas</span>
+          &bull;
+          <span>🎵 ${escapeHtml(t.initialRites?.entranceSong || 'Canto')}</span>
+        </div>
+        <div class="custom-template-actions">
+          <button type="button" class="btn btn-sm btn-primary btn-use-liturgical-tmpl" data-template-id="${safeId}">Usar esta Plantilla</button>
+          ${isCustom ? `<button type="button" class="btn btn-sm btn-secondary btn-edit-custom-tmpl" data-template-id="${safeId}">Editar</button><button type="button" class="btn btn-sm btn-ghost text-danger btn-delete-custom-tmpl" data-template-id="${safeId}">Eliminar</button>` : ''}
+        </div>
+      </div>
+    `;
+  }
+
+  function renderCustomLiturgicalTemplatesSection() {
+    const customContainer = document.getElementById('custom-liturgical-templates-container');
+    if (!customContainer) return;
+
+    const customList = getCustomTemplates();
+    if (customList.length === 0) {
+      customContainer.innerHTML = `
+        <div class="custom-templates-empty">
+          Aún no tienes plantillas propias. Abre cualquier guión en el editor y pulsa <strong>«Guardar como Plantilla»</strong> o importa un archivo JSON compartido por otro colegio.
+        </div>
+      `;
+      return;
+    }
+
+    customContainer.innerHTML = customList.map((t, idx) => renderLiturgicalTemplateCard(t, true, idx)).join('');
+
+    customContainer.querySelectorAll('.btn-use-liturgical-tmpl').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const tmpl = getCustomTemplates().find(t => t && t.id === btn.dataset.templateId);
+        if (tmpl) useLiturgicalTemplate(tmpl);
+      });
+    });
+
+    customContainer.querySelectorAll('.btn-edit-custom-tmpl').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const tmpl = getCustomTemplates().find(t => t && t.id === btn.dataset.templateId);
+        if (!tmpl) return;
+        const modal = document.getElementById('liturgical-templates-modal');
+        if (modal) modal.style.display = 'none';
+        openScriptEditorModal(tmpl, { editingTemplateId: tmpl.id });
+      });
+    });
+
+    customContainer.querySelectorAll('.btn-delete-custom-tmpl').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.templateId;
+        const tmpl = getCustomTemplates().find(t => t && t.id === id);
+        if (!tmpl) return;
+        openConfirmModal({
+          title: 'Eliminar Plantilla Propia',
+          message: `¿Deseas eliminar la plantilla "${tmpl.title}" de Mis plantillas?`,
+          confirmText: 'Eliminar',
+          confirmBtnClass: 'btn-danger',
+          onConfirm: () => {
+            state.customTemplates = getCustomTemplates().filter(t => t && t.id !== id);
+            persistData();
+            if (window.pastoralFirebase && typeof window.pastoralFirebase.pushState === 'function') {
+              window.pastoralFirebase.pushState(state, true);
+            }
+            renderCustomLiturgicalTemplatesSection();
+            showToast('Plantilla eliminada', 'info');
+          }
+        });
+      });
+    });
+  }
+
   async function openLiturgicalTemplatesModal() {
     const modal = document.getElementById('liturgical-templates-modal');
     const container = document.getElementById('liturgical-templates-container');
@@ -4884,39 +5069,14 @@ Encargado de Pastoral                Representante de Profesores`,
     }
 
     modal.style.display = 'flex';
-    container.innerHTML = liturgicalTemplatesCatalog.map((t, idx) => {
-      const petitionsCount = Array.isArray(t.petitions) ? t.petitions.length : 0;
-      const offeringsCount = Array.isArray(t.offertory?.offerings) ? t.offertory.offerings.length : 0;
-      return `
-        <div class="template-preset-card liturgical-preset-card" data-template-idx="${idx}">
-          <div class="template-preset-header">
-            <div>
-              <h4 class="template-preset-title">${escapeHtml(t.title)}</h4>
-              <p class="template-preset-desc">${escapeHtml(t.theme || '')}</p>
-            </div>
-            <span class="legend-chip cat-misa" style="white-space:nowrap; font-size:0.75rem;">${escapeHtml(t.type || 'Misa')}</span>
-          </div>
-          <div class="template-preset-meta" style="flex-wrap:wrap; gap:8px;">
-            <span>🙌 ${petitionsCount} peticiones</span>
-            &bull;
-            <span>🍞 ${offeringsCount} ofrendas</span>
-            &bull;
-            <span>🎵 ${escapeHtml(t.initialRites?.entranceSong || 'Canto')}</span>
-          </div>
-          <button type="button" class="btn btn-sm btn-primary" style="align-self:flex-start; margin-top:4px;">
-            Usar esta Plantilla
-          </button>
-        </div>
-      `;
-    }).join('');
+    renderCustomLiturgicalTemplatesSection();
 
-    container.querySelectorAll('.liturgical-preset-card').forEach(card => {
-      card.addEventListener('click', () => {
-        const idx = parseInt(card.dataset.templateIdx);
-        const tmpl = liturgicalTemplatesCatalog[idx];
-        if (tmpl) {
-          useLiturgicalTemplate(tmpl);
-        }
+    container.innerHTML = liturgicalTemplatesCatalog.map((t, idx) => renderLiturgicalTemplateCard(t, false, idx)).join('');
+
+    container.querySelectorAll('.btn-use-liturgical-tmpl').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const tmpl = liturgicalTemplatesCatalog.find(t => t.id === btn.dataset.templateId);
+        if (tmpl) useLiturgicalTemplate(tmpl);
       });
     });
 
@@ -4927,6 +5087,58 @@ Encargado de Pastoral                Representante de Profesores`,
     document.getElementById('liturgical-templates-close-btn').onclick = closeHandler;
     document.getElementById('liturgical-templates-cancel-btn').onclick = closeHandler;
   }
+
+  document.getElementById('btn-export-custom-templates')?.addEventListener('click', () => {
+    const customList = getCustomTemplates();
+    if (customList.length === 0) {
+      showToast('No hay plantillas propias para exportar', 'info');
+      return;
+    }
+    const jsonContent = window.PastoralTemplates?.exportTemplatesJson
+      ? window.PastoralTemplates.exportTemplatesJson(customList, { schoolName: state.settings.schoolName })
+      : JSON.stringify({ schema: 'pastoral-liturgical-templates-v1', templates: customList }, null, 2);
+    downloadBlob(jsonContent, 'plantillas-liturgicas-propias.json', 'application/json;charset=utf-8;');
+    showToast(`Exportadas ${customList.length} plantilla(s) propia(s) a JSON`, 'success');
+  });
+
+  document.getElementById('btn-import-custom-templates')?.addEventListener('click', () => {
+    const fileInput = document.getElementById('input-import-custom-templates');
+    if (fileInput) {
+      fileInput.value = '';
+      fileInput.click();
+    }
+  });
+
+  document.getElementById('input-import-custom-templates')?.addEventListener('change', (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const api = window.PastoralTemplates;
+      if (!api || typeof api.parseImportedTemplatesJson !== 'function') {
+        showToast('Módulo de plantillas no disponible', 'error');
+        return;
+      }
+      const res = api.parseImportedTemplatesJson(String(reader.result || ''));
+      if (!res.ok) {
+        showToast(res.error || 'Archivo de plantillas inválido', 'error');
+        return;
+      }
+      const list = getCustomTemplates();
+      res.templates.slice().reverse().forEach(tmpl => list.unshift(tmpl));
+      persistData();
+      if (window.pastoralFirebase && typeof window.pastoralFirebase.pushState === 'function') {
+        window.pastoralFirebase.pushState(state, true);
+      }
+      renderCustomLiturgicalTemplatesSection();
+      const extraMsg = res.skippedCount > 0 ? ` (${res.skippedCount} omitida(s) por formato inválido)` : '';
+      showToast(`Importadas ${res.templates.length} plantilla(s)${extraMsg}`, 'success');
+    };
+    reader.onerror = () => {
+      showToast('Error al leer el archivo JSON seleccionado', 'error');
+    };
+    reader.readAsText(file);
+  });
 
   function useLiturgicalTemplate(tmpl) {
     const modal = document.getElementById('liturgical-templates-modal');
@@ -6347,7 +6559,7 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
     });
 
     // Preparar contexto pastoral para el prompt de sistema
-    const litInfo = LiturgicalCalendar.getLiturgicalInfo(new Date());
+    const litInfo = LiturgicalCalendar.getLiturgicalInfo(new Date(), { customCelebrations: getCustomCelebrations() });
     const gospelSummary = state.dailyReadings?.gospel?.title 
       ? `${cleanScriptureText(state.dailyReadings.gospel.title)} - ${cleanScriptureText(state.dailyReadings.gospel.shortText || '')}`
       : '';
@@ -6880,8 +7092,161 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
     }
 
     updateSettingsAppearanceUI();
+    renderCustomCelebrationsList();
     renderBackupsList();
   }
+
+  const MONTH_NAMES_ES = [
+    '', 'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
+    'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'
+  ];
+
+  const CELEB_COLOR_HEX = {
+    Blanco: '#eab308',
+    Rojo: '#dc2626',
+    Morado: '#7c3aed',
+    Verde: '#16a34a'
+  };
+
+  function resetCustomCelebrationForm() {
+    const editIdEl = document.getElementById('custom-celeb-edit-id');
+    const nameEl = document.getElementById('custom-celeb-name');
+    const monthEl = document.getElementById('custom-celeb-month');
+    const dayEl = document.getElementById('custom-celeb-day');
+    const rankEl = document.getElementById('custom-celeb-rank');
+    const colorEl = document.getElementById('custom-celeb-color');
+    const saveBtn = document.getElementById('btn-save-custom-celebration');
+    const cancelBtn = document.getElementById('btn-cancel-custom-celebration');
+    if (editIdEl) editIdEl.value = '';
+    if (nameEl) nameEl.value = '';
+    if (monthEl) monthEl.value = '1';
+    if (dayEl) dayEl.value = '1';
+    if (rankEl) rankEl.value = 'solemnidad';
+    if (colorEl) colorEl.value = 'Blanco';
+    if (saveBtn) saveBtn.textContent = '+ Agregar Celebración';
+    if (cancelBtn) cancelBtn.style.display = 'none';
+  }
+
+  function renderCustomCelebrationsList() {
+    const container = document.getElementById('custom-celebrations-list');
+    if (!container) return;
+
+    const list = [...getCustomCelebrations()].sort((a, b) => (a.month - b.month) || (a.day - b.day));
+    if (list.length === 0) {
+      container.innerHTML = '<p style="font-size:0.84rem; color:var(--text-muted); margin:0;">No hay celebraciones propias registradas aún.</p>';
+      return;
+    }
+
+    const rankLabels = { solemnidad: 'Solemnidad', fiesta: 'Fiesta', memoria: 'Memoria' };
+
+    container.innerHTML = list.map(c => {
+      const cid = escapeHtml(String(c.id || `${c.month}-${c.day}-${c.name}`));
+      const monthName = MONTH_NAMES_ES[Number(c.month)] || String(c.month);
+      const rankLabel = rankLabels[String(c.rank || 'memoria').toLowerCase()] || 'Memoria';
+      const dotHex = CELEB_COLOR_HEX[c.color] || '#eab308';
+      return `
+        <div class="custom-celebration-row" data-celeb-id="${cid}">
+          <div class="custom-celebration-info">
+            <span class="custom-celeb-dot" style="background-color:${dotHex};" title="${escapeHtml(c.color || 'Blanco')}"></span>
+            <div>
+              <div style="font-weight:600; font-size:0.9rem;">${escapeHtml(c.name)}</div>
+              <div class="custom-celeb-meta">${escapeHtml(String(c.day))} de ${escapeHtml(monthName)} &bull; ${escapeHtml(rankLabel)} &bull; Color: ${escapeHtml(c.color || 'Blanco')}</div>
+            </div>
+          </div>
+          <div class="custom-celeb-actions">
+            <button type="button" class="btn btn-sm btn-secondary btn-edit-custom-celeb" data-celeb-id="${cid}">Editar</button>
+            <button type="button" class="btn btn-sm btn-ghost text-danger btn-delete-custom-celeb" data-celeb-id="${cid}">Eliminar</button>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    container.querySelectorAll('.btn-edit-custom-celeb').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const targetId = btn.dataset.celebId;
+        const found = getCustomCelebrations().find(c => String(c.id || `${c.month}-${c.day}-${c.name}`) === targetId);
+        if (!found) return;
+        document.getElementById('custom-celeb-edit-id').value = targetId;
+        document.getElementById('custom-celeb-name').value = found.name || '';
+        document.getElementById('custom-celeb-month').value = String(found.month || 1);
+        document.getElementById('custom-celeb-day').value = String(found.day || 1);
+        document.getElementById('custom-celeb-rank').value = String(found.rank || 'memoria').toLowerCase();
+        document.getElementById('custom-celeb-color').value = found.color || 'Blanco';
+        const saveBtn = document.getElementById('btn-save-custom-celebration');
+        const cancelBtn = document.getElementById('btn-cancel-custom-celebration');
+        if (saveBtn) saveBtn.textContent = 'Guardar Celebración';
+        if (cancelBtn) cancelBtn.style.display = '';
+      });
+    });
+
+    container.querySelectorAll('.btn-delete-custom-celeb').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const targetId = btn.dataset.celebId;
+        const listRef = getCustomCelebrations();
+        state.settings.customCelebrations = listRef.filter(
+          c => String(c.id || `${c.month}-${c.day}-${c.name}`) !== targetId
+        );
+        persistData();
+        if (window.pastoralFirebase && typeof window.pastoralFirebase.pushState === 'function') {
+          window.pastoralFirebase.pushState(state, true);
+        }
+        resetCustomCelebrationForm();
+        renderCustomCelebrationsList();
+        renderDashboard();
+        showToast('Celebración propia eliminada', 'info');
+      });
+    });
+  }
+
+  document.getElementById('btn-save-custom-celebration')?.addEventListener('click', () => {
+    const name = document.getElementById('custom-celeb-name')?.value.trim() || '';
+    const month = parseInt(document.getElementById('custom-celeb-month')?.value, 10);
+    const day = parseInt(document.getElementById('custom-celeb-day')?.value, 10);
+    const rank = (document.getElementById('custom-celeb-rank')?.value || 'memoria').toLowerCase();
+    const color = document.getElementById('custom-celeb-color')?.value || 'Blanco';
+    const editId = document.getElementById('custom-celeb-edit-id')?.value || '';
+
+    if (!name) {
+      showToast('Ingresa un nombre para la celebración propia', 'warning');
+      return;
+    }
+    const maxDays = [0, 31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month] || 31;
+    if (!Number.isFinite(month) || month < 1 || month > 12 || !Number.isFinite(day) || day < 1 || day > maxDays) {
+      showToast('Selecciona un mes y día válidos', 'warning');
+      return;
+    }
+
+    const listRef = getCustomCelebrations();
+    const entry = {
+      id: editId || `celeb-${Date.now()}`,
+      month,
+      day,
+      name,
+      rank,
+      color
+    };
+
+    if (editId) {
+      const idx = listRef.findIndex(c => String(c.id || `${c.month}-${c.day}-${c.name}`) === editId);
+      if (idx >= 0) listRef[idx] = entry;
+      else listRef.push(entry);
+    } else {
+      listRef.push(entry);
+    }
+
+    persistData();
+    if (window.pastoralFirebase && typeof window.pastoralFirebase.pushState === 'function') {
+      window.pastoralFirebase.pushState(state, true);
+    }
+    resetCustomCelebrationForm();
+    renderCustomCelebrationsList();
+    renderDashboard();
+    showToast(editId ? 'Celebración propia actualizada' : 'Celebración propia agregada', 'success');
+  });
+
+  document.getElementById('btn-cancel-custom-celebration')?.addEventListener('click', () => {
+    resetCustomCelebrationForm();
+  });
 
   function updateSettingsProviderUI(provider) {
     const keyLabel = document.getElementById('settings-key-label');
@@ -7457,7 +7822,7 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
     const modal = document.getElementById('welcome-modal');
     if (!modal) return;
 
-    const litInfo = LiturgicalCalendar.getLiturgicalInfo(new Date());
+    const litInfo = LiturgicalCalendar.getLiturgicalInfo(new Date(), { customCelebrations: getCustomCelebrations() });
 
     document.getElementById('welcome-school-subtitle').textContent = state.settings.schoolName || 'Organizador Pastoral';
     document.getElementById('welcome-season-label').textContent = litInfo.season;

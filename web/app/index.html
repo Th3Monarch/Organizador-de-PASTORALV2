@@ -1006,6 +1006,64 @@
             </div>
           </div>
 
+          <!-- Tarjeta: Celebraciones Propias del Colegio -->
+          <div class="settings-card" id="settings-card-custom-celebrations">
+            <h3 class="settings-card-title">Celebraciones Propias del Colegio</h3>
+            <p class="settings-card-desc">
+              Agrega el Santo Patrono, aniversario del colegio o celebraciones diocesanas propias. Se integrarán en el calendario respetando la precedencia litúrgica oficial.
+            </p>
+            <input type="hidden" id="custom-celeb-edit-id">
+            <div class="custom-celebrations-form-grid">
+              <div class="form-group">
+                <label for="custom-celeb-name">Nombre de la celebración *</label>
+                <input type="text" id="custom-celeb-name" placeholder="ej: Santo Patrono / Aniversario del Colegio">
+              </div>
+              <div class="form-group">
+                <label for="custom-celeb-month">Mes</label>
+                <select id="custom-celeb-month">
+                  <option value="1">Enero</option>
+                  <option value="2">Febrero</option>
+                  <option value="3">Marzo</option>
+                  <option value="4">Abril</option>
+                  <option value="5">Mayo</option>
+                  <option value="6">Junio</option>
+                  <option value="7">Julio</option>
+                  <option value="8">Agosto</option>
+                  <option value="9">Septiembre</option>
+                  <option value="10">Octubre</option>
+                  <option value="11">Noviembre</option>
+                  <option value="12">Diciembre</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="custom-celeb-day">Día</label>
+                <input type="number" id="custom-celeb-day" min="1" max="31" value="1">
+              </div>
+              <div class="form-group">
+                <label for="custom-celeb-rank">Rango</label>
+                <select id="custom-celeb-rank">
+                  <option value="solemnidad">Solemnidad</option>
+                  <option value="fiesta">Fiesta</option>
+                  <option value="memoria">Memoria</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="custom-celeb-color">Color</label>
+                <select id="custom-celeb-color">
+                  <option value="Blanco">Blanco</option>
+                  <option value="Rojo">Rojo</option>
+                  <option value="Morado">Morado</option>
+                  <option value="Verde">Verde</option>
+                </select>
+              </div>
+            </div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; margin-bottom:14px;">
+              <button type="button" class="btn btn-sm btn-primary" id="btn-save-custom-celebration">+ Agregar Celebración</button>
+              <button type="button" class="btn btn-sm btn-ghost" id="btn-cancel-custom-celebration" style="display:none;">Cancelar edición</button>
+            </div>
+            <div id="custom-celebrations-list" class="custom-celebrations-list"></div>
+          </div>
+
           <!-- Tarjeta: Personalización de Colores y Apariencia -->
           <div class="settings-card" id="settings-card-appearance">
             <div style="display:flex; align-items:center; gap:10px; margin-bottom:16px;">
@@ -1712,6 +1770,7 @@
       </div>
       <div class="modal-body script-editor-body">
         <input type="hidden" id="script-edit-id">
+        <input type="hidden" id="script-edit-template-id">
 
         <!-- Selector de Plantilla Rápida -->
         <div class="template-quick-picker-box mb-3" style="background:var(--bg-secondary); padding:10px 14px; border-radius:var(--radius-md); border:1px solid var(--border-color); display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
@@ -1878,6 +1937,7 @@
       </div>
       <div class="modal-footer">
         <button class="btn btn-secondary" id="script-editor-cancel-btn">Cancelar</button>
+        <button type="button" class="btn btn-secondary" id="script-editor-save-template-btn" title="Guardar este contenido en Mis plantillas para reutilizarlo">Guardar como Plantilla</button>
         <button class="btn btn-primary" id="script-editor-save-btn">Guardar Guión</button>
       </div>
     </div>
@@ -1913,9 +1973,21 @@
         <button class="btn btn-icon btn-sm" id="liturgical-templates-close-btn">&times;</button>
       </div>
       <div class="modal-body">
-        <p class="modal-desc" style="color:var(--text-muted); font-size:0.9rem; margin-bottom:18px;">
-          Selecciona una plantilla oficial para celebraciones del colegio. Al pulsar <strong>«Usar esta Plantilla»</strong>, se cargará en el editor con moniciones, lecturas bíblicas, peticiones y ofrendas escolares para que la personalices y guardes como tu propia celebración.
+        <p class="modal-desc" style="color:var(--text-muted); font-size:0.9rem; margin-bottom:14px;">
+          Selecciona una plantilla oficial o propia para celebraciones del colegio. Al pulsar <strong>«Usar esta Plantilla»</strong>, se cargará en el editor con moniciones, lecturas bíblicas, peticiones y ofrendas escolares para que la personalices y guardes como tu propia celebración.
         </p>
+
+        <div class="templates-io-toolbar">
+          <h4 class="liturgical-templates-section-title">Mis Plantillas del Colegio</h4>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button type="button" class="btn btn-sm btn-secondary" id="btn-export-custom-templates">Exportar JSON</button>
+            <button type="button" class="btn btn-sm btn-secondary" id="btn-import-custom-templates">Importar JSON</button>
+            <input type="file" id="input-import-custom-templates" accept=".json,application/json" style="display:none;">
+          </div>
+        </div>
+        <div class="event-templates-grid" id="custom-liturgical-templates-container" style="margin-bottom:20px;"></div>
+
+        <h4 class="liturgical-templates-section-title" style="margin-bottom:10px;">Plantillas Oficiales del Colegio</h4>
         <div class="event-templates-grid" id="liturgical-templates-container"></div>
       </div>
       <div class="modal-footer">

@@ -179,6 +179,158 @@
     return cleaned || `ev_${idx + 1}`;
   }
 
+  function isValidTimeZone(tzid) {
+    if (!tzid || typeof tzid !== 'string' || !tzid.trim()) return false;
+    if (typeof Intl === 'undefined' || typeof Intl.DateTimeFormat !== 'function') return false;
+    try {
+      new Intl.DateTimeFormat('en-US', { timeZone: tzid.trim() });
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function createTzPartsFormatter(tzid) {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: tzid,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23'
+    });
+  }
+
+  function getTzOffsetMinutes(utcMs, dtf) {
+    const parts = dtf.formatToParts(new Date(utcMs));
+    const map = {};
+    for (let i = 0; i < parts.length; i++) {
+      map[parts[i].type] = parts[i].value;
+    }
+    const y = parseInt(map.year, 10);
+    const m = parseInt(map.month, 10);
+    const d = parseInt(map.day, 10);
+    const hh = parseInt(map.hour, 10) % 24;
+    const mm = parseInt(map.minute, 10);
+    const ss = parseInt(map.second, 10);
+    const asUtc = Date.UTC(y, m - 1, d, hh, mm, ss);
+    return Math.round((asUtc - utcMs) / 60000);
+  }
+
+  function formatUtcOffset(offsetMinutes) {
+    const sign = offsetMinutes >= 0 ? '+' : '-';
+    const abs = Math.abs(Math.round(offsetMinutes));
+    return `${sign}${pad2(Math.floor(abs / 60))}${pad2(abs % 60)}`;
+  }
+
+  function getTzShortName(utcMs, tzid) {
+    try {
+      const dtf = new Intl.DateTimeFormat('en-US', { timeZone: tzid, timeZoneName: 'short' });
+      const parts = dtf.formatToParts(new Date(utcMs));
+      const found = parts.find(p => p.type === 'timeZoneName');
+      return found && found.value ? found.value.replace(/[^A-Za-z0-9_+-]/g, '') : '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  function formatUtcCompact(utcMs) {
+    const dt = new Date(utcMs);
+    return (
+      `${dt.getUTCFullYear()}${pad2(dt.getUTCMonth() + 1)}${pad2(dt.getUTCDate())}` +
+      `T${pad2(dt.getUTCHours())}${pad2(dt.getUTCMinutes())}${pad2(dt.getUTCSeconds())}Z`
+    );
+  }
+
+  function formatLocalFromUtcAndOffset(utcMs, offsetMinutes) {
+    const dt = new Date(utcMs + offsetMinutes * 60000);
+    return (
+      `${dt.getUTCFullYear()}${pad2(dt.getUTCMonth() + 1)}${pad2(dt.getUTCDate())}` +
+      `T${pad2(dt.getUTCHours())}${pad2(dt.getUTCMinutes())}${pad2(dt.getUTCSeconds())}`
+    );
+  }
+
+  function localDateTimeToUtcCompact(ymd, hh, mm, ss, dtf) {
+    const guess = Date.UTC(ymd.year, ymd.month - 1, ymd.day, hh, mm, ss);
+    const off1 = getTzOffsetMinutes(guess, dtf);
+    const pass1 = guess - off1 * 60000;
+    const off2 = getTzOffsetMinutes(pass1, dtf);
+    return formatUtcCompact(guess - off2 * 60000);
+  }
+
+  function findDstTransitionsForYear(year, tzid, dtf) {
+    const transitions = [];
+    const startMs = Date.UTC(year, 0, 1, 0, 0, 0);
+    const endMs = Date.UTC(year + 1, 0, 1, 0, 0, 0);
+    const stepMs = 12 * 3600 * 1000;
+
+    let prevMs = startMs;
+    let prevOff = getTzOffsetMinutes(prevMs, dtf);
+
+    for (let t = startMs + stepMs; t <= endMs; t += stepMs) {
+      const currOff = getTzOffsetMinutes(t, dtf);
+      if (currOff !== prevOff) {
+        let lo = prevMs;
+        let hi = t;
+        while (hi - lo > 60000) {
+          const mid = lo + Math.floor((hi - lo) / 120000) * 60000;
+          if (mid === lo) break;
+          if (getTzOffsetMinutes(mid, dtf) === prevOff) {
+            lo = mid;
+          } else {
+            hi = mid;
+          }
+        }
+        const kind = currOff > prevOff ? 'DAYLIGHT' : 'STANDARD';
+        transitions.push({
+          kind,
+          dtstartLocal: formatLocalFromUtcAndOffset(hi, prevOff),
+          offsetFrom: formatUtcOffset(prevOff),
+          offsetTo: formatUtcOffset(currOff),
+          tzName: getTzShortName(hi + 3600000, tzid)
+        });
+        prevOff = currOff;
+      }
+      prevMs = t;
+    }
+
+    return transitions;
+  }
+
+  function buildVtimezoneLines(tzid, years, dtf) {
+    const uniqueYears = Array.from(new Set(years && years.length ? years : [new Date().getFullYear()])).sort((a, b) => a - b);
+    const allTransitions = [];
+    uniqueYears.forEach(yr => {
+      findDstTransitionsForYear(yr, tzid, dtf).forEach(tr => allTransitions.push(tr));
+    });
+
+    const out = ['BEGIN:VTIMEZONE', `TZID:${tzid}`];
+    if (allTransitions.length === 0) {
+      const sampleMs = Date.UTC(uniqueYears[0], 0, 1, 12, 0, 0);
+      const offsetStr = formatUtcOffset(getTzOffsetMinutes(sampleMs, dtf));
+      const tzName = getTzShortName(sampleMs, tzid);
+      out.push('BEGIN:STANDARD');
+      out.push('DTSTART:19700101T000000');
+      out.push(`TZOFFSETFROM:${offsetStr}`);
+      out.push(`TZOFFSETTO:${offsetStr}`);
+      if (tzName) out.push(`TZNAME:${tzName}`);
+      out.push('END:STANDARD');
+    } else {
+      allTransitions.forEach(tr => {
+        out.push(`BEGIN:${tr.kind}`);
+        out.push(`DTSTART:${tr.dtstartLocal}`);
+        out.push(`TZOFFSETFROM:${tr.offsetFrom}`);
+        out.push(`TZOFFSETTO:${tr.offsetTo}`);
+        if (tr.tzName) out.push(`TZNAME:${tr.tzName}`);
+        out.push(`END:${tr.kind}`);
+      });
+    }
+    out.push('END:VTIMEZONE');
+    return out;
+  }
+
   function buildIcsResult(events = [], options = {}) {
     const list = Array.isArray(events) ? events : [];
     const prodId = options.prodId || '-//Organizador Pastoral//ES';
@@ -187,6 +339,10 @@
     const defaultDurationMin = Number(options.defaultDurationMinutes) > 0
       ? Number(options.defaultDurationMinutes)
       : 60;
+    const tzid = (typeof options.tzid === 'string' && isValidTimeZone(options.tzid))
+      ? options.tzid.trim()
+      : '';
+    const tzDtf = tzid ? createTzPartsFormatter(tzid) : null;
 
     const lines = [
       'BEGIN:VCALENDAR',
@@ -196,6 +352,16 @@
       'METHOD:PUBLISH',
       `X-WR-CALNAME:${escapeIcs(calName)}`
     ];
+
+    if (tzid && tzDtf) {
+      const timedYears = [];
+      list.forEach(e => {
+        if (!e || typeof e !== 'object') return;
+        const ymd = parseIsoYmdStrict(e.date);
+        if (ymd && parseTimeHmStrict(e.time)) timedYears.push(ymd.year);
+      });
+      buildVtimezoneLines(tzid, timedYears, tzDtf).forEach(l => lines.push(l));
+    }
 
     const rruleFreqMap = {
       daily: 'DAILY',
@@ -245,8 +411,15 @@
         const endMm = endRem % 60;
         const endYmd = dayOffset > 0 ? addDaysToYmd(startYmd, dayOffset) : startYmd;
 
-        lines.push(`DTSTART:${startYmd.compact}T${pad2(startTime.hh)}${pad2(startTime.mm)}00`);
-        lines.push(`DTEND:${endYmd.compact}T${pad2(endHh)}${pad2(endMm)}00`);
+        const startStamp = `${startYmd.compact}T${pad2(startTime.hh)}${pad2(startTime.mm)}00`;
+        const endStamp = `${endYmd.compact}T${pad2(endHh)}${pad2(endMm)}00`;
+        if (tzid) {
+          lines.push(`DTSTART;TZID=${tzid}:${startStamp}`);
+          lines.push(`DTEND;TZID=${tzid}:${endStamp}`);
+        } else {
+          lines.push(`DTSTART:${startStamp}`);
+          lines.push(`DTEND:${endStamp}`);
+        }
       } else {
         isAllDay = true;
         const nextYmd = addDaysToYmd(startYmd, 1);
@@ -287,10 +460,14 @@
         if (e.repeatUntil) {
           const untilYmd = parseIsoYmdStrict(e.repeatUntil);
           if (untilYmd && untilYmd.compact >= startYmd.compact) {
-            // RFC 5545 §3.3.10: UNTIL debe coincidir en tipo con DTSTART (DATE vs floating DATE-TIME)
-            rrule += isAllDay
-              ? `;UNTIL=${untilYmd.compact}`
-              : `;UNTIL=${untilYmd.compact}T235959`;
+            // RFC 5545 §3.3.10: con TZID, UNTIL debe ir en UTC con sufijo Z; en flotante, local sin Z
+            if (isAllDay) {
+              rrule += `;UNTIL=${untilYmd.compact}`;
+            } else if (tzid && tzDtf) {
+              rrule += `;UNTIL=${localDateTimeToUtcCompact(untilYmd, 23, 59, 59, tzDtf)}`;
+            } else {
+              rrule += `;UNTIL=${untilYmd.compact}T235959`;
+            }
           }
         }
         lines.push(rrule);

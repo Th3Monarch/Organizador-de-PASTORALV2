@@ -253,8 +253,250 @@ const DEFAULT_LITURGICAL_TEMPLATES = [
   }
 ];
 
+const TEMPLATE_EXPORT_SCHEMA = 'pastoral-liturgical-templates-v1';
+
+function escapeHtml(str) {
+  return String(str == null ? '' : str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#039;');
+}
+
+function isPlainObject(val) {
+  return Boolean(val) && typeof val === 'object' && !Array.isArray(val);
+}
+
+function cleanTextField(val, maxLen = 8000) {
+  if (val == null) return '';
+  if (typeof val !== 'string' && typeof val !== 'number' && typeof val !== 'boolean') return '';
+  return String(val).trim().slice(0, maxLen);
+}
+
+function generateCustomTemplateId() {
+  return `custom-tmpl-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+/**
+ * Valida el esquema de una plantilla litúrgica y devuelve una copia normalizada.
+ */
+function validateAndNormalizeTemplate(raw, options = {}) {
+  if (!isPlainObject(raw)) {
+    return { ok: false, error: 'La plantilla debe ser un objeto JSON válido.' };
+  }
+
+  const title = cleanTextField(raw.title, 200);
+  if (!title) {
+    return { ok: false, error: 'La plantilla debe incluir un título válido.' };
+  }
+
+  const objectFields = ['initialRites', 'wordLiturgy', 'offertory', 'communion', 'concludingRites'];
+  for (let i = 0; i < objectFields.length; i++) {
+    const key = objectFields[i];
+    if (raw[key] !== undefined && raw[key] !== null && !isPlainObject(raw[key])) {
+      return { ok: false, error: `El campo "${key}" debe ser un objeto.` };
+    }
+  }
+  if (raw.petitions !== undefined && raw.petitions !== null && !Array.isArray(raw.petitions)) {
+    return { ok: false, error: 'El campo "petitions" debe ser una lista.' };
+  }
+  if (raw.offertory && raw.offertory.offerings !== undefined && raw.offertory.offerings !== null && !Array.isArray(raw.offertory.offerings)) {
+    return { ok: false, error: 'El campo "offertory.offerings" debe ser una lista.' };
+  }
+
+  const ir = raw.initialRites || {};
+  const wl = raw.wordLiturgy || {};
+  const off = raw.offertory || {};
+  const com = raw.communion || {};
+  const con = raw.concludingRites || {};
+
+  const petitions = Array.isArray(raw.petitions)
+    ? raw.petitions
+        .filter(p => isPlainObject(p) && cleanTextField(p.intention, 2000))
+        .map(p => ({
+          intention: cleanTextField(p.intention, 2000),
+          response: cleanTextField(p.response, 300) || 'Te lo pedimos, Señor.'
+        }))
+    : [];
+
+  const offerings = Array.isArray(off.offerings)
+    ? off.offerings
+        .filter(o => isPlainObject(o) && cleanTextField(o.item, 300))
+        .map(o => ({
+          item: cleanTextField(o.item, 300),
+          meaning: cleanTextField(o.meaning, 2000)
+        }))
+    : [];
+
+  const rawId = typeof raw.id === 'string' ? raw.id.trim() : '';
+  const id = (options.preserveId && rawId && !rawId.startsWith('template-'))
+    ? rawId
+    : generateCustomTemplateId();
+
+  const template = {
+    id,
+    title,
+    type: cleanTextField(raw.type, 100) || 'Misa Escolar',
+    theme: cleanTextField(raw.theme, 500),
+    isCustom: true,
+    updatedAt: (typeof raw.updatedAt === 'string' && raw.updatedAt.trim())
+      ? raw.updatedAt.trim()
+      : new Date().toISOString(),
+    initialRites: {
+      entranceCommentary: cleanTextField(ir.entranceCommentary),
+      entranceSong: cleanTextField(ir.entranceSong, 300),
+      penitentialAct: cleanTextField(ir.penitentialAct)
+    },
+    wordLiturgy: {
+      wordCommentary: cleanTextField(wl.wordCommentary),
+      firstReading: cleanTextField(wl.firstReading),
+      psalm: cleanTextField(wl.psalm),
+      gospel: cleanTextField(wl.gospel),
+      homilyNotes: cleanTextField(wl.homilyNotes)
+    },
+    petitions,
+    offertory: {
+      offertoryCommentary: cleanTextField(off.offertoryCommentary),
+      offerings,
+      offertorySong: cleanTextField(off.offertorySong, 300)
+    },
+    communion: {
+      communionCommentary: cleanTextField(com.communionCommentary),
+      communionSong: cleanTextField(com.communionSong, 300)
+    },
+    concludingRites: {
+      thanksgivingPrayer: cleanTextField(con.thanksgivingPrayer),
+      recessionalSong: cleanTextField(con.recessionalSong, 300)
+    }
+  };
+
+  return { ok: true, template };
+}
+
+/**
+ * Serializa un arreglo de plantillas propias en JSON portable para compartir entre colegios.
+ */
+function exportTemplatesJson(templates = [], options = {}) {
+  const list = Array.isArray(templates) ? templates : [];
+  const normalized = list
+    .map(t => validateAndNormalizeTemplate(t, { preserveId: true }))
+    .filter(r => r.ok)
+    .map(r => r.template);
+
+  return JSON.stringify({
+    schema: TEMPLATE_EXPORT_SCHEMA,
+    exportedAt: new Date().toISOString(),
+    schoolName: cleanTextField(options.schoolName, 200) || 'Colegio Católico',
+    templates: normalized
+  }, null, 2);
+}
+
+/**
+ * Valida e importa un archivo JSON de plantillas compartidas.
+ */
+function parseImportedTemplatesJson(jsonInput) {
+  let parsed = jsonInput;
+  if (typeof jsonInput === 'string') {
+    try {
+      parsed = JSON.parse(jsonInput);
+    } catch (_) {
+      return { ok: false, error: 'El archivo no contiene un JSON válido.' };
+    }
+  }
+
+  let rawList = null;
+  if (Array.isArray(parsed)) {
+    rawList = parsed;
+  } else if (isPlainObject(parsed)) {
+    if (parsed.schema !== undefined && parsed.schema !== TEMPLATE_EXPORT_SCHEMA) {
+      return { ok: false, error: 'Esquema de plantillas no reconocido.' };
+    }
+    if (Array.isArray(parsed.templates)) {
+      rawList = parsed.templates;
+    } else if (typeof parsed.title === 'string' && parsed.templates === undefined) {
+      rawList = [parsed];
+    } else {
+      return { ok: false, error: 'El archivo JSON no contiene una lista válida de plantillas.' };
+    }
+  } else {
+    return { ok: false, error: 'Formato de importación inválido.' };
+  }
+
+  const templates = [];
+  let skippedCount = 0;
+
+  rawList.forEach(item => {
+    const res = validateAndNormalizeTemplate(item, { preserveId: false });
+    if (res.ok) {
+      templates.push(res.template);
+    } else {
+      skippedCount++;
+    }
+  });
+
+  if (templates.length === 0) {
+    return { ok: false, error: 'No se encontraron plantillas litúrgicas válidas en el archivo.' };
+  }
+
+  return { ok: true, templates, skippedCount };
+}
+
+/**
+ * Genera el HTML seguro (con escape HTML) de una tarjeta de plantilla para el catálogo.
+ */
+function renderTemplateCardHtml(tmpl, options = {}) {
+  const t = tmpl || {};
+  const isCustom = Boolean(options.isCustom);
+  const petitionsCount = Array.isArray(t.petitions) ? t.petitions.length : 0;
+  const offeringsCount = Array.isArray(t.offertory?.offerings) ? t.offertory.offerings.length : 0;
+  const safeId = escapeHtml(t.id || '');
+  const idxAttr = options.index !== undefined ? `data-template-idx="${escapeHtml(options.index)}"` : '';
+
+  return `
+    <div class="template-preset-card liturgical-preset-card${isCustom ? ' custom-template-card' : ''}" data-template-id="${safeId}" ${idxAttr}>
+      <div class="template-preset-header">
+        <div>
+          <h4 class="template-preset-title">${escapeHtml(t.title || 'Sin título')}</h4>
+          <p class="template-preset-desc">${escapeHtml(t.theme || '')}</p>
+        </div>
+        <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+          ${isCustom ? '<span class="legend-chip custom-tmpl-badge">Propia</span>' : ''}
+          <span class="legend-chip cat-misa" style="white-space:nowrap; font-size:0.75rem;">${escapeHtml(t.type || 'Misa')}</span>
+        </div>
+      </div>
+      <div class="template-preset-meta" style="flex-wrap:wrap; gap:8px;">
+        <span>🙌 ${petitionsCount} peticiones</span>
+        &bull;
+        <span>🍞 ${offeringsCount} ofrendas</span>
+        &bull;
+        <span>🎵 ${escapeHtml(t.initialRites?.entranceSong || 'Canto')}</span>
+      </div>
+      <div class="custom-template-actions">
+        <button type="button" class="btn btn-sm btn-primary btn-use-liturgical-tmpl" data-template-id="${safeId}">
+          Usar esta Plantilla
+        </button>
+        ${isCustom ? `
+          <button type="button" class="btn btn-sm btn-secondary btn-edit-custom-tmpl" data-template-id="${safeId}">
+            Editar
+          </button>
+          <button type="button" class="btn btn-sm btn-ghost text-danger btn-delete-custom-tmpl" data-template-id="${safeId}">
+            Eliminar
+          </button>
+        ` : ''}
+      </div>
+    </div>
+  `;
+}
+
 const PastoralTemplates = {
-  DEFAULT_LITURGICAL_TEMPLATES
+  DEFAULT_LITURGICAL_TEMPLATES,
+  TEMPLATE_EXPORT_SCHEMA,
+  escapeHtml,
+  validateAndNormalizeTemplate,
+  exportTemplatesJson,
+  parseImportedTemplatesJson,
+  renderTemplateCardHtml
 };
 
 if (typeof module !== 'undefined' && module.exports) {
