@@ -1,31 +1,23 @@
 /**
- * import-cronograma.js - Importador directo del Cronograma de Actividades (I Momento Pedagógico 2026-2027)
- * Colegio Nuestra Señora de Fátima
+ * import-cronograma.js
+ * Importador CLI de respaldo para el Cronograma de Actividades (I Momento Pedagógico 2026-2027)
+ * Compatible con Organizador Pastoral v2.8.0 (Desktop Electron: userData/pastoral-data.json).
+ *
+ * Nota de arquitectura v2.8.0:
+ * - Para importación interactiva dentro de Desktop y WebApp PWA (web/app/), la app integra
+ *   el módulo compartido `PastoralBatchImport` (`shared/pastoral-batch-import.js`, sincronizado
+ *   hacia `renderer/` y `web/app/` mediante `scripts/sync-shared.js` / `npm run sync:shared`)
+ *   y las herramientas IA `preview_batch_events` / `batch_create_events`.
+ * - Este script CLI permite cargar el cronograma base de forma directa y atómica sobre
+ *   `pastoral-data.json` o sobre un archivo JSON indicado con `--file <ruta>`.
  */
+
+'use strict';
+
 const fs = require('fs');
 const path = require('path');
 
-// Obtener ruta de pastoral-data.json según el sistema operativo
-let userDataPath = '';
-if (process.platform === 'win32') {
-  userDataPath = path.join(process.env.APPDATA || '', 'organizador-pastoral');
-} else if (process.platform === 'darwin') {
-  userDataPath = path.join(process.env.HOME || '', 'Library', 'Application Support', 'organizador-pastoral');
-} else {
-  userDataPath = path.join(process.env.HOME || '', '.config', 'organizador-pastoral');
-}
-
-const dataFile = path.join(userDataPath, 'pastoral-data.json');
-
-if (!fs.existsSync(dataFile)) {
-  console.error('No se encontró el archivo de base de datos en:', dataFile);
-  console.log('Abre la aplicación al menos una vez para inicializarla.');
-  process.exit(1);
-}
-
-const current = JSON.parse(fs.readFileSync(dataFile, 'utf8'));
-
-const eventsToImport = [
+const DEFAULT_CRONOGRAMA_EVENTS = [
   // Septiembre 2026
   { title: 'Inicio del Año Escolar - Incorporación del Personal y Consejo Técnico', date: '2026-09-14', category: 'Reunión', location: 'Plantel', description: 'Incorporación personal docente, administrativo y obrero. Inscripciones y Consejo Técnico.' },
   { title: 'I Consejo General de Docentes', date: '2026-09-15', category: 'Reunión', location: 'Plantel', description: 'Responsable: Sor Senaida Molina.' },
@@ -84,16 +76,74 @@ const eventsToImport = [
   { title: 'Celebración de Navidad para todo el Personal', date: '2026-12-16', category: 'Convivencia', location: 'Plantel', description: 'Almuerzo y compartir fraterno navideño.' }
 ];
 
-if (!Array.isArray(current.events)) current.events = [];
+function resolveUserDataPaths(platform = process.platform, env = process.env) {
+  const appNames = ['organizador-pastoral', 'Organizador Pastoral'];
+  let baseDir = '';
+  if (platform === 'win32') {
+    baseDir = env.APPDATA || '';
+  } else if (platform === 'darwin') {
+    baseDir = path.join(env.HOME || '', 'Library', 'Application Support');
+  } else {
+    baseDir = path.join(env.HOME || '', '.config');
+  }
+  return appNames.map((name) => path.join(baseDir, name));
+}
 
-let added = 0;
-for (const ev of eventsToImport) {
-  const exists = current.events.some(e => e.date === ev.date && e.title.toLowerCase().trim() === ev.title.toLowerCase().trim());
-  if (!exists) {
-    current.events.push({
-      id: 'ev_' + Date.now() + '_' + Math.random().toString(36).substr(2, 6),
-      title: ev.title,
-      date: ev.date,
+function findExistingDataFile(candidateDirs) {
+  for (const dir of candidateDirs) {
+    const candidate = path.join(dir, 'pastoral-data.json');
+    if (fs.existsSync(candidate)) {
+      return candidate;
+    }
+  }
+  return path.join(candidateDirs[0], 'pastoral-data.json');
+}
+
+function parseCliArgs(argv = process.argv.slice(2)) {
+  const opts = { file: '', dryRun: false, help: false };
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === '--help' || arg === '-h') {
+      opts.help = true;
+    } else if (arg === '--dry-run') {
+      opts.dryRun = true;
+    } else if (arg === '--file' && argv[i + 1]) {
+      opts.file = argv[++i];
+    } else if (arg.startsWith('--file=')) {
+      opts.file = arg.slice('--file='.length);
+    }
+  }
+  return opts;
+}
+
+function mergeCronogramaEvents(current, eventsToImport = DEFAULT_CRONOGRAMA_EVENTS) {
+  const data = current && typeof current === 'object' ? { ...current } : {};
+  const existing = Array.isArray(data.events) ? [...data.events] : [];
+  const seen = new Set(
+    existing.map((e) => `${String(e?.date || '').trim()}|${String(e?.title || '').toLowerCase().trim()}`)
+  );
+
+  let added = 0;
+  let skipped = 0;
+  const now = Date.now();
+
+  eventsToImport.forEach((ev, idx) => {
+    const date = String(ev?.date || '').trim();
+    const title = String(ev?.title || '').trim();
+    if (!date || !title) {
+      skipped++;
+      return;
+    }
+    const key = `${date}|${title.toLowerCase()}`;
+    if (seen.has(key)) {
+      skipped++;
+      return;
+    }
+    seen.add(key);
+    existing.push({
+      id: `ev_${now}_${idx}_${Math.random().toString(36).slice(2, 8)}`,
+      title,
+      date,
       time: ev.time || '',
       location: ev.location || '',
       category: ev.category || 'Otro',
@@ -105,10 +155,86 @@ for (const ev of eventsToImport) {
       checklist: []
     });
     added++;
-  }
+  });
+
+  data.events = existing;
+  data.updatedAt = new Date(now).toISOString();
+  return { data, added, skipped, total: existing.length };
 }
 
-fs.writeFileSync(dataFile, JSON.stringify(current, null, 2), 'utf8');
-console.log('--- RESULTADO ---');
-console.log('✅ Eventos nuevos incorporados:', added);
-console.log('📅 Total de eventos en el calendario:', current.events.length);
+function writeDataSafely(dataFile, data) {
+  const parentDir = path.dirname(dataFile);
+  const backupsDir = path.join(parentDir, 'backups');
+  if (fs.existsSync(dataFile)) {
+    fs.mkdirSync(backupsDir, { recursive: true });
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const backupFile = path.join(backupsDir, `pastoral-pre-import-${stamp}.json`);
+    fs.copyFileSync(dataFile, backupFile);
+  }
+
+  const tmpFile = `${dataFile}.tmp`;
+  fs.writeFileSync(tmpFile, JSON.stringify(data, null, 2), 'utf8');
+  fs.renameSync(tmpFile, dataFile);
+}
+
+function printUsage() {
+  console.log([
+    'Uso: node import-cronograma.js [opciones]',
+    '',
+    'Opciones:',
+    '  --file <ruta>   Ruta a pastoral-data.json o respaldo JSON (por defecto: userData de Electron)',
+    '  --dry-run       Simula la importación sin modificar archivos en disco',
+    '  -h, --help      Muestra esta ayuda',
+    '',
+    'Arquitectura v2.8.0:',
+    '  En Desktop y WebApp PWA (web/app/) también puedes importar cronogramas directamente',
+    '  desde el modal interactivo de PastoralBatchImport (shared/pastoral-batch-import.js).'
+  ].join('\n'));
+}
+
+function runCli() {
+  const opts = parseCliArgs();
+  if (opts.help) {
+    printUsage();
+    return 0;
+  }
+
+  const dataFile = opts.file
+    ? path.resolve(opts.file)
+    : findExistingDataFile(resolveUserDataPaths());
+
+  if (!fs.existsSync(dataFile)) {
+    console.error('No se encontró el archivo de base de datos en:', dataFile);
+    console.log('Abre la aplicación Electron al menos una vez o indica una ruta con --file <ruta>.');
+    process.exitCode = 1;
+    return 1;
+  }
+
+  const current = JSON.parse(fs.readFileSync(dataFile, 'utf8'));
+  const result = mergeCronogramaEvents(current, DEFAULT_CRONOGRAMA_EVENTS);
+
+  if (!opts.dryRun) {
+    writeDataSafely(dataFile, result.data);
+  }
+
+  console.log(opts.dryRun ? '--- SIMULACIÓN (--dry-run) ---' : '--- RESULTADO ---');
+  console.log('Archivo:', dataFile);
+  console.log('✅ Eventos nuevos incorporados:', result.added);
+  console.log('⏭️  Eventos ya existentes omitidos:', result.skipped);
+  console.log('📅 Total de eventos en el calendario:', result.total);
+  return 0;
+}
+
+if (require.main === module) {
+  runCli();
+}
+
+module.exports = {
+  DEFAULT_CRONOGRAMA_EVENTS,
+  resolveUserDataPaths,
+  findExistingDataFile,
+  parseCliArgs,
+  mergeCronogramaEvents,
+  writeDataSafely,
+  runCli
+};

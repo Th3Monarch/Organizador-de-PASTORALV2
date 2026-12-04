@@ -1,131 +1,144 @@
 # Organizador Pastoral ✝️
 
-> Organizador de escritorio para la pastoral de un colegio católico (espiritualidad dominicana), con soporte oficial para **Google Gemini**, **Login con Google** y **OpenRouter**.
+> Suite multiplataforma (Electron Desktop + WebApp PWA instalable) para la pastoral de colegios católicos bajo espiritualidad dominicana, con calendario litúrgico perpetuo, cantoral con acordes, guiones de misa, sincronización en la nube Firebase y asistente de IA dual (**Google Gemini Oficial** y **OpenRouter**).
 
 **Desarrollado por:** Manuel Guia  
-**Versión:** 2.0.0  
+**Versión:** 2.8.0  
 **Licencia:** MIT  
 
 ---
 
-## 📥 Descargas Oficiales de la Versión 2.0.0
+## 📥 Acceso y Descargas Oficiales (v2.8.0)
 
-- 💿 **Instalador Oficial Windows (x64):** [Descargar Organizador.Pastoral-2.0.0-win-x64.exe](https://github.com/Th3Monarch/Organizador-de-PASTORALV2/releases/latest/download/Organizador.Pastoral-2.0.0-win-x64.exe)
-- 🚀 **Versión Portable (.exe sin instalación):** [Descargar Organizador.Pastoral-Portable-2.0.0.exe](https://github.com/Th3Monarch/Organizador-de-PASTORALV2/releases/latest/download/Organizador.Pastoral-Portable-2.0.0.exe)
-- 🌐 **Landing Page 3D en Vivo:** Visita la carpeta `web/` o tu despliegue en Vercel.
-
----
-
-## 🌟 Novedades: Login con Google y Google Gemini Oficial
-
-### 🔑 1. Login con Google (Google Sign-In / OAuth 2.0 Desktop)
-- Flujo oficial recomendado por Google para aplicaciones de escritorio: **OAuth 2.0 Loopback con PKCE**.
-- Permite iniciar sesión con cuentas institucionales de **Google Workspace for Education** del colegio o cuentas Gmail personales.
-- Sincroniza automáticamente el nombre, correo institucional y fotografía/avatar en el sidebar y en el panel de bienvenida.
-- Configuración flexible: admite el Client ID predeterminado o un Client ID propio registrado en Google Cloud Console por el colegio.
-- Opción de cerrar sesión de Google en cualquier momento desde los Ajustes.
-
-### 🤖 2. Chatbot de Google Gemini Oficial
-- Integración nativa directa con la API oficial de **Google AI Studio** (`generativelanguage.googleapis.com`).
-- **Modelos de última generación:**
-  - `gemini-2.5-flash` (por defecto, ultrarrápido y potente con visión multimodal y análisis de PDFs)
-  - `gemini-2.0-flash`
-  - `gemini-1.5-flash`
-  - `gemini-1.5-pro`
-- **Streaming SSE oficial** de Google con indicador de estado en tiempo real.
-- **Capacidad Multimodal nativa:** analiza imágenes (JPG, PNG, WebP) y documentos (PDFs, guías litúrgicas, TXT, MD, CSV) directamente en el chat.
-- **Function Calling nativo:** el modelo de Gemini puede registrar directamente notas, eventos de calendario, tareas, grupos comunitarios y fichas de personas.
-- **Selector de Proveedor Dual:** elige fácilmente entre **Google Gemini Oficial** (con clave gratuita de Google AI Studio) o **OpenRouter Cloud** (con modelos Gemma, Claude o Llama).
+- 🌐 **WebApp PWA (iPhone, iPad, Android y Navegador):** Disponible en `web/app/` (desplegable en Vercel con el botón **Web & iOS** desde la landing `web/`).
+- 💿 **Instalador Windows (x64):** [Releases oficiales en GitHub](https://github.com/Th3Monarch/Organizador-de-PASTORALV2/releases/latest)
+- 🏷️ **Landing Page 3D (`web/`):** Experiencia interactiva en HTML5/CSS3/Three.js lista para Vercel.
 
 ---
 
-## 📋 Características Generales de la Aplicación
+## 🏗️ Arquitectura v2.8.0
 
-### 1. Panel de Inicio (Dashboard Pastoral)
-- **Banner litúrgico dinámico:** Tiempo litúrgico actual (Adviento, Navidad, Cuaresma, Triduo Pascual, Pascua, Tiempo Ordinario), color litúrgico y cálculo automático de la próxima gran solemnidad.
-- **Saludo contextual:** Según la hora del día (mañana, tarde, noche) personalizado con el nombre del agente pastoral o del perfil de Google.
-- **Versículo del día:** Citas bíblicas y pensamientos de la espiritualidad dominicana (*Santo Domingo de Guzmán, Santo Tomás de Aquino, Santa Catalina de Siena, San Martín de Porres*).
-- **Métricas e indicadores en tiempo real:** Conteo de notas, eventos próximos, tareas pendientes y directorio de comunidad.
-- **Guía del Asistente IA:** Píldoras clicables para redactar oraciones, organizar retiros, agendar misas o resumir la semana escolar.
+En la versión `2.8.0`, el código compartido entre **Desktop (Electron)** y **WebApp PWA (`web/app/`)** se unificó en una única fuente canónica:
 
-### 2. Ideas y Notas
-- CRUD completo en tarjetas interactivas.
-- **Plantillas pastorales predefinidas:**
-  - *Reunión de Pastoral:* Oración inicial, lectura evangélica, temas y acuerdos.
-  - *Ficha de Acompañamiento Personal:* Datos del estudiante, inquietudes, compromisos y próximo encuentro.
-  - *Acta de Consejo Escolar:* Orden del día, deliberaciones y firmas.
-  - *Planificación de Retiro Espiritual:* Lema, cronograma hora por hora, momentos de adoración y clausura.
-- **Desde imagen (Visión IA):** Sube o arrastra una foto (afiche, documento, pizarra o acta manuscrita) y la IA extraerá y estructurará la nota automáticamente con Gemini o OpenRouter.
-- Búsqueda en vivo y filtrado dinámico por etiquetas temáticas.
-- Exportación a PDF y a archivo CSV (con codificación UTF-8).
+- **`shared/`**: fuente canónica compartida (`shared/app-core.js`, `shared/styles-base.css` y módulos compartidos sincronizados hacia `renderer/` y `web/app/`).
+- **`scripts/sync-shared.js`**: script de sincronización (`npm run sync:shared` y `npm run check:shared`) que garantiza paridad byte-a-byte entre `shared/`, `renderer/` y `web/app/`.
+- **`api/liturgy.js`**: función Serverless de Vercel con lista blanca SSRF para lecturas litúrgicas y santoral.
 
-### 3. Calendario Litúrgico y Pastoral
-- **Cálculo perpetuo de Pascua:** Algoritmo nativo de *Meeus/Butcher* sin librerías externas.
-- Vista mensual interactiva con indicadores de color litúrgico y categorías:
-  - `Misa`, `Retiro`, `Reunión`, `Campaña`, `Formación`, `Convivencia`, `Otro`.
-- Repetición periódica: eventos semanales y mensuales con fecha límite opcional.
-- Exportación en formato universal **iCalendar (.ics)** para sincronizar con Google Calendar, Apple Calendar y Microsoft Outlook.
-- Generación de reportes en PDF y opción de impresión directa.
-
-### 4. Tareas Pastorales
-- Checklist con filtros: *Todas*, *Pendientes* y *Completadas*.
-- Prioridades visuales (*Alta*, *Media*, *Baja*).
-- Fechas límite con alertas en rojo para compromisos vencidos.
-- Búsqueda rápida por título y notas.
-
-### 5. Comunidad Escolar
-- Subvistas separadas para **Grupos Pastorales** y **Directorio de Personas**.
-- Registro de coordinadores, misiones, roles, teléfonos y notas de acompañamiento.
-- Exportación directa a PDF y tablas CSV.
-
-### 6. Ajustes, Seguridad y Respaldos
-- Gestión de sesión con Google y personalización institucional.
-- Almacenamiento 100% local en `userData/pastoral-data.json` con guardado atómico (.tmp -> renombrado).
-- **Copias de seguridad diarias automáticas:** En `userData/backups/pastoral-<fecha>.json` (rotación de las últimas 30 copias).
-- Herramientas para crear respaldo manual, restaurar (creando copia preventiva), exportar e importar archivos `.json`.
-- Notificaciones nativas de escritorio.
-- **Buscador global omnipotente (`Ctrl + K` / `Cmd + K`):** Indexa notas, eventos, tareas y personas con navegación por teclado (↑, ↓, Enter, Esc).
-
-### 7. Landing Page 3D Interactiva (Web)
-- Ubicada en la carpeta `web/` lista para desplegar en **Vercel** o **GitHub Pages** con 1 solo clic.
-- **Three.js WebGL 3D:** Reliquia interactiva tridimensional (Cruz Dominicana, Estrella Veritas y Códice Bíblico 3D) con física de arrastre, iluminación dinámica y campo estelar de 1.200 partículas.
-- **Simulador de Software en Vivo:** Pestañas interactivas para probar el Evangelio del día con IA, el Cantoral con transportador de acordes en tiempo real, los guiones litúrgicos, el calendario perpetuo y el gestor de tareas.
-- **Selector de Paleta en Tiempo Real:** 7 temas de color litúrgicos que alteran la iluminación 3D y la página web al instante.
-- **Configuración de Vercel incluida:** `vercel.json` tanto en la raíz como en `web/` para despliegue sin configuración previa.
-
----
-
-## 🛠️ Stack Tecnológico
-
-- **Framework:** Electron v33
-- **Proceso Principal:** Node.js (CommonJS, `http`, `https`, `crypto`, `fs`, `path`)
-- **Proceso Renderer:** HTML5, CSS3 moderno con variables CSS, JavaScript Vanilla (sin frameworks ni transpiladores)
-- **Seguridad:**
-  - `contextIsolation: true`
-  - `nodeIntegration: false`
-  - `sandbox: false`
-  - CSP: `default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; script-src 'self';`
-  - Preload seguro mediante `contextBridge` exponiendo `window.pastoral`.
-- **Cero dependencias npm de runtime** (solo `electron` y `electron-builder` en devDependencies).
-
----
-
-## 🚀 Instalación y Uso
-
-### 1. Requisitos Previos
-- Node.js versión 18 o superior (probado en Node.js v24).
-- npm (incluido con Node.js).
-
-### 2. Ejecución en Modo Desarrollo
-```bash
-npm start
+```text
+Organizador de Pastoral 2.0V/
+├── main.js                      # Proceso principal Electron (IPC, safeStorage, OAuth loopback, backups atómicos)
+├── preload.js                   # Puente contextBridge seguro (window.pastoral)
+├── cloud-manager.js             # Motor IA dual (Gemini 2.5 Flash / OpenRouter, 27 tools, streaming SSE)
+├── saint-manager.js             # Consulta de santoral con timeouts y control de tamaño de imágenes
+├── reading-manager.js           # Lecturas y Evangelio del día
+├── song-data.js                 # Catálogo base de 25 cantos y transposición armónica
+├── liturgical-templates.js      # Plantillas litúrgicas base
+├── import-cronograma.js         # Utilidad CLI para carga directa/atómica de cronogramas en pastoral-data.json
+├── firestore.rules              # Reglas de seguridad Firestore v2 (sin apiKey en nube, roles por workspace)
+├── api/
+│   └── liturgy.js               # Función Serverless de Vercel (allowlist SSRF para Evangelizo y Wikipedia)
+├── shared/                      # Fuente canónica compartida Desktop <-> PWA
+│   ├── app-core.js              # Lógica UI/negocio unificada de la aplicación
+│   ├── styles-base.css          # Estilos base compartidos entre Desktop y PWA
+│   ├── liturgical.js            # Cálculo perpetuo de Pascua (Meeus/Butcher) y tiempos litúrgicos
+│   ├── markdown.js              # Renderizador Markdown con sanitización XSS
+│   ├── pastoral-firebase.js     # Sincronización modular Firestore + workspaces colaborativos
+│   ├── pastoral-undo.js         # Pila de deshacer (Ctrl+Z) multimódulo
+│   ├── pastoral-projector.js    # Modo proyector y Libro del Celebrante
+│   ├── pastoral-batch-import.js # Lector OCR de PDFs + vista previa e importación en lotes
+│   ├── pastoral-exports.js      # Exportación iCal (.ics RFC 5545), PDF y CSV
+│   ├── pastoral-docx.js         # Exportación a documentos Word (.docx)
+│   ├── pastoral-chat-extract.js # Extracción estructurada desde conversaciones IA
+│   └── pastoral-logger.js       # Registro diagnóstico local con redacción de secretos
+├── scripts/
+│   └── sync-shared.js           # Sincroniza shared/ + raíz hacia renderer/ y web/app/ (--check en CI)
+├── renderer/                    # Cliente Desktop Electron (bootstrap fino app.js + overrides styles.css)
+├── web/
+│   ├── index.html               # Landing Page 3D (CSP estricta sin JS inline)
+│   ├── style.css                # Estilos Landing (modo claro/oscuro AA, responsive, canvas pointer-events: none)
+│   ├── main.js                  # Escena Three.js con dispose/cleanup en pagehide y manejo webglcontextlost
+│   ├── README.md                # Guía específica de Landing, PWA y despliegue en Vercel
+│   ├── vercel.json              # Cabeceras de seguridad HTTP y CSP
+│   └── app/                     # WebApp PWA (IndexedDB pastoral-idb-store.js, sw.js, manifest, adapter)
+└── tests/
+    ├── run-all.js               # Suite principal Node assert (sintaxis, paridad, CSP, Firestore, IA, PDF/ICS)
+    ├── prod-*.test.js           # Pruebas modulares de producción (a11y, ci, ai, electron, landing, sync, unify, etc.)
+    └── e2e/                     # Pruebas E2E Playwright + axe-core WCAG 2.1 AA (desktop e iPhone)
 ```
 
-### 3. Generación de Instaladores para Windows
-Para construir los ejecutables en la carpeta `dist/`:
+---
+
+## 🌟 Funcionalidades Principales
+
+### 1. Asistente Pastoral IA Dual (27 Herramientas)
+- **Proveedores:** **Google Gemini Oficial** (`gemini-2.5-flash` por defecto, streaming SSE y soporte `thoughtSignature`) y **OpenRouter Cloud** (modelos gratuitos y avanzados).
+- **27 Herramientas (Function Calling):** creación/edición de notas, eventos, tareas, cantos, guiones litúrgicos, grupos, personas, búsquedas transversales (`search_records`), vista previa de cronogramas (`preview_batch_events`) y carga por lotes (`batch_create_events`).
+- **Multimodal:** lectura de documentos PDF mediante PDF.js (incluyendo respaldo OCR a imágenes) y análisis de fotografías o actas manuscritas.
+
+### 2. Espiritualidad, Liturgia y Cantoral
+- **Calendario Litúrgico Perpetuo:** algoritmo nativo de *Meeus/Butcher* sin conexión a Internet, tiempos y colores litúrgicos, celebraciones propias y alertas previas de preparación.
+- **Evangelio y Santoral del Día:** sincronización directa en Desktop y mediante la función serverless `api/liturgy.js` en la WebApp PWA.
+- **Cantoral Digital & Modo Proyector:** 25 cantos iniciales con acordes, transposición de semitonos (`+/-`), notación latina/anglosajona y proyección en pantalla completa (`pastoral-projector.js`).
+- **Guiones Litúrgicos & Libro del Celebrante:** plantillas de misas y celebraciones exportables a PDF y DOCX.
+
+### 3. Notas, Tareas, Comunidad y Exportaciones
+- **Notas Markdown:** editor y vista previa con protección XSS, plantillas pastorales y pila de deshacer (`Ctrl+Z`).
+- **Calendario y Tareas:** vistas mensual/semanal/agenda, prioridades, checklist y exportación **iCalendar (.ics)** conforme a RFC 5545.
+- **Sincronización y Workspaces:** Firebase Auth (OAuth Loopback con PKCE en Desktop / popup en Web) y Firestore modular con roles (`coordinador`, `catequista`, `coro`, `lectura`) y soporte offline mediante IndexedDB (`pastoral-idb-store.js`).
+
+---
+
+## 🔒 Seguridad
+
+- **Electron:** `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`, bloqueo de navegación externa (`will-navigate` / `setWindowOpenHandler`) y `preload.js` vía `contextBridge`.
+- **Secretos locales:** las claves API se cifran en disco con `safeStorage` (`enc:`) en Desktop y nunca se sincronizan a Firestore ni se incluyen en exportaciones/respaldos.
+- **Web y CSP:** cabeceras estrictas en `vercel.json` / `web/vercel.json` (`X-Frame-Options: DENY`, `object-src 'none'`, sin `<script>` inline ni atributos `on*=`).
+- **Proxy litúrgico seguro:** `api/liturgy.js` restringe destinos salientes mediante lista blanca (`feed.evangelizo.org`, `es.wikipedia.org`, `upload.wikimedia.org`) y timeouts con `AbortController`.
+
+---
+
+## 🛠️ Instalación, Sincronización y Pruebas
+
+### Requisitos previos
+- **Node.js** 18 o superior (probado en Node.js 20 y 24).
+- **npm** incluido con Node.js.
+
+### Comandos principales
 ```bash
-# Genera instalador NSIS (.exe) y versión Portable (.exe) x64:
+# Instalar dependencias de desarrollo
+npm ci
+
+# Ejecutar la aplicación de escritorio (Electron)
+npm start
+
+# Sincronizar archivos compartidos (shared/ -> renderer/ y web/app/)
+npm run sync:shared
+
+# Verificar que no exista deriva entre shared/, renderer/ y web/app/
+npm run check:shared
+
+# Pruebas unitarias, paridad, CSP y módulos prod-*.test.js
+npm test
+
+# Linter JS (ESLint) y CSS (Stylelint)
+npm run lint
+npm run lint:css
+
+# Pruebas E2E y accesibilidad WCAG 2.1 AA (Playwright + axe-core)
+npm run test:e2e
+
+# Cadena completa de CI local
+npm run ci
+```
+
+### Generación de instaladores (Windows) y utilidades CLI
+```bash
+# Construir instalador NSIS y versión Portable x64 en dist/
 npm run dist
+
+# Importar cronograma base en pastoral-data.json (con respaldo previo y escritura atómica)
+node import-cronograma.js --dry-run
+node import-cronograma.js
 ```
 
 ---

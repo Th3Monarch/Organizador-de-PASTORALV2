@@ -2,26 +2,113 @@
  * web/main.js - Experiencia 3D Interactiva con Three.js y Lógica de Simulación
  * Organizador de Pastoral 2.0 - Desarrollado por Manuel Guia
  */
+/* global THREE */
 
-document.addEventListener('DOMContentLoaded', () => {
-  try {
-    initThreeJSScene();
-  } catch (webglErr) {
-    console.warn('[Pastoral Web] WebGL no disponible, continuando en modo ligero:', webglErr);
+let scene = null;
+let camera = null;
+let renderer = null;
+let centralGroup = null;
+let particlesMesh = null;
+let primaryPointLight = null;
+let secondaryPointLight = null;
+let ambientLight = null;
+let clock = null;
+let currentModelType = 'cross';
+let activeColorHex = '#f59e0b';
+let isDragging = false;
+let prevMousePos = { x: 0, y: 0 };
+let rotationVelocity = { x: 0.003, y: 0.006 };
+let animationFrameId = null;
+let isDisposed = false;
+let isContextLost = false;
+const registeredListeners = [];
+const activeTimers = new Set();
+
+function positiveMod(i, n) {
+  return ((i % n) + n) % n;
+}
+
+function getRelativeLuminance(hex) {
+  const clean = String(hex || '').replace('#', '');
+  if (clean.length !== 6) return 0.5;
+  const rgb = [0, 2, 4].map((offset) => {
+    const channel = parseInt(clean.slice(offset, offset + 2), 16) / 255;
+    return channel <= 0.03928 ? channel / 12.92 : Math.pow((channel + 0.055) / 1.055, 2.4);
+  });
+  return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+}
+
+function getContrastTextColor(hex) {
+  const lum = getRelativeLuminance(hex);
+  const contrastWithDark = (Math.max(lum, 0.008) + 0.05) / (Math.min(lum, 0.008) + 0.05);
+  const contrastWithWhite = (1.0 + 0.05) / (lum + 0.05);
+  return contrastWithDark >= contrastWithWhite ? '#0f172a' : '#ffffff';
+}
+
+function registerListener(target, type, handler, options) {
+  if (!target || typeof target.addEventListener !== 'function') return;
+  target.addEventListener(type, handler, options);
+  registeredListeners.push({ target, type, handler, options });
+}
+
+function removeAllRegisteredListeners() {
+  while (registeredListeners.length > 0) {
+    const entry = registeredListeners.pop();
+    if (entry.target && typeof entry.target.removeEventListener === 'function') {
+      entry.target.removeEventListener(entry.type, entry.handler, entry.options);
+    }
   }
-  initMockupTabs();
-  initSongTransposerDemo();
-  initPrayerGeneratorDemo();
-  initPaletteSwitcher();
-  initThemeToggle();
-  initMobileMenu();
-  initScriptExportDemo();
-  initPromptChipsDemo();
-});
+}
+
+function scheduleTrackedTimeout(fn, delay) {
+  const timerId = setTimeout(() => {
+    activeTimers.delete(timerId);
+    fn();
+  }, delay);
+  activeTimers.add(timerId);
+  return timerId;
+}
+
+function clearAllTrackedTimers() {
+  activeTimers.forEach((timerId) => clearTimeout(timerId));
+  activeTimers.clear();
+}
+
+function disposeMaterial(mat) {
+  if (!mat) return;
+  if (Array.isArray(mat)) {
+    mat.forEach(disposeMaterial);
+    return;
+  }
+  if (typeof mat.dispose === 'function') {
+    mat.dispose();
+  }
+}
+
+function disposeObject3D(obj) {
+  if (!obj) return;
+  if (typeof obj.traverse === 'function') {
+    obj.traverse((child) => {
+      if (child.geometry && typeof child.geometry.dispose === 'function') {
+        child.geometry.dispose();
+      }
+      if (child.material) {
+        disposeMaterial(child.material);
+      }
+    });
+    return;
+  }
+  if (obj.geometry && typeof obj.geometry.dispose === 'function') {
+    obj.geometry.dispose();
+  }
+  if (obj.material) {
+    disposeMaterial(obj.material);
+  }
+}
 
 function initPromptChipsDemo() {
-  document.querySelectorAll('.prompt-chip[data-demo-prompt]').forEach(btn => {
-    btn.addEventListener('click', () => {
+  document.querySelectorAll('.prompt-chip[data-demo-prompt]').forEach((btn) => {
+    registerListener(btn, 'click', () => {
       if (typeof window.setDemoPrompt === 'function') {
         window.setDemoPrompt(btn.getAttribute('data-demo-prompt'));
       }
@@ -32,11 +119,11 @@ function initPromptChipsDemo() {
 function initScriptExportDemo() {
   const btn = document.getElementById('landing-export-script-demo-btn');
   if (!btn) return;
-  btn.addEventListener('click', () => {
+  registerListener(btn, 'click', () => {
     const orig = btn.innerHTML;
     btn.disabled = true;
     btn.textContent = '✓ Guión listo para imprimir o guardar PDF';
-    setTimeout(() => {
+    scheduleTrackedTimeout(() => {
       btn.innerHTML = orig;
       btn.disabled = false;
     }, 2600);
@@ -47,18 +134,120 @@ function initScriptExportDemo() {
 // 1. ESCENA 3D CON THREE.JS (WebGL Canvas)
 // ========================================================
 
-let scene, camera, renderer;
-let centralGroup, particlesMesh;
-let primaryPointLight, secondaryPointLight, ambientLight;
-let currentModelType = 'cross';
-let activeColorHex = '#f59e0b';
-let isDragging = false;
-let prevMousePos = { x: 0, y: 0 };
-let rotationVelocity = { x: 0.003, y: 0.006 };
+function animateScene() {
+  if (isDisposed || isContextLost || !renderer || !scene || !camera || !centralGroup) {
+    animationFrameId = null;
+    return;
+  }
+
+  animationFrameId = requestAnimationFrame(animateScene);
+  const elapsedTime = clock ? clock.getElapsedTime() : 0;
+
+  if (!isDragging) {
+    centralGroup.rotation.y += rotationVelocity.y;
+    centralGroup.rotation.x += rotationVelocity.x * 0.5;
+    rotationVelocity.x *= 0.98;
+    rotationVelocity.y = rotationVelocity.y * 0.98 + 0.004 * 0.02;
+  }
+
+  const ring1 = centralGroup.getObjectByName('orbitRing1');
+  const ring2 = centralGroup.getObjectByName('orbitRing2');
+  if (ring1) ring1.rotation.z += 0.012;
+  if (ring2) ring2.rotation.y += 0.008;
+
+  centralGroup.position.y = Math.sin(elapsedTime * 1.5) * 0.8;
+
+  if (particlesMesh) {
+    particlesMesh.rotation.y = elapsedTime * 0.02;
+    particlesMesh.rotation.x = Math.sin(elapsedTime * 0.01) * 0.05;
+  }
+
+  renderer.render(scene, camera);
+}
+
+function onWebGLContextLost(e) {
+  if (e && typeof e.preventDefault === 'function') {
+    e.preventDefault();
+  }
+  isContextLost = true;
+  if (animationFrameId !== null) {
+    cancelAnimationFrame(animationFrameId);
+    animationFrameId = null;
+  }
+}
+
+function onWebGLContextRestored() {
+  isContextLost = false;
+  if (!isDisposed && renderer && scene && camera && centralGroup) {
+    clock = new THREE.Clock();
+    if (animationFrameId === null) {
+      animateScene();
+    }
+  }
+}
+
+function cleanupLanding() {
+  if (isDisposed) return;
+  isDisposed = true;
+  isDragging = false;
+
+  if (animationFrameId !== null) {
+    cancelAnimationFrame(animationFrameId);
+    animationFrameId = null;
+  }
+
+  clearAllTrackedTimers();
+  removeAllRegisteredListeners();
+
+  if (centralGroup) {
+    while (centralGroup.children && centralGroup.children.length > 0) {
+      const child = centralGroup.children[0];
+      centralGroup.remove(child);
+      disposeObject3D(child);
+    }
+    if (scene && typeof scene.remove === 'function') {
+      scene.remove(centralGroup);
+    }
+  }
+
+  if (particlesMesh) {
+    if (scene && typeof scene.remove === 'function') {
+      scene.remove(particlesMesh);
+    }
+    disposeObject3D(particlesMesh);
+  }
+
+  if (scene) {
+    disposeObject3D(scene);
+  }
+
+  if (renderer) {
+    if (typeof renderer.dispose === 'function') {
+      renderer.dispose();
+    }
+    if (renderer.domElement && renderer.domElement.parentNode) {
+      renderer.domElement.parentNode.removeChild(renderer.domElement);
+    }
+  }
+
+  scene = null;
+  camera = null;
+  renderer = null;
+  centralGroup = null;
+  particlesMesh = null;
+  primaryPointLight = null;
+  secondaryPointLight = null;
+  ambientLight = null;
+  clock = null;
+}
 
 function initThreeJSScene() {
   const container = document.getElementById('webgl-container');
   if (!container || typeof THREE === 'undefined') return;
+
+  isDisposed = false;
+  isContextLost = false;
+  container.setAttribute('aria-hidden', 'true');
 
   try {
     renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
@@ -67,11 +256,9 @@ function initThreeJSScene() {
     return;
   }
 
-  // 1. Escena y Niebla Atmosférica
   scene = new THREE.Scene();
   scene.fog = new THREE.FogExp2(0x090d16, 0.0016);
 
-  // 2. Cámara
   camera = new THREE.PerspectiveCamera(
     55,
     window.innerWidth / window.innerHeight,
@@ -80,14 +267,23 @@ function initThreeJSScene() {
   );
   camera.position.set(0, 0, 36);
 
-  // 3. Renderer
   renderer.setSize(window.innerWidth, window.innerHeight);
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.2;
-  container.appendChild(renderer.domElement);
 
-  // 4. Luces Dinámicas
+  if (renderer.domElement) {
+    if (renderer.domElement.style) {
+      renderer.domElement.style.pointerEvents = 'none';
+    }
+    if (typeof renderer.domElement.setAttribute === 'function') {
+      renderer.domElement.setAttribute('aria-hidden', 'true');
+    }
+    registerListener(renderer.domElement, 'webglcontextlost', onWebGLContextLost);
+    registerListener(renderer.domElement, 'webglcontextrestored', onWebGLContextRestored);
+    container.appendChild(renderer.domElement);
+  }
+
   ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
   scene.add(ambientLight);
 
@@ -99,69 +295,27 @@ function initThreeJSScene() {
   secondaryPointLight.position.set(-18, -14, 18);
   scene.add(secondaryPointLight);
 
-  // 5. Grupo Central del Modelo
   centralGroup = new THREE.Group();
   scene.add(centralGroup);
 
   build3DModel(currentModelType);
-
-  // 6. Campo de Partículas Estelares (1,200 estrellas)
   initParticlesField();
+  initPointerInteractions();
 
-  // 7. Eventos de Ratón (Arrastrar para rotar & Parallax)
-  initMouseInteractions(container);
+  clock = new THREE.Clock();
+  animateScene();
 
-  // 8. Bucle de Animación
-  let clock = new THREE.Clock();
-
-  function animate() {
-    requestAnimationFrame(animate);
-    const elapsedTime = clock.getElapsedTime();
-
-    // Rotación suave del modelo
-    if (!isDragging) {
-      centralGroup.rotation.y += rotationVelocity.y;
-      centralGroup.rotation.x += rotationVelocity.x * 0.5;
-      // Damping gradual
-      rotationVelocity.x *= 0.98;
-      rotationVelocity.y = rotationVelocity.y * 0.98 + 0.004 * 0.02;
-    }
-
-    // Ondulación y movimiento de anillos orbitales si existen
-    const ring1 = centralGroup.getObjectByName('orbitRing1');
-    const ring2 = centralGroup.getObjectByName('orbitRing2');
-    if (ring1) ring1.rotation.z += 0.012;
-    if (ring2) ring2.rotation.y += 0.008;
-
-    // Levitar suavemente arriba y abajo
-    centralGroup.position.y = Math.sin(elapsedTime * 1.5) * 0.8;
-
-    // Rotación del campo de partículas estelares
-    if (particlesMesh) {
-      particlesMesh.rotation.y = elapsedTime * 0.02;
-      particlesMesh.rotation.x = Math.sin(elapsedTime * 0.01) * 0.05;
-    }
-
-    renderer.render(scene, camera);
-  }
-
-  animate();
-
-  // 9. Redimensionado de Ventana
-  window.addEventListener('resize', onWindowResize);
+  registerListener(window, 'resize', onWindowResize);
 }
 
 /** Construye los diferentes modelos 3D según el modo */
 function build3DModel(type) {
-  // Limpiar geometrías previas
+  if (!centralGroup || typeof THREE === 'undefined') return;
+
   while (centralGroup.children.length > 0) {
     const obj = centralGroup.children[0];
     centralGroup.remove(obj);
-    if (obj.geometry) obj.geometry.dispose();
-    if (obj.material) {
-      if (Array.isArray(obj.material)) obj.material.forEach(m => m.dispose());
-      else obj.material.dispose();
-    }
+    disposeObject3D(obj);
   }
 
   const primaryColor = new THREE.Color(activeColorHex);
@@ -190,25 +344,20 @@ function build3DModel(type) {
   });
 
   if (type === 'cross') {
-    // ✝️ MODELO: CRUZ DOMINICANA ESTILIZADA
-    // Brazo Vertical
     const vertGeo = new THREE.BoxGeometry(2.2, 16, 2.2);
     const vertMesh = new THREE.Mesh(vertGeo, goldMat);
     centralGroup.add(vertMesh);
 
-    // Brazo Horizontal
     const horizGeo = new THREE.BoxGeometry(11.5, 2.2, 2.2);
     const horizMesh = new THREE.Mesh(horizGeo, goldMat);
     horizMesh.position.y = 3.2;
     centralGroup.add(horizMesh);
 
-    // Núcleo Octaédrico de Luz en la intersección
     const coreGeo = new THREE.OctahedronGeometry(2.6, 0);
     const coreMesh = new THREE.Mesh(coreGeo, coreWhiteMat);
     coreMesh.position.y = 3.2;
     centralGroup.add(coreMesh);
 
-    // Anillo Orbital 1 (Gimbal Exterior)
     const ring1Geo = new THREE.TorusGeometry(9.5, 0.09, 16, 80);
     const ring1 = new THREE.Mesh(ring1Geo, ringMat);
     ring1.name = 'orbitRing1';
@@ -216,7 +365,6 @@ function build3DModel(type) {
     ring1.rotation.x = Math.PI / 3;
     centralGroup.add(ring1);
 
-    // Anillo Orbital 2 (Gimbal Interior)
     const ring2Geo = new THREE.TorusGeometry(7.2, 0.07, 16, 70);
     const ring2 = new THREE.Mesh(ring2Geo, ringMat);
     ring2.name = 'orbitRing2';
@@ -224,7 +372,6 @@ function build3DModel(type) {
     ring2.rotation.y = Math.PI / 4;
     centralGroup.add(ring2);
 
-    // Pequeñas esferas satélites orbitando
     for (let i = 0; i < 4; i++) {
       const angle = (i * Math.PI) / 2;
       const satGeo = new THREE.SphereGeometry(0.5, 16, 16);
@@ -232,9 +379,7 @@ function build3DModel(type) {
       satMesh.position.set(Math.cos(angle) * 9.5, 3.2, Math.sin(angle) * 9.5);
       ring1.add(satMesh);
     }
-
   } else if (type === 'star') {
-    // ⭐ MODELO: ESTRELLA VERITAS DOMINICANA (8 Puntas)
     const starGeo = new THREE.IcosahedronGeometry(6.5, 0);
     const starMesh = new THREE.Mesh(starGeo, goldMat);
     centralGroup.add(starMesh);
@@ -248,24 +393,19 @@ function build3DModel(type) {
     ring.name = 'orbitRing1';
     ring.rotation.x = Math.PI / 2.5;
     centralGroup.add(ring);
-
   } else if (type === 'codex') {
-    // 📖 MODELO: CÓDICE LITÚRGICO BÍBLICO 3D
     const bookGroup = new THREE.Group();
 
-    // Cubierta del Libro (Cuero y Oro)
     const coverGeo = new THREE.BoxGeometry(9, 12, 2.8);
     const coverMesh = new THREE.Mesh(coverGeo, goldMat);
     bookGroup.add(coverMesh);
 
-    // Bloque de Páginas Interiores (Blanco Marfil)
     const pagesGeo = new THREE.BoxGeometry(8.2, 11.2, 2.4);
     const pagesMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.6 });
     const pagesMesh = new THREE.Mesh(pagesGeo, pagesMat);
     pagesMesh.position.x = 0.5;
     bookGroup.add(pagesMesh);
 
-    // Cruz grabada en la portada
     const crossVGeo = new THREE.BoxGeometry(0.8, 6, 0.4);
     const crossVMesh = new THREE.Mesh(crossVGeo, coreWhiteMat);
     crossVMesh.position.set(0.5, 0, 1.5);
@@ -323,73 +463,63 @@ function initParticlesField() {
   scene.add(particlesMesh);
 }
 
-/** Interacciones del ratón (Arrastrar en 3D y Parallax sutil) */
-function initMouseInteractions(container) {
-  let targetCamX = 0;
-  let targetCamY = 0;
+/** Interacciones con puntero (Arrastrar en 3D y Parallax sutil) */
+function initPointerInteractions() {
+  const onPointerMove = (e) => {
+    if (isDisposed || !camera) return;
 
-  // Parallax suave al mover el ratón (desactivado durante el arrastre para no interferir)
-  window.addEventListener('mousemove', (e) => {
-    if (isDragging) return;
+    if (isDragging && centralGroup) {
+      const deltaX = e.clientX - prevMousePos.x;
+      const deltaY = e.clientY - prevMousePos.y;
+
+      rotationVelocity.y = deltaX * 0.008;
+      rotationVelocity.x = deltaY * 0.008;
+
+      centralGroup.rotation.y += rotationVelocity.y;
+      centralGroup.rotation.x += rotationVelocity.x;
+
+      prevMousePos = { x: e.clientX, y: e.clientY };
+      return;
+    }
+
     const normX = (e.clientX - window.innerWidth / 2) / (window.innerWidth / 2);
     const normY = (e.clientY - window.innerHeight / 2) / (window.innerHeight / 2);
 
-    targetCamX = normX * 4;
-    targetCamY = -normY * 3;
+    const targetCamX = normX * 4;
+    const targetCamY = -normY * 3;
 
-    if (camera) {
-      camera.position.x += (targetCamX - camera.position.x) * 0.05;
-      camera.position.y += (targetCamY - camera.position.y) * 0.05;
-      camera.lookAt(0, 0, 0);
-    }
+    camera.position.x += (targetCamX - camera.position.x) * 0.05;
+    camera.position.y += (targetCamY - camera.position.y) * 0.05;
+    camera.lookAt(0, 0, 0);
 
     if (primaryPointLight) {
       primaryPointLight.position.x = 16 + normX * 10;
       primaryPointLight.position.y = 18 - normY * 10;
     }
-  });
+  };
 
-  const handleDragStart = (x, y, target) => {
-    if (target && target.closest('button, a, input, select, .mockup-window-header')) return;
+  const onPointerDown = (e) => {
+    if (e.target && typeof e.target.closest === 'function') {
+      if (e.target.closest('button, a, input, select, textarea, summary, details, p, h1, h2, h3, h4, blockquote, li, .desktop-mockup-frame, .ai-showcase-box, .faq-accordion')) {
+        return;
+      }
+    }
     isDragging = true;
-    prevMousePos = { x, y };
+    prevMousePos = { x: e.clientX, y: e.clientY };
   };
 
-  const handleDragMove = (x, y) => {
-    if (!isDragging || !centralGroup) return;
-    const deltaX = x - prevMousePos.x;
-    const deltaY = y - prevMousePos.y;
-
-    rotationVelocity.y = deltaX * 0.008;
-    rotationVelocity.x = deltaY * 0.008;
-
-    centralGroup.rotation.y += rotationVelocity.y;
-    centralGroup.rotation.x += rotationVelocity.x;
-
-    prevMousePos = { x, y };
+  const onPointerUp = () => {
+    isDragging = false;
   };
 
-  window.addEventListener('mousedown', (e) => handleDragStart(e.clientX, e.clientY, e.target));
-  window.addEventListener('mousemove', (e) => handleDragMove(e.clientX, e.clientY));
-  window.addEventListener('mouseup', () => { isDragging = false; });
+  registerListener(window, 'pointermove', onPointerMove, { passive: true });
+  registerListener(window, 'pointerdown', onPointerDown, { passive: true });
+  registerListener(window, 'pointerup', onPointerUp, { passive: true });
+  registerListener(window, 'pointercancel', onPointerUp, { passive: true });
 
-  // Soporte táctil para rotación 3D en dispositivos móviles
-  window.addEventListener('touchstart', (e) => {
-    if (e.touches && e.touches.length === 1) {
-      handleDragStart(e.touches[0].clientX, e.touches[0].clientY, e.target);
-    }
-  }, { passive: true });
-  window.addEventListener('touchmove', (e) => {
-    if (e.touches && e.touches.length === 1) {
-      handleDragMove(e.touches[0].clientX, e.touches[0].clientY);
-    }
-  }, { passive: true });
-  window.addEventListener('touchend', () => { isDragging = false; }, { passive: true });
-
-  // Botones de cambio de modelo 3D
-  document.querySelectorAll('.btn-3d-mode').forEach(btn => {
-    btn.addEventListener('click', () => {
-      document.querySelectorAll('.btn-3d-mode').forEach(b => b.classList.remove('active'));
+  document.querySelectorAll('.btn-3d-mode').forEach((btn) => {
+    registerListener(btn, 'click', () => {
+      document.querySelectorAll('.btn-3d-mode').forEach((b) => b.classList.remove('active'));
       btn.classList.add('active');
       currentModelType = btn.dataset.model;
       build3DModel(currentModelType);
@@ -398,7 +528,7 @@ function initMouseInteractions(container) {
 }
 
 function onWindowResize() {
-  if (!camera || !renderer) return;
+  if (!camera || !renderer || isDisposed) return;
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
@@ -412,10 +542,10 @@ function initMockupTabs() {
   const tabButtons = document.querySelectorAll('.mockup-tab-btn');
   const tabPanels = document.querySelectorAll('.mockup-tab-panel');
 
-  tabButtons.forEach(btn => {
-    btn.addEventListener('click', () => {
-      tabButtons.forEach(b => b.classList.remove('active'));
-      tabPanels.forEach(p => p.classList.remove('active'));
+  tabButtons.forEach((btn) => {
+    registerListener(btn, 'click', () => {
+      tabButtons.forEach((b) => b.classList.remove('active'));
+      tabPanels.forEach((p) => p.classList.remove('active'));
 
       btn.classList.add('active');
       const targetId = `tab-${btn.dataset.tab}`;
@@ -430,15 +560,12 @@ function initMockupTabs() {
 // ========================================================
 
 const NOTES_SCALE = ['Do', 'Do#', 'Re', 'Mib', 'Mi', 'Fa', 'Fa#', 'Sol', 'Sol#', 'La', 'Sib', 'Si'];
-const SONG_CHORDS_BASE = [
-  { original: 'Do', type: '' },
-  { original: 'Sol', type: '' },
-  { original: 'Lam', type: 'm' },
-  { original: 'Fa', type: '' },
-  { original: 'Rem', type: 'm' }
-];
 
 let transposeShift = 0;
+
+function transposeChordAtIndex(baseIndex, shift) {
+  return NOTES_SCALE[positiveMod(baseIndex + shift, NOTES_SCALE.length)];
+}
 
 function initSongTransposerDemo() {
   const btnUp = document.getElementById('btn-demo-transpose-up');
@@ -449,12 +576,11 @@ function initSongTransposerDemo() {
 
   function updateChords() {
     const baseIndex = 0; // 'Do'
-    const newIndex = (baseIndex + transposeShift + 24) % 12;
-    keyLabel.textContent = `${NOTES_SCALE[newIndex]} Mayor`;
+    keyLabel.textContent = `${transposeChordAtIndex(baseIndex, transposeShift)} Mayor`;
 
-    document.querySelectorAll('#demo-chord-sheet .chord').forEach(chordEl => {
+    document.querySelectorAll('#demo-chord-sheet .chord').forEach((chordEl) => {
       const baseNote = chordEl.dataset.chord;
-      let noteRoot = 'C';
+      let noteRoot = 'Do';
       let suffix = '';
 
       if (baseNote === 'C') { noteRoot = 'Do'; }
@@ -465,20 +591,19 @@ function initSongTransposerDemo() {
 
       const idx = NOTES_SCALE.indexOf(noteRoot);
       if (idx !== -1) {
-        const shiftedIdx = (idx + transposeShift + 24) % 12;
-        chordEl.textContent = NOTES_SCALE[shiftedIdx] + suffix;
+        chordEl.textContent = transposeChordAtIndex(idx, transposeShift) + suffix;
         chordEl.style.transform = 'scale(1.15)';
-        setTimeout(() => { chordEl.style.transform = 'scale(1)'; }, 150);
+        scheduleTrackedTimeout(() => { chordEl.style.transform = 'scale(1)'; }, 150);
       }
     });
   }
 
-  btnUp.addEventListener('click', () => {
+  registerListener(btnUp, 'click', () => {
     transposeShift++;
     updateChords();
   });
 
-  btnDown.addEventListener('click', () => {
+  registerListener(btnDown, 'click', () => {
     transposeShift--;
     updateChords();
   });
@@ -489,9 +614,9 @@ function initSongTransposerDemo() {
 // ========================================================
 
 const SAMPLE_PRAYERS = [
-  "Señor Jesús, Luz y Verdad del mundo: al comenzar esta jornada escolar, concédenos la valentía de ser tus testigos ante nuestros alumnos y familias. Que la gracia del Espíritu Santo ilumine nuestras palabras para enseñar con sabiduría y guiar con caridad. Por la intercesión de Santo Domingo de Guzmán, Amén.",
-  "Padre Bueno y Creador: ponemos en tus manos a cada uno de nuestros niños y jóvenes. Inspira en nuestros profesores la paciencia de Jesús Maestro, para que no solo transmitan conocimientos, sino que siembren esperanza y santidad en cada aula. Por Cristo nuestro Señor. Amén.",
-  "Espíritu Santo Consolador: sopla con fuerza sobre nuestro consejo pastoral. Concédenos el don del discernimiento para escuchar las necesidades de los más necesitados y organizar actividades que unan a nuestras familias en la fe y la fraternidad dominicana. Amén."
+  'Señor Jesús, Luz y Verdad del mundo: al comenzar esta jornada escolar, concédenos la valentía de ser tus testigos ante nuestros alumnos y familias. Que la gracia del Espíritu Santo ilumine nuestras palabras para enseñar con sabiduría y guiar con caridad. Por la intercesión de Santo Domingo de Guzmán, Amén.',
+  'Padre Bueno y Creador: ponemos en tus manos a cada uno de nuestros niños y jóvenes. Inspira en nuestros profesores la paciencia de Jesús Maestro, para que no solo transmitan conocimientos, sino que siembren esperanza y santidad en cada aula. Por Cristo nuestro Señor. Amén.',
+  'Espíritu Santo Consolador: sopla con fuerza sobre nuestro consejo pastoral. Concédenos el don del discernimiento para escuchar las necesidades de los más necesitados y organizar actividades que unan a nuestras familias en la fe y la fraternidad dominicana. Amén.'
 ];
 
 let prayerIndex = 0;
@@ -501,13 +626,13 @@ function initPrayerGeneratorDemo() {
   const prayerText = document.getElementById('demo-prayer-text');
   if (!btn || !prayerText) return;
 
-  btn.addEventListener('click', () => {
+  registerListener(btn, 'click', () => {
     btn.disabled = true;
     btn.innerHTML = '<span>⏳ Generando con Gemini...</span>';
     prayerText.style.opacity = '0.3';
 
-    setTimeout(() => {
-      prayerIndex = (prayerIndex + 1) % SAMPLE_PRAYERS.length;
+    scheduleTrackedTimeout(() => {
+      prayerIndex = positiveMod(prayerIndex + 1, SAMPLE_PRAYERS.length);
       prayerText.textContent = `"${SAMPLE_PRAYERS[prayerIndex]}"`;
       prayerText.style.opacity = '1';
       btn.disabled = false;
@@ -516,8 +641,7 @@ function initPrayerGeneratorDemo() {
   });
 }
 
-/** Permite que los chips de sugerencia cambien el demo de la IA */
-window.setDemoPrompt = function(type) {
+function setDemoPrompt(type) {
   const userBubble = document.querySelector('.chat-bubble.bubble-user');
   const assistantBubble = document.querySelector('.chat-bubble.bubble-assistant');
   if (!userBubble || !assistantBubble) return;
@@ -546,7 +670,7 @@ window.setDemoPrompt = function(type) {
       <p><em>Notificación en pantalla: "🤖 Asistente: 50 eventos agendados en lote automáticamente".</em></p>
     `;
   }
-};
+}
 
 // ========================================================
 // 5. SELECTOR DE PALETA DE COLOR DINÁMICO EN LA WEB
@@ -555,19 +679,18 @@ window.setDemoPrompt = function(type) {
 function initPaletteSwitcher() {
   const dotButtons = document.querySelectorAll('.palette-dot-btn');
 
-  dotButtons.forEach(btn => {
-    btn.addEventListener('click', () => {
-      dotButtons.forEach(b => b.classList.remove('active'));
+  dotButtons.forEach((btn) => {
+    registerListener(btn, 'click', () => {
+      dotButtons.forEach((b) => b.classList.remove('active'));
       btn.classList.add('active');
 
       const hex = btn.dataset.color;
       activeColorHex = hex;
 
-      // Actualizar variables CSS de la página
       document.documentElement.style.setProperty('--primary', hex);
       document.documentElement.style.setProperty('--primary-glow', `${hex}55`);
+      document.documentElement.style.setProperty('--nav-cta-text', getContrastTextColor(hex));
 
-      // Actualizar luces y materiales 3D en Three.js
       if (primaryPointLight) {
         primaryPointLight.color.set(hex);
       }
@@ -586,26 +709,26 @@ function initThemeToggle() {
 
   const iconSpan = toggleBtn.querySelector('.theme-toggle-icon');
 
-  toggleBtn.addEventListener('click', () => {
+  registerListener(toggleBtn, 'click', () => {
     const isDark = document.body.classList.contains('theme-dark');
     if (isDark) {
       document.body.classList.remove('theme-dark');
       document.body.classList.add('theme-light');
-      iconSpan.textContent = '🌙';
-      if (scene) scene.fog.color.set(0xf8fafc);
+      if (iconSpan) iconSpan.textContent = '🌙';
+      if (scene && scene.fog) scene.fog.color.set(0xf8fafc);
       if (ambientLight) ambientLight.intensity = 0.9;
     } else {
       document.body.classList.remove('theme-light');
       document.body.classList.add('theme-dark');
-      iconSpan.textContent = '☀️';
-      if (scene) scene.fog.color.set(0x090d16);
+      if (iconSpan) iconSpan.textContent = '☀️';
+      if (scene && scene.fog) scene.fog.color.set(0x090d16);
       if (ambientLight) ambientLight.intensity = 0.6;
     }
   });
 }
 
 // ========================================================
-// 7. MENÚ MÓVIL HAMBURGUESA
+// 7. MENÚ MÓVIL HAMBURGUESA Y TECLADO
 // ========================================================
 
 function initMobileMenu() {
@@ -613,13 +736,73 @@ function initMobileMenu() {
   const navLinks = document.getElementById('nav-links');
   if (!toggleBtn || !navLinks) return;
 
-  toggleBtn.addEventListener('click', () => {
-    navLinks.classList.toggle('mobile-open');
+  const setExpanded = (open) => {
+    navLinks.classList.toggle('mobile-open', open);
+    toggleBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+  };
+
+  registerListener(toggleBtn, 'click', () => {
+    setExpanded(!navLinks.classList.contains('mobile-open'));
   });
 
-  navLinks.querySelectorAll('a').forEach(link => {
-    link.addEventListener('click', () => {
-      navLinks.classList.remove('mobile-open');
+  navLinks.querySelectorAll('a').forEach((link) => {
+    registerListener(link, 'click', () => {
+      setExpanded(false);
     });
   });
+
+  registerListener(window, 'keydown', (e) => {
+    if (e.key === 'Escape' && navLinks.classList.contains('mobile-open')) {
+      setExpanded(false);
+      toggleBtn.focus();
+    }
+  });
+}
+
+function initLandingApp() {
+  isDisposed = false;
+  isContextLost = false;
+  try {
+    initThreeJSScene();
+  } catch (webglErr) {
+    console.warn('[Pastoral Web] WebGL no disponible, continuando en modo ligero:', webglErr);
+  }
+  initMockupTabs();
+  initSongTransposerDemo();
+  initPrayerGeneratorDemo();
+  initPaletteSwitcher();
+  initThemeToggle();
+  initMobileMenu();
+  initScriptExportDemo();
+  initPromptChipsDemo();
+
+  registerListener(window, 'pagehide', cleanupLanding);
+  registerListener(window, 'beforeunload', cleanupLanding);
+}
+
+if (typeof window !== 'undefined') {
+  window.setDemoPrompt = setDemoPrompt;
+}
+
+if (typeof document !== 'undefined') {
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initLandingApp);
+  } else {
+    initLandingApp();
+  }
+}
+
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = {
+    positiveMod,
+    transposeChordAtIndex,
+    getContrastTextColor,
+    disposeObject3D,
+    initThreeJSScene,
+    cleanupLanding,
+    initLandingApp,
+    build3DModel,
+    onWebGLContextLost,
+    onWebGLContextRestored
+  };
 }

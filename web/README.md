@@ -1,52 +1,56 @@
-# Landing Page Web 3D — Organizador de Pastoral 2.0 ✝️
+# WebApp PWA y Landing Page 3D — Organizador de Pastoral 2.0 ✝️
 
-Página web informativa 3D oficial para el **Organizador de Pastoral 2.0**, diseñada con **HTML5, CSS3 moderno, JavaScript Vanilla y Three.js (WebGL)**, lista para desplegar en **Vercel** y **GitHub Pages**.
+Carpeta pública de despliegue web (`outputDirectory: "web"` en `vercel.json`) que aloja:
+1. **Landing Page 3D (`web/index.html`, `web/style.css`, `web/main.js`):** página informativa interactiva con Three.js (WebGL), modo claro/oscuro WCAG 2.1 AA, menú móvil responsive y CSP estricta sin JS inline.
+2. **WebApp PWA (`web/app/`):** aplicación pastoral completa e instalable en iPhone, iPad, Android y escritorio con soporte offline (Service Worker `sw.js` + IndexedDB `pastoral-idb-store.js`) y sincronización en la nube Firebase.
 
 **Autor:** Manuel Guia  
+**Versión:** 2.8.0  
 **Licencia:** MIT  
 
 ---
 
-## 📥 Descargas Oficiales (Windows x64)
+## 🏗️ Relación con la Arquitectura v2.8.0
 
-- 💿 **Instalador NSIS:** [Organizador.Pastoral-2.0.0-win-x64.exe](https://github.com/Th3Monarch/Organizador-de-PASTORALV2/releases/latest/download/Organizador.Pastoral-2.0.0-win-x64.exe)
-- 🚀 **Versión Portable (Sin instalación):** [Organizador.Pastoral-Portable-2.0.0.exe](https://github.com/Th3Monarch/Organizador-de-PASTORALV2/releases/latest/download/Organizador.Pastoral-Portable-2.0.0.exe)
-- 🏷️ **Página del Release:** [GitHub Releases v2.0.0](https://github.com/Th3Monarch/Organizador-de-PASTORALV2/releases/latest)
+Los módulos compartidos de la WebApp PWA no se editan de forma aislada; provienen de la fuente canónica en `shared/` (y raíz `song-data.js`, `liturgical-templates.js`) y se sincronizan con `scripts/sync-shared.js`:
+
+- **Código compartido sincronizado (`npm run sync:shared`):** `app-core.js`, `styles-base.css`, `liturgical.js`, `markdown.js`, `pastoral-firebase.js`, `pastoral-undo.js`, `pastoral-projector.js`, `pastoral-batch-import.js`, `pastoral-exports.js`, `pastoral-docx.js`, `pastoral-chat-extract.js`, `pastoral-logger.js`, `song-data.js` y `liturgical-templates.js`.
+- **Archivos propios de la PWA (`web/app/`):** `index.html`, `app.js` (bootstrap fino de plataforma `'pwa'`), `styles.css` (reglas móviles/iOS/PWA), `pastoral-pwa-adapter.js`, `pastoral-idb-store.js`, `sw.js` y `manifest.webmanifest`.
+- **Endpoint Serverless (`api/liturgy.js`):** expuesto en `/api/liturgy?type=readings|saint&date=YYYY-MM-DD` para obtener lecturas y santoral del día sin bloqueos CORS y con lista blanca estricta de hosts.
 
 ---
 
-## 🚀 Despliegue en Vercel (Recomendado)
+## 🚀 Despliegue en Vercel
 
-### Opción A: Despliegue automático desde GitHub (1 Clic)
-1. Sube este repositorio a tu cuenta de **GitHub**.
-2. Ve a [vercel.com](https://vercel.com/) e inicia sesión con tu cuenta de GitHub.
-3. Haz clic en **"Add New..."** > **"Project"**.
-4. Selecciona el repositorio `Organizador de Pastoral 2.0V`.
-5. En la configuración del proyecto:
-   - **Root Directory:** déjalo por defecto (el archivo `vercel.json` en la raíz ya redirige automáticamente a `web/`) o escribe `web`.
-   - **Framework Preset:** `Other`.
-6. Haz clic en **"Deploy"**. En 15 segundos tu página 3D estará en línea con HTTPS y CDN global.
+1. Conecta el repositorio en [vercel.com](https://vercel.com/) dejando la raíz del proyecto como **Root Directory** (el archivo `vercel.json` en la raíz configura `"outputDirectory": "web"`, `"cleanUrls": true`, cabeceras CSP/HSTS/`X-Frame-Options: DENY` y habilita automáticamente la función serverless `api/liturgy.js`).
+2. Si despliegas únicamente la carpeta `web/` vía Vercel CLI, puedes usar `web/vercel.json`:
+   ```bash
+   npm i -g vercel
+   vercel
+   ```
 
-### Opción B: Despliegue con Vercel CLI
-Desde la terminal en esta carpeta:
+---
+
+## 🧪 Previsualización Local y Verificación
+
+Desde la raíz del repositorio:
+
 ```bash
-npm i -g vercel
-vercel
+# Previsualizar localmente web/ y web/app/ en http://127.0.0.1:4173/
+node tests/e2e/static-server.js
+
+# Sincronizar módulos compartidos y comprobar paridad
+npm run sync:shared
+npm run check:shared
+
+# Ejecutar toda la cadena de validación (tests unitarios/CSP, ESLint, Stylelint y E2E Playwright + axe)
+npm run ci
 ```
 
 ---
 
-## 🌟 Características de la Web
+## 🌟 Características de la Landing y PWA
 
-- ✝️ **Experiencia 3D Interactiva con Three.js:** Cruz Dominicana, Códice Litúrgico y Estrella Veritas con física de arrastre, órbita y 1.200 partículas estelares.
-- 🎨 **Selector de Paleta de Color en Vivo:** 7 paletas litúrgicas (Ámbar, Azul Mariano, Rojo Pentecostés, Verde Esperanza, Morado Cuaresmal, etc.) que alteran en tiempo real la iluminación 3D y el diseño web.
-- ☀️/🌙 **Modo Claro (Pastel) y Modo Oscuro (Vibrante):** Alternador de tema en vivo.
-- 📱 **Simulador Interactivo de la Aplicación (Mockup Frame):**
-  - Demostración del Evangelio del día con generador de oraciones por IA.
-  - Cantoral con transportador de acordes interactivo (+1 / -1 semitonos).
-  - Guiones litúrgicos de misa con lectura y peticiones.
-  - Calendario litúrgico y cálculo astronómico perpetuo de la Pascua (Meeus/Butcher).
-  - Gestor de tareas con filtros de prioridad.
-  - Editor y previsualizador de Markdown.
-- 💎 **Diseño Glassmorphic & 100% Responsivo:** Compatible con pantallas de escritorio, tablets y teléfonos móviles.
-- ⚡ **Cero Dependencias de Compilación:** No requiere Webpack, Vite ni Node.js en producción; corre nativamente en cualquier navegador.
+- ✝️ **Experiencia 3D con Three.js (`web/main.js`):** Cruz Dominicana, Estrella Veritas y Códice Litúrgico con limpieza ordenada de geometrías/materiales/`WebGLRenderer` en `pagehide`/`beforeunload`, manejo de `webglcontextlost` y `pointer-events: none` en el lienzo de fondo para no bloquear la selección de texto.
+- 🎨 **Temas y Contraste AA:** 7 paletas litúrgicas y alternador Modo Claro / Oscuro con contraste accesible en botones, distintivos y logotipo SVG.
+- 📱 **PWA Instalable en iOS/Android:** acceso desde `./app/` con caché offline en `sw.js`, persistencia local en IndexedDB con respaldo automático a `localStorage` y sincronización modular en Firestore.
