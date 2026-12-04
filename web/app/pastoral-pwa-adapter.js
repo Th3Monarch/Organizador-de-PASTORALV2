@@ -16,6 +16,7 @@
 
   const STORAGE_KEY = 'pastoral_app_data_v2';
   const BACKUPS_KEY = 'pastoral_app_backups_v2';
+  const MIGRATION_FLAG_KEY = 'pastoral_idb_migrated_v1';
   const GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta';
   const OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1';
 
@@ -1934,22 +1935,244 @@ ${personsList.length ? personsList.map(p => `  * [ID: ${p.id}] "${p.name}" (${p.
     });
   }
 
-  function readBackupEntries() {
+  function isQuotaExceededError(err) {
+    if (!err) return false;
+    if (err.name === 'QuotaExceededError' || err.name === 'NS_ERROR_DOM_QUOTA_REACHED') return true;
+    if (err.code === 22 || err.code === 1014) return true;
+    if (typeof err.message === 'string' && /quotaexceeded|quota exceeded|almacenamiento lleno/i.test(err.message)) {
+      return true;
+    }
+    return false;
+  }
+
+  function safeLocalStorageGet(key) {
     try {
-      const raw = localStorage.getItem(BACKUPS_KEY);
-      const parsed = raw ? JSON.parse(raw) : [];
-      if (!Array.isArray(parsed)) return [];
-      return parsed.filter(Boolean).map(item => {
-        const rawJson = typeof item.data === 'string' ? item.data : JSON.stringify(item.data || {});
-        const sizeBytes = typeof item.sizeBytes === 'number' ? item.sizeBytes : rawJson.length;
-        const createdAt = item.createdAt || item.date || new Date().toISOString();
-        return {
-          filename: item.filename || `pastoral-backup.json`,
-          createdAt,
-          sizeBytes,
-          data: rawJson
-        };
-      });
+      return typeof localStorage !== 'undefined' && typeof localStorage.getItem === 'function'
+        ? localStorage.getItem(key)
+        : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function safeLocalStorageSet(key, value) {
+    try {
+      if (typeof localStorage !== 'undefined' && typeof localStorage.setItem === 'function') {
+        localStorage.setItem(key, String(value));
+      }
+    } catch (err) {
+      if (isQuotaExceededError(err)) throw err;
+    }
+  }
+
+  function safeLocalStorageRemove(key) {
+    try {
+      if (typeof localStorage !== 'undefined' && typeof localStorage.removeItem === 'function') {
+        localStorage.removeItem(key);
+      }
+    } catch (_) {}
+  }
+
+  function createInlineFallbackStore() {
+    const mem = new Map();
+    const valKey = (storeName, key) => `pastoral_idb:${storeName}:${String(key)}`;
+    const idxKey = (storeName) => `pastoral_idb_keys:${storeName}`;
+
+    function readIdx(storeName) {
+      const raw = safeLocalStorageGet(idxKey(storeName));
+      if (!raw) return [];
+      try {
+        const parsed = JSON.parse(raw);
+        return Array.isArray(parsed) ? parsed.map(String) : [];
+      } catch (_) {
+        return [];
+      }
+    }
+
+    return {
+      isUsingFallback: () => true,
+      async get(storeName, key) {
+        const k = valKey(storeName, key);
+        const raw = safeLocalStorageGet(k);
+        if (raw !== null && raw !== undefined) {
+          try { return JSON.parse(raw); } catch (_) { return null; }
+        }
+        return mem.has(k) ? mem.get(k) : null;
+      },
+      async set(storeName, key, value) {
+        const k = valKey(storeName, key);
+        const strKey = String(key);
+        if (typeof localStorage !== 'undefined' && typeof localStorage.setItem === 'function') {
+          localStorage.setItem(k, JSON.stringify(value === undefined ? null : value));
+          const idx = readIdx(storeName);
+          if (!idx.includes(strKey)) {
+            idx.push(strKey);
+            try {
+              localStorage.setItem(idxKey(storeName), JSON.stringify(idx));
+            } catch (idxErr) {
+              if (isQuotaExceededError(idxErr)) {
+                safeLocalStorageRemove(k);
+                throw idxErr;
+              }
+            }
+          }
+          return true;
+        }
+        mem.set(k, value === undefined ? null : value);
+        return true;
+      },
+      async delete(storeName, key) {
+        const k = valKey(storeName, key);
+        const strKey = String(key);
+        safeLocalStorageRemove(k);
+        const idx = readIdx(storeName).filter(item => item !== strKey);
+        try { safeLocalStorageSet(idxKey(storeName), JSON.stringify(idx)); } catch (_) {}
+        mem.delete(k);
+        return true;
+      },
+      async keys(storeName) {
+        const found = new Set();
+        for (const k of readIdx(storeName)) {
+          if (safeLocalStorageGet(valKey(storeName, k)) !== null) {
+            found.add(k);
+          }
+        }
+        const prefix = `pastoral_idb:${storeName}:`;
+        for (const k of mem.keys()) {
+          if (k.startsWith(prefix)) found.add(k.slice(prefix.length));
+        }
+        return Array.from(found);
+      }
+    };
+  }
+
+  const activeStore = (global && global.PastoralIdbStore && typeof global.PastoralIdbStore.get === 'function')
+    ? global.PastoralIdbStore
+    : createInlineFallbackStore();
+
+  let persistenceRequested = false;
+  async function requestPersistentStorageOnce() {
+    if (persistenceRequested) return false;
+    persistenceRequested = true;
+    try {
+      if (
+        typeof navigator !== 'undefined' &&
+        navigator.storage &&
+        typeof navigator.storage.persist === 'function'
+      ) {
+        return await navigator.storage.persist();
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  let migrationPromise = null;
+  async function migrateFromLocalStorageOnce() {
+    if (migrationPromise) return migrationPromise;
+    migrationPromise = (async () => {
+      try {
+        const alreadyMigrated = await activeStore.get('kv', MIGRATION_FLAG_KEY);
+        if (activeStore.isUsingFallback && activeStore.isUsingFallback()) {
+          return;
+        }
+        if (alreadyMigrated) {
+          return;
+        }
+
+        // 1. Migrar datos principales si existen en localStorage
+        const rawDataLs = safeLocalStorageGet(STORAGE_KEY);
+        if (rawDataLs) {
+          let parsedData = null;
+          let parseOk = false;
+          try {
+            parsedData = JSON.parse(rawDataLs);
+            parseOk = true;
+          } catch (parseErr) {
+            console.warn('[PWA Adapter] Datos legacy en localStorage inválidos, omitiendo migración de datos:', parseErr);
+          }
+          if (parseOk && parsedData && typeof parsedData === 'object') {
+            const existingIdb = await activeStore.get('kv', STORAGE_KEY);
+            if (!existingIdb) {
+              const normalized = normalizePwaData(parsedData);
+              await activeStore.set('kv', STORAGE_KEY, normalized);
+              const verifiedData = await activeStore.get('kv', STORAGE_KEY);
+              if (!verifiedData || typeof verifiedData !== 'object') {
+                throw new Error('Verificación fallida al migrar datos principales a IndexedDB');
+              }
+            }
+          }
+        }
+
+        // 2. Migrar copias de seguridad y verificar escritura antes de liberar BACKUPS_KEY
+        const rawBackupsLs = safeLocalStorageGet(BACKUPS_KEY);
+        if (rawBackupsLs) {
+          let parsedBackups = null;
+          let backupsParseOk = false;
+          try {
+            parsedBackups = JSON.parse(rawBackupsLs);
+            backupsParseOk = true;
+          } catch (parseErr) {
+            console.warn('[PWA Adapter] Backups legacy en localStorage inválidos:', parseErr);
+          }
+          if (backupsParseOk) {
+            if (Array.isArray(parsedBackups)) {
+              const entries = parsedBackups.filter(Boolean).map((item, idx) => normalizeBackupEntry(item, idx));
+              for (const entry of entries) {
+                await activeStore.set('backups', entry.filename, entry);
+                const verifiedEntry = await activeStore.get('backups', entry.filename);
+                if (!verifiedEntry || verifiedEntry.filename !== entry.filename) {
+                  throw new Error(`Verificación fallida al migrar backup ${entry.filename} a IndexedDB`);
+                }
+              }
+            }
+            safeLocalStorageRemove(BACKUPS_KEY);
+          }
+        }
+
+        // 3. Guardar bandera de migración única
+        await activeStore.set('kv', MIGRATION_FLAG_KEY, { migratedAt: new Date().toISOString() });
+        try { safeLocalStorageSet(MIGRATION_FLAG_KEY, 'true'); } catch (_) {}
+      } catch (err) {
+        console.warn('[PWA Adapter] Error en migración localStorage -> IndexedDB:', err);
+        migrationPromise = null;
+      }
+    })();
+    return migrationPromise;
+  }
+
+  async function ensureStorageReady() {
+    await requestPersistentStorageOnce();
+    await migrateFromLocalStorageOnce();
+  }
+
+  function normalizeBackupEntry(item, idx = 0) {
+    const rawJson = typeof item.data === 'string' ? item.data : JSON.stringify(item.data || {});
+    const sizeBytes = typeof item.sizeBytes === 'number' ? item.sizeBytes : rawJson.length;
+    const createdAt = item.createdAt || item.date || new Date().toISOString();
+    return {
+      filename: item.filename || `pastoral-backup-${idx + 1}.json`,
+      createdAt,
+      sizeBytes,
+      data: rawJson
+    };
+  }
+
+  async function readBackupEntries() {
+    await ensureStorageReady();
+    try {
+      const keys = await activeStore.keys('backups');
+      const items = await Promise.all((keys || []).map(k => activeStore.get('backups', k)));
+      let entries = items.filter(Boolean).map((item, idx) => normalizeBackupEntry(item, idx));
+      if (entries.length === 0 && activeStore.isUsingFallback && activeStore.isUsingFallback()) {
+        const legacyRaw = safeLocalStorageGet(BACKUPS_KEY);
+        if (legacyRaw) {
+          const parsed = JSON.parse(legacyRaw);
+          if (Array.isArray(parsed)) {
+            entries = parsed.filter(Boolean).map((item, idx) => normalizeBackupEntry(item, idx));
+          }
+        }
+      }
+      return entries;
     } catch (_) {
       return [];
     }
@@ -1957,38 +2180,54 @@ ${personsList.length ? personsList.map(p => `  * [ID: ${p.id}] "${p.name}" (${p.
 
   const PastoralWebAdapter = {
     async getData() {
+      await ensureStorageReady();
       try {
-        const raw = localStorage.getItem(STORAGE_KEY);
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          const normalized = normalizePwaData(parsed);
-          return normalized;
+        const stored = await activeStore.get('kv', STORAGE_KEY);
+        if (stored && typeof stored === 'object') {
+          return normalizePwaData(stored);
+        }
+        if (typeof stored === 'string') {
+          return normalizePwaData(JSON.parse(stored));
+        }
+        if (activeStore.isUsingFallback && activeStore.isUsingFallback()) {
+          const legacyRaw = safeLocalStorageGet(STORAGE_KEY);
+          if (legacyRaw) {
+            return normalizePwaData(JSON.parse(legacyRaw));
+          }
         }
       } catch (err) {
-        console.warn('[PWA Adapter] Error leyendo localStorage, usando seed:', err);
+        console.warn('[PWA Adapter] Error leyendo almacenamiento, usando seed:', err);
       }
       const seed = createSeedData();
       try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(seed));
+        await activeStore.set('kv', STORAGE_KEY, seed);
       } catch (e) {
-        console.warn('[PWA Adapter] No se pudo guardar seed inicial en localStorage:', e);
+        console.warn('[PWA Adapter] No se pudo guardar seed inicial:', e);
       }
       return seed;
     },
 
     async saveData(data, shouldPushToCloud = true) {
+      await ensureStorageReady();
       try {
         if (data && typeof data === 'object') {
           data.deletedIds = pruneDeletedIds(data.deletedIds);
         }
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+        await activeStore.set('kv', STORAGE_KEY, data);
         if (shouldPushToCloud && global.pastoralFirebase && typeof global.pastoralFirebase.pushState === 'function') {
           global.pastoralFirebase.pushState(data);
         }
         return { success: true };
       } catch (err) {
         console.error('[PWA Adapter] Error guardando datos:', err);
-        return { success: false, error: err.message };
+        if (isQuotaExceededError(err)) {
+          return {
+            success: false,
+            quotaExceeded: true,
+            error: 'Almacenamiento lleno: no hay espacio disponible para guardar los cambios. Libera espacio o exporta un respaldo.'
+          };
+        }
+        return { success: false, error: err && err.message ? err.message : String(err) };
       }
     },
 
@@ -2048,7 +2287,7 @@ ${personsList.length ? personsList.map(p => `  * [ID: ${p.id}] "${p.name}" (${p.
     backups: {
       async list() {
         try {
-          const entries = readBackupEntries()
+          const entries = (await readBackupEntries())
             .map(b => ({ filename: b.filename, createdAt: b.createdAt, sizeBytes: b.sizeBytes }))
             .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
           return { success: true, backups: entries };
@@ -2058,52 +2297,81 @@ ${personsList.length ? personsList.map(p => `  * [ID: ${p.id}] "${p.name}" (${p.
       },
 
       async create() {
+        await ensureStorageReady();
         try {
-          let currentData = localStorage.getItem(STORAGE_KEY);
-          if (!currentData) {
-            currentData = JSON.stringify(await PastoralWebAdapter.getData());
-          }
-          const backups = readBackupEntries();
+          const storedData = await activeStore.get('kv', STORAGE_KEY);
+          const currentObj = (storedData && typeof storedData === 'object')
+            ? storedData
+            : await PastoralWebAdapter.getData();
+          const currentData = typeof currentObj === 'string' ? currentObj : JSON.stringify(currentObj);
+
           const now = new Date();
           const datePart = formatLocalDateYMD(now);
           const timePart = `${String(now.getHours()).padStart(2, '0')}-${String(now.getMinutes()).padStart(2, '0')}-${String(now.getSeconds()).padStart(2, '0')}`;
           const filename = `pastoral-${datePart}_${timePart}.json`;
           const sizeBytes = typeof Blob !== 'undefined' ? new Blob([currentData]).size : currentData.length;
 
-          backups.unshift({
+          const newEntry = {
             filename,
             createdAt: now.toISOString(),
             sizeBytes,
             data: currentData
-          });
-          if (backups.length > 10) backups.length = 10;
+          };
 
-          // Si el almacenamiento está lleno, ir recortando copias antiguas automáticamente
-          while (backups.length > 0) {
-            try {
-              localStorage.setItem(BACKUPS_KEY, JSON.stringify(backups));
-              return { success: true, filename };
-            } catch (quotaErr) {
-              if (backups.length === 1) throw quotaErr;
-              backups.pop();
+          const existing = (await readBackupEntries())
+            .filter(b => b.filename !== filename)
+            .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+
+          while (existing.length >= 10) {
+            const oldest = existing.pop();
+            if (oldest && oldest.filename) {
+              await activeStore.delete('backups', oldest.filename);
             }
           }
-          return { success: false, error: 'Espacio insuficiente en almacenamiento local.' };
+
+          // Si el almacenamiento está lleno, ir recortando copias antiguas automáticamente
+          while (true) {
+            try {
+              await activeStore.set('backups', filename, newEntry);
+              return { success: true, filename };
+            } catch (quotaErr) {
+              if (isQuotaExceededError(quotaErr) && existing.length > 0) {
+                const oldest = existing.pop();
+                if (oldest && oldest.filename) {
+                  await activeStore.delete('backups', oldest.filename);
+                  continue;
+                }
+              }
+              throw quotaErr;
+            }
+          }
         } catch (err) {
-          return { success: false, error: err.message };
+          if (isQuotaExceededError(err)) {
+            return {
+              success: false,
+              quotaExceeded: true,
+              error: 'Almacenamiento lleno: no hay espacio disponible para crear la copia de seguridad.'
+            };
+          }
+          return { success: false, error: err && err.message ? err.message : String(err) };
         }
       },
 
       async restore(filename) {
+        await ensureStorageReady();
         try {
-          const backups = readBackupEntries();
-          const found = backups.find(b => b.filename === filename);
+          let found = await activeStore.get('backups', filename);
+          if (!found) {
+            const backups = await readBackupEntries();
+            found = backups.find(b => b.filename === filename);
+          }
           if (!found || !found.data) {
             return { success: false, error: 'Copia de seguridad no encontrada.' };
           }
-          const parsed = JSON.parse(found.data);
+          const parsed = typeof found.data === 'string' ? JSON.parse(found.data) : found.data;
           const normalized = normalizePwaData(parsed);
-          await PastoralWebAdapter.saveData(normalized, true);
+          const saveRes = await PastoralWebAdapter.saveData(normalized, true);
+          if (!saveRes.success) return saveRes;
           return { success: true, data: normalized };
         } catch (err) {
           return { success: false, error: err.message };
@@ -2111,9 +2379,9 @@ ${personsList.length ? personsList.map(p => `  * [ID: ${p.id}] "${p.name}" (${p.
       },
 
       async delete(filename) {
+        await ensureStorageReady();
         try {
-          const backups = readBackupEntries().filter(b => b.filename !== filename);
-          localStorage.setItem(BACKUPS_KEY, JSON.stringify(backups));
+          await activeStore.delete('backups', filename);
           return { success: true };
         } catch (err) {
           return { success: false, error: err.message };
@@ -2156,7 +2424,8 @@ ${personsList.length ? personsList.map(p => `  * [ID: ${p.id}] "${p.name}" (${p.
               try {
                 const parsed = JSON.parse(event.target.result);
                 const normalized = normalizePwaData(parsed);
-                await PastoralWebAdapter.saveData(normalized, true);
+                const saveRes = await PastoralWebAdapter.saveData(normalized, true);
+                if (!saveRes.success) return resolve(saveRes);
                 resolve({ success: true, data: normalized });
               } catch (err) {
                 resolve({ success: false, error: 'Archivo JSON inválido: ' + err.message });
