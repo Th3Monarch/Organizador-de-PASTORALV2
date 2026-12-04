@@ -337,7 +337,7 @@ Señor Jesús, quédate con nosotros hoy y siempre. Amén.
   }
 
   // 5. Verificaciones estructurales en web/app (ERR-LOG-19, límite 4, progreso, botones, CSP, sw.js, sin lookbehind)
-  const appJs = fs.readFileSync(path.join(ROOT, 'web/app/app.js'), 'utf8');
+  const appJs = fs.readFileSync(path.join(ROOT, 'web/app/app-core.js'), 'utf8');
   const indexHtml = fs.readFileSync(path.join(ROOT, 'web/app/index.html'), 'utf8');
   const swJs = fs.readFileSync(path.join(ROOT, 'web/app/sw.js'), 'utf8');
   const docxSrc = fs.readFileSync(path.join(ROOT, 'web/app/pastoral-docx.js'), 'utf8');

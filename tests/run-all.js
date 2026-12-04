@@ -60,24 +60,34 @@ async function main() {
     }
   });
 
-  // 2. Paridad byte-a-byte de todos los módulos compartidos Desktop <-> PWA
-  await runTest('2. Paridad exacta de módulos compartidos entre Desktop y web/app/', () => {
+  // 2. Paridad byte-a-byte de todos los módulos compartidos Desktop <-> shared/ <-> PWA
+  await runTest('2. Paridad exacta de módulos compartidos entre Desktop, shared/ y web/app/', () => {
     const sharedPairs = [
+      ['shared/app-core.js', 'renderer/app-core.js'],
+      ['shared/app-core.js', 'web/app/app-core.js'],
+      ['shared/styles-base.css', 'renderer/styles-base.css'],
+      ['shared/styles-base.css', 'web/app/styles-base.css'],
+      ['song-data.js', 'renderer/song-data.js'],
+      ['song-data.js', 'web/app/song-data.js'],
+      ['liturgical-templates.js', 'renderer/liturgical-templates.js'],
+      ['liturgical-templates.js', 'web/app/liturgical-templates.js'],
       ['renderer/markdown.js', 'web/app/markdown.js'],
       ['renderer/pastoral-firebase.js', 'web/app/pastoral-firebase.js'],
       ['renderer/liturgical.js', 'web/app/liturgical.js'],
-      ['song-data.js', 'web/app/song-data.js'],
-      ['liturgical-templates.js', 'web/app/liturgical-templates.js'],
       ['renderer/pastoral-undo.js', 'web/app/pastoral-undo.js'],
       ['renderer/pastoral-projector.js', 'web/app/pastoral-projector.js'],
       ['renderer/pastoral-batch-import.js', 'web/app/pastoral-batch-import.js'],
-      ['renderer/pastoral-exports.js', 'web/app/pastoral-exports.js']
+      ['renderer/pastoral-exports.js', 'web/app/pastoral-exports.js'],
+      ['renderer/pastoral-docx.js', 'web/app/pastoral-docx.js'],
+      ['renderer/pastoral-chat-extract.js', 'web/app/pastoral-chat-extract.js'],
+      ['renderer/pastoral-logger.js', 'web/app/pastoral-logger.js']
     ];
     for (const [a, b] of sharedPairs) {
       const ca = normalizeNewlines(fs.readFileSync(path.join(ROOT, a), 'utf8'));
       const cb = normalizeNewlines(fs.readFileSync(path.join(ROOT, b), 'utf8'));
       assert.strictEqual(ca, cb, `Los archivos ${a} y ${b} deben ser idénticos`);
     }
+    execFileSync(process.execPath, [path.join(ROOT, 'scripts/sync-shared.js'), '--check'], { stdio: 'pipe', cwd: ROOT });
   });
 
   // 3. Versionado consistente y Service Worker PWA
@@ -88,7 +98,7 @@ async function main() {
 
     const sw = fs.readFileSync(path.join(ROOT, 'web/app/sw.js'), 'utf8');
     assert(sw.includes("pastoral-pwa-v2.7.0"), 'sw.js debe tener cache v2.7.0');
-    for (const mod of ['pastoral-undo.js?v=2.7.0', 'pastoral-projector.js?v=2.7.0', 'pastoral-batch-import.js?v=2.7.0', 'pastoral-exports.js?v=2.7.0']) {
+    for (const mod of ['app-core.js?v=2.7.0', 'styles-base.css?v=2.7.0', 'pastoral-undo.js?v=2.7.0', 'pastoral-projector.js?v=2.7.0', 'pastoral-batch-import.js?v=2.7.0', 'pastoral-exports.js?v=2.7.0']) {
       assert(sw.includes(mod), `sw.js debe precachear ${mod}`);
     }
   });
@@ -445,7 +455,7 @@ async function main() {
     // Paridad de integraciones UI Desktop <-> PWA y main.js 27 tools
     const mainSrc = fs.readFileSync(path.join(ROOT, 'main.js'), 'utf8');
     assert(mainSrc.includes("'search_records'") && mainSrc.includes("'preview_batch_events'"), 'main.js debe implementar search_records y preview_batch_events');
-    for (const uiFile of ['renderer/app.js', 'web/app/app.js']) {
+    for (const uiFile of ['shared/app-core.js', 'renderer/app-core.js', 'web/app/app-core.js']) {
       const uiSrc = fs.readFileSync(path.join(ROOT, uiFile), 'utf8');
       for (const hook of ['btn-projector-active-song', 'btn-celebrant-book-script', 'btn-batch-import-events', 'dash-prep-alerts', 'settings-reminder-days', 'btn-ws-create', 'chat-save-note-btn', 'renderPdfPagesAsImages', 'PastoralExports', 'exportPrintAreaToPdf']) {
         assert(uiSrc.includes(hook), `${uiFile} debe integrar ${hook}`);
@@ -582,7 +592,7 @@ async function main() {
     ]);
     assert(repHtml.includes('Ven Señor hoy') && !repHtml.includes('[Do]') && !repHtml.includes('[Am7]'), 'Repertorio PDF debe limpiar acordes latinos y anglosajones');
 
-    for (const cssRel of ['renderer/styles.css', 'web/app/styles.css']) {
+    for (const cssRel of ['shared/styles-base.css', 'renderer/styles-base.css', 'web/app/styles-base.css']) {
       const css = fs.readFileSync(path.join(ROOT, cssRel), 'utf8');
       assert(css.includes('@page') && css.includes('size: A4'), `${cssRel} debe declarar @page A4`);
       assert(css.includes('body.theme-dark') && css.includes('.app-layout') && css.includes('.ios-mobile-bottom-nav'), `${cssRel} debe ocultar shell/navs y resetear modo oscuro en impresión`);
@@ -597,7 +607,7 @@ async function main() {
     const pwaAdapterSrc = fs.readFileSync(path.join(ROOT, 'web/app/pastoral-pwa-adapter.js'), 'utf8');
     assert(pwaAdapterSrc.includes('isBrowserPrint: true'), 'pastoral-pwa-adapter printToPdf debe marcar isBrowserPrint');
 
-    for (const uiRel of ['renderer/app.js', 'web/app/app.js']) {
+    for (const uiRel of ['shared/app-core.js', 'renderer/app-core.js', 'web/app/app-core.js']) {
       const ui = fs.readFileSync(path.join(ROOT, uiRel), 'utf8');
       assert(ui.includes('(?:[-*+]|\\d+[.)])'), `${uiRel} debe sincronizar toggleNoteChecklistItem con listas ordenadas y vacías`);
     }

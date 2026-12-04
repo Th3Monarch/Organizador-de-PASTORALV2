@@ -7,6 +7,8 @@
   "license": "MIT",
   "scripts": {
     "test": "node tests/run-all.js",
+    "sync:shared": "node scripts/sync-shared.js",
+    "check:shared": "node scripts/sync-shared.js --check",
     "lint": "eslint .",
     "lint:css": "stylelint \"web/**/*.css\" \"renderer/**/*.css\"",
     "test:e2e": "playwright test",
@@ -63,8 +65,5 @@
       "renderer/**/*",
       "build/**/*"
     ]
-  },
-  "dependencies": {
-    "firebase": "^13.0.0"
   }
 }

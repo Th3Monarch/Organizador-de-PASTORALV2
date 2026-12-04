@@ -366,16 +366,16 @@ async function runTests() {
     assert.strictEqual(listAfter.backups.length, 0);
   }
 
-  // 8. web/app/app.js declara isProcessingRemoteUpdate, lo maneja en persistData y onDataUpdate, y muestra toast en cuota
+  // 8. web/app/app-core.js declara isProcessingRemoteUpdate, lo maneja en persistData y onDataUpdate, y muestra toast en cuota
   {
-    const appSrc = fs.readFileSync(path.join(ROOT, 'web/app/app.js'), 'utf8');
-    assert(/\blet\s+isProcessingRemoteUpdate\s*=\s*false\s*;/.test(appSrc), 'web/app/app.js debe declarar let isProcessingRemoteUpdate = false;');
-    assert(/isProcessingRemoteUpdate\s*=\s*true\s*;/.test(appSrc), 'web/app/app.js debe activar isProcessingRemoteUpdate en onDataUpdate');
-    assert(/isProcessingRemoteUpdate\s*=\s*false\s*;/.test(appSrc), 'web/app/app.js debe restaurar isProcessingRemoteUpdate');
+    const appSrc = fs.readFileSync(path.join(ROOT, 'web/app/app-core.js'), 'utf8');
+    assert(/\blet\s+isProcessingRemoteUpdate\s*=\s*false\s*;/.test(appSrc), 'web/app/app-core.js debe declarar let isProcessingRemoteUpdate = false;');
+    assert(/isProcessingRemoteUpdate\s*=\s*true\s*;/.test(appSrc), 'web/app/app-core.js debe activar isProcessingRemoteUpdate en onDataUpdate');
+    assert(/isProcessingRemoteUpdate\s*=\s*false\s*;/.test(appSrc), 'web/app/app-core.js debe restaurar isProcessingRemoteUpdate');
 
     // Extraer compactChatForStorage y persistData y ejecutarlos en VM para verificar cero ReferenceError y toast de cuota
     const match = appSrc.match(/let isProcessingRemoteUpdate = false;[\s\S]*?async function persistData\(\) \{[\s\S]*?\n  \}/);
-    assert(match, 'Debe poder aislar persistData() en web/app/app.js');
+    assert(match, 'Debe poder aislar persistData() en web/app/app-core.js');
 
     const toasts = [];
     let savedPayload = null;
