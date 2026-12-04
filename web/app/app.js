@@ -7409,6 +7409,55 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
     await window.pastoral.openDataFolder();
   });
 
+  document.getElementById('btn-export-diagnostics')?.addEventListener('click', async () => {
+    try {
+      const payload = (window.PastoralLoggerUtils && typeof window.PastoralLoggerUtils.buildDiagnosticsPayload === 'function')
+        ? await window.PastoralLoggerUtils.buildDiagnosticsPayload({
+            appVersion: '2.6.0',
+            state,
+            logger: window.pastoralLogger || null
+          })
+        : {
+            appVersion: '2.6.0',
+            exportedAt: new Date().toISOString(),
+            userAgent: navigator.userAgent || '',
+            online: Boolean(navigator.onLine),
+            swCacheVersion: 'no-disponible',
+            storageEstimate: null,
+            collectionCounts: {
+              notes: (state.notes || []).length,
+              events: (state.events || []).length,
+              tasks: (state.tasks || []).length,
+              groups: (state.groups || []).length,
+              persons: (state.persons || []).length,
+              songs: (state.songs || []).length,
+              liturgicalScripts: (state.liturgicalScripts || []).length,
+              chat: (state.chat || []).length
+            },
+            logs: []
+          };
+
+      const jsonStr = JSON.stringify(payload, null, 2);
+      const blob = new Blob([jsonStr], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `pastoral-diagnostico-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => {
+        a.remove();
+        URL.revokeObjectURL(url);
+      }, 200);
+      showToast('Diagnóstico exportado correctamente.', 'success');
+    } catch (err) {
+      if (window.pastoralLogger) {
+        window.pastoralLogger.error('Error exportando diagnóstico', err);
+      }
+      showToast('No se pudo exportar el diagnóstico: ' + (err.message || err), 'error');
+    }
+  });
+
   // Borrar todos los datos y reiniciar
   document.getElementById('btn-wipe-data')?.addEventListener('click', () => {
     openGenericModal({
@@ -8001,8 +8050,56 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
     }
   }
 
-  function updateCloudSyncUI(status, user, lastError) {
+  function formatSyncBadgeState(status, isConnected, syncMeta) {
+    const meta = syncMeta || (window.pastoralFirebase && typeof window.pastoralFirebase.getSyncDetails === 'function'
+      ? window.pastoralFirebase.getSyncDetails()
+      : null) || {
+        online: typeof navigator !== 'undefined' ? navigator.onLine : true,
+        hasPendingWrites: false,
+        pendingWritesCount: 0,
+        lastSyncAt: null
+      };
+
+    const online = meta.online !== false;
+    const pendingCount = Number(meta.pendingWritesCount || 0);
+    const hasPending = Boolean(meta.hasPendingWrites || pendingCount > 0);
+    const lastSyncText = meta.lastSyncAt
+      ? new Date(meta.lastSyncAt).toLocaleString('es-ES')
+      : 'Sin sincronizaciones previas';
+    const tooltip = `Última sincronización: ${lastSyncText}`;
+
+    let text = 'Modo local';
+    let pillClass = 'is-disconnected';
+
+    if (isConnected) {
+      if (hasPending) {
+        const count = Math.max(1, pendingCount);
+        text = count === 1 ? '1 cambio pendiente' : `${count} cambios pendientes`;
+        pillClass = online ? 'is-pending' : 'is-offline';
+      } else if (status === 'offline' || !online) {
+        text = 'Sin conexión';
+        pillClass = 'is-offline';
+      } else if (status === 'error') {
+        text = 'Error de sync';
+        pillClass = 'is-error';
+      } else if (status === 'syncing') {
+        text = 'Sincronizando...';
+        pillClass = 'is-syncing';
+      } else {
+        text = 'Sincronizado';
+        pillClass = 'is-synced';
+      }
+    } else if (!online) {
+      text = 'Sin conexión';
+      pillClass = 'is-offline';
+    }
+
+    return { text, pillClass, tooltip, online };
+  }
+
+  function updateCloudSyncUI(status, user, lastError, syncMeta = null) {
     const isConnected = !!user;
+    const badgeState = formatSyncBadgeState(status, isConnected, syncMeta);
 
     const statusTexts = {
       synced: 'Sincronizado',
@@ -8023,6 +8120,10 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
     const statusClass = `dot-${status}`;
 
     // 1. Sidebar Widget
+    const sidebarWidget = document.getElementById('sidebar-cloud-widget');
+    if (sidebarWidget) {
+      sidebarWidget.title = `Sincronización Multidispositivo • ${badgeState.tooltip}`;
+    }
     const sidebarDot = document.getElementById('sidebar-cloud-dot');
     if (sidebarDot) {
       sidebarDot.className = `cloud-status-indicator-dot ${statusClass}`;
@@ -8034,6 +8135,12 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
     const sidebarStatus = document.getElementById('sidebar-cloud-status');
     if (sidebarStatus) {
       sidebarStatus.textContent = isConnected ? (statusTexts[status] || 'Conectado') : 'Toca para conectar';
+    }
+    const sidebarSyncBadge = document.getElementById('sidebar-cloud-sync-badge');
+    if (sidebarSyncBadge) {
+      sidebarSyncBadge.textContent = badgeState.text;
+      sidebarSyncBadge.className = `cloud-sync-pill ${badgeState.pillClass}`;
+      sidebarSyncBadge.title = badgeState.tooltip;
     }
     const sidebarAvatar = document.getElementById('sidebar-cloud-avatar');
     const sidebarPlaceholder = document.getElementById('sidebar-cloud-placeholder');
@@ -8049,9 +8156,19 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
     }
 
     // 2. Top bar móvil
+    const mobileSyncBtn = document.getElementById('mobile-cloud-sync-btn');
+    if (mobileSyncBtn) {
+      mobileSyncBtn.title = `${badgeState.text} • ${badgeState.tooltip}`;
+    }
     const mobileDot = document.getElementById('mobile-cloud-dot');
     if (mobileDot) {
       mobileDot.className = `cloud-sync-dot ${statusClass}`;
+    }
+    const mobileSyncBadge = document.getElementById('mobile-cloud-sync-badge');
+    if (mobileSyncBadge) {
+      mobileSyncBadge.textContent = badgeState.text;
+      mobileSyncBadge.className = `mobile-cloud-sync-badge ${badgeState.pillClass}`;
+      mobileSyncBadge.title = badgeState.tooltip;
     }
 
     // 3. Ajustes
@@ -8141,7 +8258,156 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
     if (modalRulesHelp) modalRulesHelp.style.display = (status === 'error') ? 'block' : 'none';
   }
 
+  const RBAC_DYNAMIC_SELECTORS = [
+    ['.edit-note-btn, .delete-note-btn, .note-interactive-task-cb, .chat-save-note-btn', 'notes'],
+    ['.edit-event-btn, .delete-event-btn, .agenda-chk-toggle, .drawer-chk-toggle', 'events'],
+    ['.edit-task-btn, .delete-task-btn, .task-checkbox', 'tasks'],
+    ['.edit-group-btn, .delete-group-btn', 'groups'],
+    ['.edit-person-btn, .delete-person-btn', 'persons'],
+    ['.btn-edit-script, .btn-delete-script, .chat-save-script-btn', 'liturgicalScripts'],
+    ['#btn-edit-active-song, #btn-delete-active-song, .delete-song-btn, .chat-save-song-btn', 'songs']
+  ];
+
+  function canEdit(collection) {
+    if (!collection) return true;
+    if (window.pastoralFirebase && typeof window.pastoralFirebase.canEditCollection === 'function') {
+      return window.pastoralFirebase.canEditCollection(collection);
+    }
+    const ws = window.pastoralFirebase?.getActiveWorkspace?.() || null;
+    if (!ws || !ws.id) return true;
+    const roleMap = window.PastoralFirebaseUtils?.ROLE_PERMISSIONS;
+    if (roleMap && roleMap[ws.role]) {
+      return roleMap[ws.role].has(collection);
+    }
+    return true;
+  }
+  window.canEditPastoralCollection = canEdit;
+
+  function getRbacTooltip(role) {
+    if (role === 'coro') {
+      return 'Tu rol (Coro) solo puede editar cantos y guiones';
+    }
+    if (role === 'catequista') {
+      return 'Tu rol (Catequista) solo puede editar notas, eventos, tareas y comunidad';
+    }
+    return 'Tu rol actual no tiene permisos para editar esta sección';
+  }
+
+  function applyRbacPermissions(root = document) {
+    if (!root || typeof root.querySelectorAll !== 'function') return;
+    const ws = window.pastoralFirebase?.getActiveWorkspace?.() || null;
+    const activeRole = (ws && ws.id && ws.role) ? ws.role : '';
+    const tooltip = getRbacTooltip(activeRole);
+
+    for (const [selector, col] of RBAC_DYNAMIC_SELECTORS) {
+      root.querySelectorAll(selector).forEach((el) => {
+        if (!el.hasAttribute('data-requires-edit')) {
+          el.setAttribute('data-requires-edit', col);
+        }
+      });
+    }
+
+    const targets = [];
+    if (root instanceof Element && root.hasAttribute('data-requires-edit')) {
+      targets.push(root);
+    }
+    root.querySelectorAll('[data-requires-edit]').forEach((el) => targets.push(el));
+
+    targets.forEach((el) => {
+      const col = el.getAttribute('data-requires-edit');
+      const allowed = canEdit(col);
+      if (!allowed) {
+        if (el.dataset.rbacOrigTitle === undefined) {
+          el.dataset.rbacOrigTitle = el.getAttribute('title') || '';
+        }
+        el.setAttribute('aria-disabled', 'true');
+        el.classList.add('rbac-disabled');
+        el.setAttribute('title', tooltip);
+        if ('disabled' in el) el.disabled = true;
+      } else {
+        el.removeAttribute('aria-disabled');
+        el.classList.remove('rbac-disabled');
+        if ('disabled' in el) el.disabled = false;
+        if (el.dataset.rbacOrigTitle !== undefined) {
+          if (el.dataset.rbacOrigTitle) {
+            el.setAttribute('title', el.dataset.rbacOrigTitle);
+          } else {
+            el.removeAttribute('title');
+          }
+          delete el.dataset.rbacOrigTitle;
+        }
+      }
+    });
+  }
+
+  let rbacObserverStarted = false;
+  function setupRbacEnforcement() {
+    if (rbacObserverStarted) return;
+    rbacObserverStarted = true;
+
+    let scheduled = false;
+    const scheduleApply = () => {
+      if (scheduled) return;
+      scheduled = true;
+      queueMicrotask(() => {
+        scheduled = false;
+        applyRbacPermissions(document);
+      });
+    };
+
+    if (typeof MutationObserver === 'function' && document.body) {
+      const observer = new MutationObserver((mutations) => {
+        for (const m of mutations) {
+          if (m.addedNodes && m.addedNodes.length > 0) {
+            scheduleApply();
+            break;
+          }
+        }
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+    }
+
+    document.addEventListener('click', (e) => {
+      const target = e.target && typeof e.target.closest === 'function'
+        ? e.target.closest('[data-requires-edit]')
+        : null;
+      if (!target) return;
+      const col = target.getAttribute('data-requires-edit');
+      if (!canEdit(col)) {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        showToast(getRbacTooltip(document.body.dataset.wsRole), 'warning');
+      }
+    }, true);
+
+    document.addEventListener('change', (e) => {
+      const target = e.target && typeof e.target.closest === 'function'
+        ? e.target.closest('[data-requires-edit]')
+        : null;
+      if (!target) return;
+      const col = target.getAttribute('data-requires-edit');
+      if (!canEdit(col)) {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        if (target.type === 'checkbox') {
+          target.checked = !target.checked;
+        }
+      }
+    }, true);
+
+    applyRbacPermissions(document);
+  }
+
   async function updateWorkspaceUI(ws, wsDetails = null) {
+    if (ws && ws.id && ws.role) {
+      document.body.dataset.wsRole = ws.role;
+    } else {
+      delete document.body.dataset.wsRole;
+    }
+    applyRbacPermissions(document);
+
     const statusLabel = document.getElementById('ws-status-label');
     const rolePill = document.getElementById('ws-active-role-pill');
     const personalCtrl = document.getElementById('ws-personal-controls');
@@ -8462,10 +8728,12 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
       });
     });
 
+    setupRbacEnforcement();
+
     // Actualizar UI según el estado de sincronización y usuario
     let prevCloudStatus = null;
-    window.pastoralFirebase.onStatusChange((status, user, lastError) => {
-      updateCloudSyncUI(status, user, lastError);
+    window.pastoralFirebase.onStatusChange((status, user, lastError, syncMeta) => {
+      updateCloudSyncUI(status, user, lastError, syncMeta);
       // Solo notificar si no se ha podido conectar o hubo un error de conexión
       if (status === 'error' && prevCloudStatus !== 'error') {
         showToast('⚠️ No se pudo conectar a la nube: ' + (lastError || 'Error de conexión'), 'error');

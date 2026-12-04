@@ -111,6 +111,7 @@ function startLocalServer() {
 const userDataPath = app.getPath('userData');
 const dataFilePath = path.join(userDataPath, 'pastoral-data.json');
 const backupsDir = path.join(userDataPath, 'backups');
+const logsDir = path.join(userDataPath, 'logs');
 
 // Estructura por defecto según la especificación
 const DEFAULT_DATA = {
@@ -232,7 +233,140 @@ function ensureDirectories() {
   if (!fs.existsSync(backupsDir)) {
     fs.mkdirSync(backupsDir, { recursive: true });
   }
+  if (!fs.existsSync(logsDir)) {
+    fs.mkdirSync(logsDir, { recursive: true });
+  }
 }
+
+/**
+ * Logger rotativo de errores del proceso principal (5 archivos x 1 MB en userData/logs).
+ */
+function redactLogText(input) {
+  let str = String(input === undefined || input === null ? '' : input);
+  str = str.replace(/AIza[0-9A-Za-z_-]{20,}/g, '[REDACTED_API_KEY]');
+  str = str.replace(/\bAQ\.[0-9A-Za-z_.-]{16,}/g, '[REDACTED_API_KEY]');
+  str = str.replace(/\bsk-[0-9A-Za-z_-]{16,}/g, '[REDACTED_API_KEY]');
+  str = str.replace(/(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi, '$1[REDACTED_TOKEN]');
+  str = str.replace(/((?:api[-_]?key|token|secret|password)\s*[:=]\s*["']?)([^"'\s&,}\]]{4,})(["']?)/gi, '$1[REDACTED]$3');
+  str = str.replace(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g, '[REDACTED_EMAIL]');
+  return str;
+}
+
+function createRotatingFileLogger(targetDir, options = {}) {
+  const maxFileBytes = Number(options.maxFileBytes) > 0 ? Number(options.maxFileBytes) : (1024 * 1024);
+  const maxFiles = Number(options.maxFiles) > 0 ? Number(options.maxFiles) : 5;
+  const baseName = options.baseName || 'main';
+  const activePath = path.join(targetDir, `${baseName}.log`);
+
+  const rotatedPath = (idx) => path.join(targetDir, `${baseName}.${idx}.log`);
+
+  function rotateIfNeeded(incomingBytes) {
+    if (!fs.existsSync(activePath)) return;
+    const size = fs.statSync(activePath).size;
+    if (size + incomingBytes <= maxFileBytes) return;
+
+    const oldestIdx = maxFiles - 1;
+    if (oldestIdx >= 1 && fs.existsSync(rotatedPath(oldestIdx))) {
+      fs.unlinkSync(rotatedPath(oldestIdx));
+    }
+    for (let i = oldestIdx - 1; i >= 1; i--) {
+      const src = rotatedPath(i);
+      const dst = rotatedPath(i + 1);
+      if (fs.existsSync(src)) {
+        fs.renameSync(src, dst);
+      }
+    }
+    if (maxFiles > 1) {
+      fs.renameSync(activePath, rotatedPath(1));
+    } else {
+      fs.unlinkSync(activePath);
+    }
+  }
+
+  function formatArg(arg) {
+    if (arg instanceof Error) {
+      return `${arg.name || 'Error'}: ${arg.message}\n${arg.stack || ''}`;
+    }
+    if (typeof arg === 'object' && arg !== null) {
+      try {
+        return JSON.stringify(arg);
+      } catch (_) {
+        return String(arg);
+      }
+    }
+    return String(arg);
+  }
+
+  function write(level, ...args) {
+    try {
+      const parentDir = path.dirname(targetDir);
+      if (!fs.existsSync(parentDir)) {
+        return false;
+      }
+      if (!fs.existsSync(targetDir)) {
+        fs.mkdirSync(targetDir, { recursive: true });
+      }
+      const message = redactLogText(args.map(formatArg).join(' '));
+      const line = `[${new Date().toISOString()}] [${String(level || 'ERROR').toUpperCase()}] ${message}\n`;
+      const bytes = Buffer.byteLength(line, 'utf8');
+      rotateIfNeeded(bytes);
+      fs.appendFileSync(activePath, line, 'utf8');
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  return {
+    dir: targetDir,
+    activePath,
+    maxFileBytes,
+    maxFiles,
+    write,
+    error: (...args) => write('ERROR', ...args),
+    warn: (...args) => write('WARN', ...args),
+    info: (...args) => write('INFO', ...args)
+  };
+}
+
+const mainLogger = createRotatingFileLogger(logsDir, { maxFileBytes: 1024 * 1024, maxFiles: 5 });
+
+(function attachMainErrorLogging() {
+  if (!globalThis.__pastoralOrigConsoleError) {
+    globalThis.__pastoralOrigConsoleError = console.error.bind(console);
+  }
+  const origConsoleError = globalThis.__pastoralOrigConsoleError;
+  let writing = false;
+  console.error = (...args) => {
+    if (!writing && globalThis.__pastoralActiveMainLogger) {
+      writing = true;
+      try {
+        globalThis.__pastoralActiveMainLogger.error(...args);
+      } finally {
+        writing = false;
+      }
+    }
+    return origConsoleError(...args);
+  };
+  globalThis.__pastoralActiveMainLogger = mainLogger;
+
+  if (globalThis.__pastoralMainUncaughtHandler) {
+    process.removeListener('uncaughtException', globalThis.__pastoralMainUncaughtHandler);
+  }
+  if (globalThis.__pastoralMainRejectionHandler) {
+    process.removeListener('unhandledRejection', globalThis.__pastoralMainRejectionHandler);
+  }
+  globalThis.__pastoralMainUncaughtHandler = (err) => {
+    mainLogger.error('[uncaughtException]', err);
+    origConsoleError('[main] uncaughtException:', err);
+  };
+  globalThis.__pastoralMainRejectionHandler = (reason) => {
+    mainLogger.error('[unhandledRejection]', reason);
+    origConsoleError('[main] unhandledRejection:', reason);
+  };
+  process.on('uncaughtException', globalThis.__pastoralMainUncaughtHandler);
+  process.on('unhandledRejection', globalThis.__pastoralMainRejectionHandler);
+})();
 
 /**
  * Migración por mezcla superficial (shallow merge sobre valores por defecto).
@@ -454,6 +588,12 @@ async function createWindow() {
       currentChatAbortController = null;
     }
   });
+
+  if (mainWindow.webContents && typeof mainWindow.webContents.on === 'function') {
+    mainWindow.webContents.on('render-process-gone', (_event, details) => {
+      mainLogger.error('[render-process-gone]', details);
+    });
+  }
 }
 
 // Inicialización de la aplicación
@@ -1771,3 +1911,12 @@ ipcMain.handle('pastoral:ai-chat-cancel', async () => {
   }
   return { success: false, message: 'No hay generación activa.' };
 });
+
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = {
+    createRotatingFileLogger,
+    mainLogger,
+    logsDir,
+    redactLogText
+  };
+}

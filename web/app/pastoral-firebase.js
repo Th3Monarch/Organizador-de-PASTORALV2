@@ -20,6 +20,7 @@
   const FIREBASE_CONFIG_KEY = 'pastoral_firebase_config_v2';
   const WORKSPACE_STORAGE_KEY = 'pastoral_active_workspace_v1';
   const PENDING_SYNC_KEY = 'pastoral_has_pending_cloud_sync';
+  const LAST_SYNC_KEY = 'pastoral_last_sync_at_v1';
   const DELETED_ID_TTL_MS = 90 * 24 * 60 * 60 * 1000;
 
   const MODULAR_COLLECTIONS = ['notes', 'events', 'tasks', 'groups', 'persons', 'songs', 'liturgicalScripts'];
@@ -122,9 +123,41 @@
       this.clientId = 'client_' + Math.random().toString(36).substring(2, 11) + '_' + Date.now();
       this._syncingTimeout = null;
       this._lastPushedHashes = {};
+      this.hasPendingWrites = false;
+      this.pendingWritesCount = 0;
+      this._pendingWriteDocIds = new Set();
+      this.lastSyncAt = this._loadLastSyncAt();
       this.activeWorkspace = this._loadStoredWorkspace();
 
       this._initNetworkListeners();
+    }
+
+    _loadLastSyncAt() {
+      try {
+        const raw = safeStorageGet(LAST_SYNC_KEY);
+        if (!raw) return null;
+        const num = Number(raw);
+        return Number.isFinite(num) && num > 0 ? num : null;
+      } catch (_) {
+        return null;
+      }
+    }
+
+    _recordLastSyncAt(ts = Date.now()) {
+      const num = Number(ts);
+      if (!Number.isFinite(num) || num <= 0) return;
+      this.lastSyncAt = num;
+      safeStorageSet(LAST_SYNC_KEY, String(num));
+    }
+
+    getSyncDetails() {
+      return {
+        status: this.syncStatus,
+        online: Boolean(this.isOnline),
+        hasPendingWrites: Boolean(this.hasPendingWrites),
+        pendingWritesCount: Number(this.pendingWritesCount || 0),
+        lastSyncAt: this.lastSyncAt || null
+      };
     }
 
     _loadStoredWorkspace() {
@@ -185,7 +218,7 @@
         this.isOnline = true;
         console.log('[Firebase Sync] Conexión a Internet restablecida.');
         if (this.currentUser) {
-          this._updateStatus('syncing');
+          this._updateStatus(this.hasPendingWrites ? 'syncing' : 'synced');
           if (this.db && typeof this.db.enableNetwork === 'function') {
             this.db.enableNetwork().catch(() => {});
           }
@@ -199,6 +232,8 @@
         console.log('[Firebase Sync] Dispositivo sin conexión a Internet (Modo Offline).');
         if (this.currentUser) {
           this._updateStatus('offline');
+        } else {
+          this._updateStatus('disconnected');
         }
       });
     }
@@ -374,6 +409,9 @@
         await this.auth.signOut();
       }
       this.currentUser = null;
+      this._pendingWriteDocIds.clear();
+      this.hasPendingWrites = false;
+      this.pendingWritesCount = 0;
       this._updateStatus('disconnected');
     }
 
@@ -466,22 +504,41 @@
       if (!collectionRef) return;
 
       this.unsubscribeSnapshot = collectionRef.onSnapshot({ includeMetadataChanges: true }, (querySnapshot) => {
-        const hasPendingWrites = querySnapshot.metadata && querySnapshot.metadata.hasPendingWrites;
+        const snapshotPending = Boolean(querySnapshot.metadata && querySnapshot.metadata.hasPendingWrites);
+        let docPendingCount = 0;
+        if (Array.isArray(querySnapshot.docs)) {
+          querySnapshot.docs.forEach((d) => {
+            if (d && d.metadata && d.metadata.hasPendingWrites) {
+              docPendingCount++;
+            }
+          });
+        }
+        const pendingCount = docPendingCount > 0
+          ? docPendingCount
+          : (snapshotPending ? Math.max(1, this._pendingWriteDocIds.size) : this._pendingWriteDocIds.size);
+        const hasPendingWrites = snapshotPending || pendingCount > 0;
+
+        this.hasPendingWrites = hasPendingWrites;
+        this.pendingWritesCount = pendingCount;
 
         this.lastError = null;
-        if (hasPendingWrites) {
+        if (!this.isOnline) {
+          if (this._syncingTimeout) clearTimeout(this._syncingTimeout);
+          this._updateStatus('offline');
+        } else if (hasPendingWrites) {
           this._updateStatus('syncing');
           if (this._syncingTimeout) clearTimeout(this._syncingTimeout);
           this._syncingTimeout = setTimeout(() => {
-            if (this.syncStatus === 'syncing' && this.isOnline) {
+            if (this.syncStatus === 'syncing' && this.isOnline && !this.hasPendingWrites) {
               this._updateStatus('synced');
             }
           }, 4000);
-        } else if (!this.isOnline) {
-          if (this._syncingTimeout) clearTimeout(this._syncingTimeout);
-          this._updateStatus('offline');
         } else {
           if (this._syncingTimeout) clearTimeout(this._syncingTimeout);
+          this._pendingWriteDocIds.clear();
+          this.hasPendingWrites = false;
+          this.pendingWritesCount = 0;
+          this._recordLastSyncAt(Date.now());
           this._updateStatus('synced');
         }
 
@@ -502,7 +559,7 @@
             return;
           }
 
-          if (!hasPendingWrites && Object.keys(docsById).length > 0) {
+          if (!snapshotPending && Object.keys(docsById).length > 0) {
             const { assembled, hasLegacyOnly } = this._assembleStateFromSnapshotDocs(docsById);
             this._notifyDataUpdate(assembled, Date.now());
             // Migración transparente única de mainState -> documentos modulares
@@ -627,9 +684,17 @@
 
           if (changedDocs.length === 0) {
             this.lastError = null;
-            this._updateStatus(this.isOnline ? 'synced' : 'offline');
+            if (this.isOnline && !this.hasPendingWrites && !this.lastSyncAt) {
+              this._recordLastSyncAt(Date.now());
+            }
+            this._updateStatus(this.isOnline ? (this.hasPendingWrites ? 'syncing' : 'synced') : 'offline');
             return true;
           }
+
+          changedDocs.forEach(({ docId }) => this._pendingWriteDocIds.add(docId));
+          this.hasPendingWrites = this._pendingWriteDocIds.size > 0;
+          this.pendingWritesCount = Math.max(this.pendingWritesCount, this._pendingWriteDocIds.size);
+          this._updateStatus(this.isOnline ? 'syncing' : 'offline');
 
           if (typeof this.db.batch === 'function') {
             const batch = this.db.batch();
@@ -645,10 +710,16 @@
 
           changedDocs.forEach(({ docId, hash }) => {
             this._lastPushedHashes[docId] = hash;
+            this._pendingWriteDocIds.delete(docId);
           });
 
+          this.hasPendingWrites = this._pendingWriteDocIds.size > 0;
+          this.pendingWritesCount = this._pendingWriteDocIds.size;
+          if (!this.hasPendingWrites && this.isOnline) {
+            this._recordLastSyncAt(Date.now());
+          }
           this.lastError = null;
-          this._updateStatus(this.isOnline ? 'synced' : 'offline');
+          this._updateStatus(this.isOnline ? (this.hasPendingWrites ? 'syncing' : 'synced') : 'offline');
           return true;
         } catch (err) {
           console.error('[Firebase Sync] Error guardando en Firestore:', err);
@@ -876,8 +947,9 @@
 
     _updateStatus(status) {
       this.syncStatus = status;
+      const details = this.getSyncDetails();
       this.statusListeners.forEach(fn => {
-        try { fn(status, this.currentUser, this.lastError); } catch (_) {}
+        try { fn(status, this.currentUser, this.lastError, details); } catch (_) {}
       });
     }
 
@@ -896,7 +968,7 @@
 
     onStatusChange(callback) {
       this.statusListeners.add(callback);
-      callback(this.syncStatus, this.currentUser, this.lastError);
+      callback(this.syncStatus, this.currentUser, this.lastError, this.getSyncDetails());
       return () => this.statusListeners.delete(callback);
     }
 
