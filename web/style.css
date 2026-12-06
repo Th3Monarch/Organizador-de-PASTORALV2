@@ -6,8 +6,10 @@
 :root {
   --primary: #f59e0b;
   --primary-hover: #d97706;
+  --primary-text: var(--primary);
   --primary-glow: rgba(245, 158, 11, 0.4);
   --primary-light: rgba(245, 158, 11, 0.15);
+  --nav-cta-text: #0f172a;
   
   --bg-app: #090d16;
   --bg-card: rgba(15, 23, 42, 0.72);
@@ -17,8 +19,8 @@
   --border-glow: rgba(245, 158, 11, 0.3);
   
   --text-primary: #f8fafc;
-  --text-secondary: #94a3b8;
-  --text-muted: #64748b;
+  --text-secondary: #cbd5e1;
+  --text-muted: #94a3b8;
   
   --font-heading: 'Outfit', sans-serif;
   --font-body: 'Plus Jakarta Sans', -apple-system, sans-serif;
@@ -35,14 +37,15 @@
 
 /* Modo Claro en la Landing Web */
 body.theme-light {
+  --primary-text: #92400e;
   --bg-app: #f8fafc;
-  --bg-card: rgba(255, 255, 255, 0.85);
+  --bg-card: rgba(255, 255, 255, 0.9);
   --bg-card-hover: rgba(255, 255, 255, 0.98);
   --bg-surface-alt: #f1f5f9;
-  --border: rgba(0, 0, 0, 0.08);
+  --border: rgba(0, 0, 0, 0.1);
   --text-primary: #0f172a;
-  --text-secondary: #475569;
-  --text-muted: #64748b;
+  --text-secondary: #334155;
+  --text-muted: #475569;
   --shadow-card: 0 10px 30px -10px rgba(0, 0, 0, 0.08);
 }
 
@@ -69,7 +72,8 @@ body {
 }
 
 /* Canvas 3D de Fondo (WebGL Three.js) */
-#webgl-container {
+#webgl-container,
+#webgl-container canvas {
   position: fixed;
   top: 0;
   left: 0;
@@ -125,11 +129,12 @@ body {
   min-width: 36px;
   border-radius: var(--radius-md);
   background: radial-gradient(circle, var(--primary-light) 0%, transparent 70%);
+  color: var(--text-primary);
   display: flex;
   align-items: center;
   justify-content: center;
   box-shadow: 0 0 12px var(--primary-glow);
-  transition: transform var(--transition);
+  transition: transform var(--transition), color 0.3s ease;
   flex-shrink: 0;
 }
 
@@ -158,7 +163,7 @@ body {
   font-weight: 700;
   padding: 2px 7px;
   background: var(--primary-light);
-  color: var(--primary);
+  color: var(--primary-text);
   border-radius: var(--radius-full);
   border: 1px solid var(--border-glow);
   white-space: nowrap;
@@ -261,7 +266,7 @@ body {
 
 .btn-nav-cta {
   background: var(--primary);
-  color: #0f172a !important;
+  color: var(--nav-cta-text, #0f172a);
   font-weight: 800;
   font-size: 0.84rem;
   padding: 8px 16px;
@@ -278,8 +283,22 @@ body {
 
 .btn-nav-cta:hover {
   background: var(--primary-hover);
+  color: var(--nav-cta-text, #0f172a);
   transform: translateY(-2px);
   box-shadow: 0 6px 20px var(--primary-glow);
+}
+
+.btn-nav-cta-web {
+  background: linear-gradient(135deg, #0369a1, #075985);
+  color: #ffffff;
+  border: none;
+  box-shadow: 0 4px 14px rgba(3, 105, 161, 0.35);
+}
+
+.btn-nav-cta-web:hover {
+  background: linear-gradient(135deg, #075985, #0c4a6e);
+  color: #ffffff;
+  box-shadow: 0 6px 20px rgba(3, 105, 161, 0.45);
 }
 
 /* Botón Hamburguesa para Móvil */
@@ -321,7 +340,7 @@ body {
   align-items: center;
   gap: 8px;
   background: var(--primary-light);
-  color: var(--primary);
+  color: var(--primary-text);
   border: 1px solid var(--border-glow);
   font-size: 0.82rem;
   font-weight: 700;
@@ -414,6 +433,19 @@ body.theme-light .gradient-text {
   background: var(--primary-hover);
   transform: translateY(-3px);
   box-shadow: 0 12px 35px var(--primary-glow);
+}
+
+.btn-hero-web {
+  background: linear-gradient(135deg, #0369a1, #075985);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  box-shadow: 0 6px 25px rgba(3, 105, 161, 0.45);
+}
+
+.btn-hero-web:hover {
+  background: linear-gradient(135deg, #075985, #0c4a6e);
+  color: #ffffff;
+  box-shadow: 0 10px 30px rgba(3, 105, 161, 0.55);
 }
 
 .btn-text-block {
@@ -573,7 +605,7 @@ body.theme-light .gradient-text {
 }
 
 .section-tag {
-  color: var(--primary);
+  color: var(--primary-text);
   font-size: 0.84rem;
   font-weight: 800;
   text-transform: uppercase;
@@ -692,7 +724,7 @@ body.theme-light .gradient-text {
 
 .mockup-tab-btn.active {
   background: var(--bg-surface-alt);
-  color: var(--primary);
+  color: var(--primary-text);
   border-color: var(--border-glow);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
 }
@@ -832,7 +864,7 @@ body.theme-light .gradient-text {
 
 .song-moment-badge {
   font-size: 0.78rem;
-  color: var(--primary);
+  color: var(--primary-text);
   font-weight: 700;
 }
 
@@ -873,7 +905,7 @@ body.theme-light .gradient-text {
   font-family: var(--font-mono);
   font-weight: 700;
   font-size: 0.88rem;
-  color: var(--primary);
+  color: var(--primary-text);
   min-width: 80px;
   text-align: center;
 }
@@ -890,7 +922,7 @@ body.theme-light .gradient-text {
 }
 
 .song-chord-sheet .chord {
-  color: var(--primary);
+  color: var(--primary-text);
   font-weight: 800;
   background: rgba(245, 158, 11, 0.15);
   padding: 2px 6px;
@@ -949,7 +981,7 @@ body.theme-light .gradient-text {
 .step-badge {
   font-weight: 800;
   font-size: 0.85rem;
-  color: var(--primary);
+  color: var(--primary-text);
   min-width: 90px;
 }
 
@@ -961,7 +993,7 @@ body.theme-light .gradient-text {
 .step-song-linked {
   margin-top: 6px;
   font-size: 0.82rem;
-  color: var(--primary);
+  color: var(--primary-text);
   font-weight: 600;
 }
 
@@ -1259,7 +1291,7 @@ body.theme-light .gradient-text {
 }
 
 .spiritual-badge {
-  color: var(--primary);
+  color: var(--primary-text);
   font-size: 0.82rem;
   font-weight: 800;
   text-transform: uppercase;
@@ -1277,7 +1309,7 @@ body.theme-light .gradient-text {
 
 .spiritual-author {
   font-size: 1rem;
-  color: var(--primary);
+  color: var(--primary-text);
   font-weight: 700;
   margin-bottom: 20px;
 }
@@ -1478,7 +1510,7 @@ body.theme-light .gradient-text {
 
 .prompt-chip:hover {
   background: var(--primary-light);
-  color: var(--primary);
+  color: var(--primary-text);
   border-color: var(--primary);
 }
 
@@ -1657,7 +1689,7 @@ body.theme-light .gradient-text {
 .footer-tagline {
   font-size: 0.92rem;
   font-style: italic;
-  color: var(--primary);
+  color: var(--primary-text);
   font-weight: 600;
 }
 
@@ -1676,7 +1708,7 @@ body.theme-light .gradient-text {
 }
 
 .footer-developer strong {
-  color: var(--primary);
+  color: var(--primary-text);
 }
 
 .footer-tech-stack {
@@ -1685,6 +1717,57 @@ body.theme-light .gradient-text {
 
 .footer-copyright {
   font-size: 0.78rem;
+}
+
+/* Ajustes de contraste AA en Modo Claro */
+body.theme-light .mockup-window-header {
+  background: #e2e8f0;
+}
+
+body.theme-light .window-title-chip {
+  background: rgba(255, 255, 255, 0.85);
+  color: #0f172a;
+}
+
+body.theme-light .window-badge-status,
+body.theme-light .text-green,
+body.theme-light .ai-security-pill {
+  color: #065f46;
+}
+
+body.theme-light .pill-mass,
+body.theme-light .badge-low {
+  background: rgba(4, 120, 87, 0.14);
+  color: #065f46;
+}
+
+body.theme-light .pill-retreat,
+body.theme-light .script-badge {
+  background: rgba(109, 40, 217, 0.12);
+  color: #5b21b6;
+}
+
+body.theme-light .pill-campaign,
+body.theme-light .text-amber,
+body.theme-light .badge-med {
+  color: #92400e;
+}
+
+body.theme-light .badge-high {
+  background: rgba(185, 28, 28, 0.12);
+  color: #991b1b;
+}
+
+body.theme-light .text-blue {
+  color: #0369a1;
+}
+
+body.theme-light .gospel-ai-action-box,
+body.theme-light .transposer-widget,
+body.theme-light .song-chord-sheet,
+body.theme-light .notes-preview-box blockquote,
+body.theme-light .mockup-tabs-bar {
+  background: rgba(15, 23, 42, 0.05);
 }
 
 /* ========================================================
@@ -1703,6 +1786,36 @@ body.theme-light .gradient-text {
 }
 
 @media (max-width: 900px) {
+  .landing-content {
+    padding: 0 16px;
+  }
+  .navbar {
+    flex-wrap: wrap;
+    padding: 10px 14px;
+    gap: 10px;
+    max-width: 100%;
+  }
+  .nav-brand {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .brand-text-wrap {
+    min-width: 0;
+    flex-shrink: 1;
+  }
+  .brand-text {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 100%;
+  }
+  .nav-actions {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 8px;
+    flex-shrink: 1;
+    max-width: 100%;
+  }
   .mobile-menu-toggle {
     display: flex;
   }
@@ -1737,6 +1850,15 @@ body.theme-light .gradient-text {
   .nav-links a:hover {
     background: var(--bg-surface-alt);
   }
+  .mockup-window-header {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .toolbar-buttons {
+    flex-wrap: wrap;
+    justify-content: center;
+    border-radius: var(--radius-lg);
+  }
   .hero-title { font-size: 2.8rem; }
   .spiritual-card { grid-template-columns: 1fr; padding: 32px; gap: 32px; }
   .pillars-row { grid-template-columns: 1fr; }
@@ -1744,6 +1866,18 @@ body.theme-light .gradient-text {
 }
 
 @media (max-width: 600px) {
+  .landing-content {
+    padding: 0 12px;
+  }
+  .navbar {
+    padding: 10px 12px;
+    gap: 8px;
+  }
+  .nav-actions {
+    width: 100%;
+    justify-content: flex-end;
+    gap: 6px;
+  }
   .hero-title { font-size: 2.2rem; }
   .hero-subtitle { font-size: 1rem; }
   .btn-hero-primary { width: 100%; }
@@ -1753,5 +1887,12 @@ body.theme-light .gradient-text {
   .hero-trust-bar { flex-direction: column; align-items: flex-start; }
   .trust-divider { display: none; }
   .brand-text { font-size: 0.95rem; }
-  .btn-nav-cta { padding: 7px 12px; font-size: 0.8rem; }
+  .btn-nav-cta { padding: 7px 11px; font-size: 0.78rem; }
+  .spiritual-card { padding: 24px 18px; }
+  .saints-grid-mini { grid-template-columns: 1fr; }
+  .timeline-step { flex-direction: column; gap: 8px; }
+  .transposer-widget { flex-wrap: wrap; justify-content: center; }
+  .desktop-mockup-frame { border-radius: 14px; }
+  .mockup-tab-contents { padding: 14px; }
+  .ai-showcase-box { padding: 20px 16px; }
 }
