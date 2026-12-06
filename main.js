@@ -1493,12 +1493,12 @@ ipcMain.handle('pastoral:ai-chat-start', async (_event, params = {}) => {
       appContext,
       signal,
       onStatus: (statusText) => {
-        if (!mainWindow?.isDestroyed()) {
+        if (mainWindow && !mainWindow.isDestroyed()) {
           mainWindow.webContents.send('pastoral:ai-stream-status', statusText);
         }
       },
       onChunk: (chunk) => {
-        if (!mainWindow?.isDestroyed()) {
+        if (mainWindow && !mainWindow.isDestroyed()) {
           mainWindow.webContents.send('pastoral:ai-stream-chunk', chunk);
         }
       },
@@ -1526,57 +1526,68 @@ ipcMain.handle('pastoral:ai-chat-start', async (_event, params = {}) => {
 
         // --- LECTURAS Y SANTORAL DEL DÍA (consulta de red fuera del mutex) ---
         if (toolName === 'get_daily_gospel_and_saint') {
-          let result = '';
-          try {
-            const readingsRes = await readingManager.getDailyReadings({ force: false });
-            if (readingsRes && readingsRes.readings) {
-              const r = readingsRes.readings;
-              result += `📖 LECTURAS LITÚRGICAS DE HOY:\n`;
-              if (r.liturgicTitle) result += `Celebración: ${r.liturgicTitle}\n`;
-              if (r.firstReading) result += `1ra Lectura (${r.firstReading.title}): ${r.firstReading.text ? r.firstReading.text.substring(0, 300) : ''}...\n\n`;
-              if (r.psalm) result += `Salmo (${r.psalm.title}): ${r.psalm.text ? r.psalm.text.substring(0, 200) : ''}...\n\n`;
-              if (r.gospel) result += `Evangelio (${r.gospel.title}): ${r.gospel.text}\n\n`;
+          const wantReadings = toolArgs?.includeReadings !== false;
+          const wantSaint = toolArgs?.includeSaint !== false;
+          let readingsRes = null;
+          let saintRes = null;
+          let readingsError = null;
+          let saintError = null;
+
+          if (wantReadings) {
+            try {
+              readingsRes = await readingManager.getDailyReadings({ force: false });
+              if (readingsRes && readingsRes.success === false && !readingsRes.readings) {
+                readingsError = new Error(readingsRes.error || 'Lecturas no disponibles');
+              }
+            } catch (rErr) {
+              readingsError = rErr;
             }
-          } catch (rErr) {
-            result += `No se pudieron cargar las lecturas de hoy: ${rErr.message}\n`;
           }
 
-          try {
-            const saintRes = await saintManager.getSaintOfTheDay({ force: false });
-            if (saintRes && saintRes.saint) {
-              const s = saintRes.saint;
-              result += `✝️ SANTO DEL DÍA:\n${s.name} (${s.feastDate})\n${s.shortBio || s.life || ''}\n`;
+          if (wantSaint) {
+            try {
+              saintRes = await saintManager.getSaintOfTheDay({ force: false });
+              if (saintRes && saintRes.success === false && !saintRes.saint) {
+                saintError = new Error(saintRes.error || 'Santoral no disponible');
+              }
+            } catch (sErr) {
+              saintError = sErr;
             }
-          } catch (sErr) {
-            result += `No se pudo cargar el Santo del día: ${sErr.message}\n`;
           }
 
-          return result || 'Lecturas y santoral no disponibles en este momento.';
+          let litFallback = null;
+          if (!appContext?.liturgicalSeason || (!appContext?.celebration && !appContext?.todaySaint && !appContext?.upcomingFeast)) {
+            try {
+              const LiturgicalCalendar = require('./renderer/liturgical');
+              if (LiturgicalCalendar && typeof LiturgicalCalendar.getLiturgicalInfo === 'function') {
+                litFallback = LiturgicalCalendar.getLiturgicalInfo(new Date());
+              }
+            } catch (_) {}
+          }
+
+          const fallbackInfo = {
+            liturgicalSeason: appContext?.liturgicalSeason || litFallback?.season || '',
+            celebration: appContext?.celebration || appContext?.todaySaint || appContext?.upcomingFeast || litFallback?.celebration || '',
+            verseOfTheDay: appContext?.verseOfTheDay || (litFallback?.verse ? `${litFallback.verse.text} (${litFallback.verse.ref})` : '')
+          };
+
+          return cloudManager.formatDailyGospelAndSaint({
+            readingsRes,
+            saintRes,
+            readingsError,
+            saintError,
+            includeReadings: wantReadings,
+            includeSaint: wantSaint,
+            fallbackInfo
+          });
         }
 
         return withDataLock(() => {
           const currentData = loadData();
           const id = 'id_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5);
 
-        // Helper para buscar elementos por ID o por coincidencia de texto segura
-        const findEntity = (list, targetId, searchKey, query) => {
-          if (!Array.isArray(list)) return { item: null, index: -1 };
-          if (targetId) {
-            const idx = list.findIndex(x => x && x.id === targetId);
-            if (idx !== -1) return { item: list[idx], index: idx };
-          }
-          if (query && typeof query === 'string' && query.trim()) {
-            const q = query.trim().toLowerCase();
-            let idx = list.findIndex(x => (x?.[searchKey] || '').trim().toLowerCase() === q);
-            if (idx !== -1) return { item: list[idx], index: idx };
-            idx = list.findIndex(x => {
-              const val = (x?.[searchKey] || '').trim().toLowerCase();
-              return Boolean(val) && (val.includes(q) || q.includes(val));
-            });
-            if (idx !== -1) return { item: list[idx], index: idx };
-          }
-          return { item: null, index: -1 };
-        };
+        // Helper para buscar elementos por ID o por coincidencia tolerante a tildes y mayúsculas
+        const findEntity = (list, targetId, searchKey, query) => cloudManager.findEntity(list, targetId, searchKey, query);
 
         // --- NOTAS ---
         if (toolName === 'create_note') {
@@ -1591,7 +1602,7 @@ ipcMain.handle('pastoral:ai-chat-start', async (_event, params = {}) => {
           };
           currentData.notes.unshift(newNote);
           saveDataAtomic(currentData);
-          if (!mainWindow?.isDestroyed()) {
+          if (mainWindow && !mainWindow.isDestroyed()) {
             mainWindow.webContents.send('pastoral:data-updated', { type: 'note', action: 'created', item: newNote });
           }
           return `Nota creada exitosamente con ID ${id} y título "${newNote.title}".`;
@@ -1608,7 +1619,7 @@ ipcMain.handle('pastoral:ai-chat-start', async (_event, params = {}) => {
           if (Array.isArray(toolArgs.tags)) item.tags = toolArgs.tags;
           item.updatedAt = new Date().toISOString();
           saveDataAtomic(currentData);
-          if (!mainWindow?.isDestroyed()) {
+          if (mainWindow && !mainWindow.isDestroyed()) {
             mainWindow.webContents.send('pastoral:data-updated', { type: 'note', action: 'updated', item });
           }
           return `Nota "${item.title}" actualizada exitosamente.`;
@@ -1623,7 +1634,7 @@ ipcMain.handle('pastoral:ai-chat-start', async (_event, params = {}) => {
           recordDeletedId(currentData, item.id);
           currentData.notes.splice(index, 1);
           saveDataAtomic(currentData);
-          if (!mainWindow?.isDestroyed()) {
+          if (mainWindow && !mainWindow.isDestroyed()) {
             mainWindow.webContents.send('pastoral:data-updated', { type: 'note', action: 'deleted', id: item.id });
           }
           return `Nota "${removedTitle}" eliminada correctamente del Organizador.`;
@@ -1673,7 +1684,7 @@ ipcMain.handle('pastoral:ai-chat-start', async (_event, params = {}) => {
             added++;
           }
           saveDataAtomic(currentData);
-          if (!mainWindow?.isDestroyed()) {
+          if (mainWindow && !mainWindow.isDestroyed()) {
             mainWindow.webContents.send('pastoral:data-updated', { type: 'event', action: 'batch_created', count: added });
           }
           const dupNote = skippedDuplicates > 0 ? ` (${skippedDuplicates} duplicados omitidos)` : '';
@@ -1713,7 +1724,7 @@ ipcMain.handle('pastoral:ai-chat-start', async (_event, params = {}) => {
           };
           currentData.events.push(newEvent);
           saveDataAtomic(currentData);
-          if (!mainWindow?.isDestroyed()) {
+          if (mainWindow && !mainWindow.isDestroyed()) {
             mainWindow.webContents.send('pastoral:data-updated', { type: 'event', action: 'created', item: newEvent });
           }
           return `Evento "${newEvent.title}" registrado con éxito para el ${newEvent.date}${checklist.length ? ` con ${checklist.length} preparativos en su checklist.` : '.'}`;
@@ -1742,7 +1753,7 @@ ipcMain.handle('pastoral:ai-chat-start', async (_event, params = {}) => {
             })).filter(c => c.text);
           }
           saveDataAtomic(currentData);
-          if (!mainWindow?.isDestroyed()) {
+          if (mainWindow && !mainWindow.isDestroyed()) {
             mainWindow.webContents.send('pastoral:data-updated', { type: 'event', action: 'updated', item });
           }
           return `Evento "${item.title}" actualizado correctamente (Fecha: ${item.date}${item.time ? ' ' + item.time : ''}).`;
@@ -1754,12 +1765,12 @@ ipcMain.handle('pastoral:ai-chat-start', async (_event, params = {}) => {
             return `No se encontró el evento "${toolArgs.search_event || toolArgs.eventId}".`;
           }
           if (!Array.isArray(item.checklist)) item.checklist = [];
-          const query = (toolArgs.task_text || '').toLowerCase().trim();
+          const query = cloudManager.normalizeSearchText(toolArgs.task_text || '');
           if (!query) {
             return 'No se especificó la tarea del checklist para actualizar.';
           }
           let taskItem = item.checklist.find(c => {
-            const txt = (c.text || '').toLowerCase().trim();
+            const txt = cloudManager.normalizeSearchText(c.text || '');
             return Boolean(txt) && (txt.includes(query) || query.includes(txt));
           });
           if (!taskItem) {
@@ -1769,7 +1780,7 @@ ipcMain.handle('pastoral:ai-chat-start', async (_event, params = {}) => {
             taskItem.done = Boolean(toolArgs.done);
           }
           saveDataAtomic(currentData);
-          if (!mainWindow?.isDestroyed()) {
+          if (mainWindow && !mainWindow.isDestroyed()) {
             mainWindow.webContents.send('pastoral:data-updated', { type: 'event', action: 'updated', item });
           }
           return `Tarea "${taskItem.text}" del evento "${item.title}" marcada como ${taskItem.done ? 'COMPLETADA' : 'PENDIENTE'}.`;
@@ -1813,7 +1824,7 @@ ipcMain.handle('pastoral:ai-chat-start', async (_event, params = {}) => {
           recordDeletedId(currentData, item.id);
           currentData.events.splice(index, 1);
           saveDataAtomic(currentData);
-          if (!mainWindow?.isDestroyed()) {
+          if (mainWindow && !mainWindow.isDestroyed()) {
             mainWindow.webContents.send('pastoral:data-updated', { type: 'event', action: 'deleted', id: item.id });
           }
           return `Evento "${removedTitle}" eliminado del calendario pastoral.`;
@@ -1833,7 +1844,7 @@ ipcMain.handle('pastoral:ai-chat-start', async (_event, params = {}) => {
           };
           currentData.tasks.unshift(newTask);
           saveDataAtomic(currentData);
-          if (!mainWindow?.isDestroyed()) {
+          if (mainWindow && !mainWindow.isDestroyed()) {
             mainWindow.webContents.send('pastoral:data-updated', { type: 'task', action: 'created', item: newTask });
           }
           return `Tarea "${newTask.title}" agregada a la lista de pendientes.`;
@@ -1851,7 +1862,7 @@ ipcMain.handle('pastoral:ai-chat-start', async (_event, params = {}) => {
           if (toolArgs.notes !== undefined) item.notes = toolArgs.notes;
           if (toolArgs.done !== undefined) item.done = Boolean(toolArgs.done);
           saveDataAtomic(currentData);
-          if (!mainWindow?.isDestroyed()) {
+          if (mainWindow && !mainWindow.isDestroyed()) {
             mainWindow.webContents.send('pastoral:data-updated', { type: 'task', action: 'updated', item });
           }
           const statusText = item.done ? 'marcada como completada' : 'actualizada';
@@ -1867,7 +1878,7 @@ ipcMain.handle('pastoral:ai-chat-start', async (_event, params = {}) => {
           recordDeletedId(currentData, item.id);
           currentData.tasks.splice(index, 1);
           saveDataAtomic(currentData);
-          if (!mainWindow?.isDestroyed()) {
+          if (mainWindow && !mainWindow.isDestroyed()) {
             mainWindow.webContents.send('pastoral:data-updated', { type: 'task', action: 'deleted', id: item.id });
           }
           return `Tarea "${removedTitle}" eliminada de la lista de deberes.`;
@@ -1885,7 +1896,7 @@ ipcMain.handle('pastoral:ai-chat-start', async (_event, params = {}) => {
           };
           currentData.groups.push(newGroup);
           saveDataAtomic(currentData);
-          if (!mainWindow?.isDestroyed()) {
+          if (mainWindow && !mainWindow.isDestroyed()) {
             mainWindow.webContents.send('pastoral:data-updated', { type: 'group', action: 'created', item: newGroup });
           }
           return `Grupo pastoral "${newGroup.name}" creado correctamente.`;
@@ -1901,7 +1912,7 @@ ipcMain.handle('pastoral:ai-chat-start', async (_event, params = {}) => {
           if (toolArgs.description !== undefined) item.description = toolArgs.description;
           if (toolArgs.members !== undefined) item.members = toolArgs.members;
           saveDataAtomic(currentData);
-          if (!mainWindow?.isDestroyed()) {
+          if (mainWindow && !mainWindow.isDestroyed()) {
             mainWindow.webContents.send('pastoral:data-updated', { type: 'group', action: 'updated', item });
           }
           return `Grupo pastoral "${item.name}" actualizado correctamente.`;
@@ -1916,7 +1927,7 @@ ipcMain.handle('pastoral:ai-chat-start', async (_event, params = {}) => {
           recordDeletedId(currentData, item.id);
           currentData.groups.splice(index, 1);
           saveDataAtomic(currentData);
-          if (!mainWindow?.isDestroyed()) {
+          if (mainWindow && !mainWindow.isDestroyed()) {
             mainWindow.webContents.send('pastoral:data-updated', { type: 'group', action: 'deleted', id: item.id });
           }
           return `Grupo pastoral "${removedName}" eliminado de la comunidad.`;
@@ -1935,7 +1946,7 @@ ipcMain.handle('pastoral:ai-chat-start', async (_event, params = {}) => {
           };
           currentData.persons.push(newPerson);
           saveDataAtomic(currentData);
-          if (!mainWindow?.isDestroyed()) {
+          if (mainWindow && !mainWindow.isDestroyed()) {
             mainWindow.webContents.send('pastoral:data-updated', { type: 'person', action: 'created', item: newPerson });
           }
           return `Persona "${newPerson.name}" agregada a la comunidad.`;
@@ -1952,7 +1963,7 @@ ipcMain.handle('pastoral:ai-chat-start', async (_event, params = {}) => {
           if (toolArgs.contact !== undefined) item.contact = toolArgs.contact;
           if (toolArgs.notes !== undefined) item.notes = toolArgs.notes;
           saveDataAtomic(currentData);
-          if (!mainWindow?.isDestroyed()) {
+          if (mainWindow && !mainWindow.isDestroyed()) {
             mainWindow.webContents.send('pastoral:data-updated', { type: 'person', action: 'updated', item });
           }
           return `Ficha de "${item.name}" actualizada correctamente en la comunidad.`;
@@ -1967,7 +1978,7 @@ ipcMain.handle('pastoral:ai-chat-start', async (_event, params = {}) => {
           recordDeletedId(currentData, item.id);
           currentData.persons.splice(index, 1);
           saveDataAtomic(currentData);
-          if (!mainWindow?.isDestroyed()) {
+          if (mainWindow && !mainWindow.isDestroyed()) {
             mainWindow.webContents.send('pastoral:data-updated', { type: 'person', action: 'deleted', id: item.id });
           }
           return `Persona "${removedName}" eliminada del directorio de la comunidad.`;
@@ -1987,7 +1998,7 @@ ipcMain.handle('pastoral:ai-chat-start', async (_event, params = {}) => {
           if (!Array.isArray(currentData.songs)) currentData.songs = [];
           currentData.songs.unshift(newSong);
           saveDataAtomic(currentData);
-          if (!mainWindow?.isDestroyed()) {
+          if (mainWindow && !mainWindow.isDestroyed()) {
             mainWindow.webContents.send('pastoral:data-updated', { type: 'song', action: 'created', item: newSong });
           }
           return `Canto "${newSong.title}" añadido al cancionero pastoral con tono ${newSong.key}.`;
@@ -2006,7 +2017,7 @@ ipcMain.handle('pastoral:ai-chat-start', async (_event, params = {}) => {
           const nextLyrics = toolArgs.lyrics !== undefined ? toolArgs.lyrics : toolArgs.lyricsWithChords;
           if (nextLyrics !== undefined) item.lyricsWithChords = nextLyrics;
           saveDataAtomic(currentData);
-          if (!mainWindow?.isDestroyed()) {
+          if (mainWindow && !mainWindow.isDestroyed()) {
             mainWindow.webContents.send('pastoral:data-updated', { type: 'song', action: 'updated', item });
           }
           return `Canto "${item.title}" actualizado correctamente en el cancionero (Tono: ${item.key || 'C'}).`;
@@ -2021,7 +2032,7 @@ ipcMain.handle('pastoral:ai-chat-start', async (_event, params = {}) => {
           recordDeletedId(currentData, item.id);
           currentData.songs.splice(index, 1);
           saveDataAtomic(currentData);
-          if (!mainWindow?.isDestroyed()) {
+          if (mainWindow && !mainWindow.isDestroyed()) {
             mainWindow.webContents.send('pastoral:data-updated', { type: 'song', action: 'deleted', id: item.id });
           }
           return `Canto "${removedTitle}" eliminado del cancionero pastoral.`;
@@ -2029,44 +2040,11 @@ ipcMain.handle('pastoral:ai-chat-start', async (_event, params = {}) => {
 
         // --- GUIONES LITÚRGICOS ---
         if (toolName === 'create_liturgical_script') {
-          const newScript = {
-            id,
-            title: toolArgs.title || 'Nueva Celebración',
-            type: toolArgs.type || 'Misa Escolar',
-            date: normalizeYmdDate(toolArgs.date || ''),
-            course: toolArgs.course || '',
-            celebrant: toolArgs.celebrant || '',
-            theme: toolArgs.theme || '',
-            initialRites: {
-              entranceCommentary: toolArgs.entranceCommentary || '',
-              entranceSong: toolArgs.entranceSong || '',
-              penitentialAct: toolArgs.penitentialAct || ''
-            },
-            wordLiturgy: {
-              wordCommentary: toolArgs.wordCommentary || '',
-              firstReading: toolArgs.firstReading || '',
-              psalm: toolArgs.psalm || '',
-              gospel: toolArgs.gospel || ''
-            },
-            petitions: Array.isArray(toolArgs.petitions) ? toolArgs.petitions : [],
-            offertory: {
-              offertoryCommentary: toolArgs.offertoryCommentary || '',
-              offerings: Array.isArray(toolArgs.offerings) ? toolArgs.offerings : [],
-              offertorySong: toolArgs.offertorySong || ''
-            },
-            communion: {
-              communionCommentary: toolArgs.communionCommentary || '',
-              communionSong: toolArgs.communionSong || ''
-            },
-            concludingRites: {
-              thanksgivingPrayer: toolArgs.thanksgivingPrayer || '',
-              recessionalSong: toolArgs.recessionalSong || ''
-            }
-          };
+          const newScript = cloudManager.buildLiturgicalScript(toolArgs, id);
           if (!Array.isArray(currentData.liturgicalScripts)) currentData.liturgicalScripts = [];
           currentData.liturgicalScripts.unshift(newScript);
           saveDataAtomic(currentData);
-          if (!mainWindow?.isDestroyed()) {
+          if (mainWindow && !mainWindow.isDestroyed()) {
             mainWindow.webContents.send('pastoral:data-updated', { type: 'liturgicalScript', action: 'created', item: newScript });
           }
           return `Guión litúrgico "${newScript.title}" creado y guardado exitosamente.`;
@@ -2077,34 +2055,10 @@ ipcMain.handle('pastoral:ai-chat-start', async (_event, params = {}) => {
           if (!item) {
             return `No se encontró el guión litúrgico "${toolArgs.search_title || toolArgs.id}".`;
           }
-          if (!item.initialRites) item.initialRites = {};
-          if (!item.wordLiturgy) item.wordLiturgy = {};
-          if (!item.offertory) item.offertory = {};
-          if (!item.communion) item.communion = {};
-          if (!item.concludingRites) item.concludingRites = {};
-
-          if (toolArgs.title !== undefined) item.title = toolArgs.title;
-          if (toolArgs.type !== undefined) item.type = toolArgs.type;
-          if (toolArgs.date !== undefined) item.date = normalizeYmdDate(toolArgs.date);
-          if (toolArgs.course !== undefined) item.course = toolArgs.course;
-          if (toolArgs.celebrant !== undefined) item.celebrant = toolArgs.celebrant;
-          if (toolArgs.theme !== undefined) item.theme = toolArgs.theme;
-          if (toolArgs.entranceCommentary !== undefined) item.initialRites.entranceCommentary = toolArgs.entranceCommentary;
-          if (toolArgs.entranceSong !== undefined) item.initialRites.entranceSong = toolArgs.entranceSong;
-          if (toolArgs.penitentialAct !== undefined) item.initialRites.penitentialAct = toolArgs.penitentialAct;
-          if (toolArgs.wordCommentary !== undefined) item.wordLiturgy.wordCommentary = toolArgs.wordCommentary;
-          if (toolArgs.firstReading !== undefined) item.wordLiturgy.firstReading = toolArgs.firstReading;
-          if (toolArgs.psalm !== undefined) item.wordLiturgy.psalm = toolArgs.psalm;
-          if (toolArgs.gospel !== undefined) item.wordLiturgy.gospel = toolArgs.gospel;
-          if (toolArgs.offertoryCommentary !== undefined) item.offertory.offertoryCommentary = toolArgs.offertoryCommentary;
-          if (toolArgs.offertorySong !== undefined) item.offertory.offertorySong = toolArgs.offertorySong;
-          if (toolArgs.communionCommentary !== undefined) item.communion.communionCommentary = toolArgs.communionCommentary;
-          if (toolArgs.communionSong !== undefined) item.communion.communionSong = toolArgs.communionSong;
-          if (toolArgs.thanksgivingPrayer !== undefined) item.concludingRites.thanksgivingPrayer = toolArgs.thanksgivingPrayer;
-          if (toolArgs.recessionalSong !== undefined) item.concludingRites.recessionalSong = toolArgs.recessionalSong;
+          cloudManager.mergeLiturgicalScriptEdit(item, toolArgs);
 
           saveDataAtomic(currentData);
-          if (!mainWindow?.isDestroyed()) {
+          if (mainWindow && !mainWindow.isDestroyed()) {
             mainWindow.webContents.send('pastoral:data-updated', { type: 'liturgicalScript', action: 'updated', item });
           }
           return `Guión litúrgico "${item.title}" actualizado correctamente.`;
@@ -2119,7 +2073,7 @@ ipcMain.handle('pastoral:ai-chat-start', async (_event, params = {}) => {
           recordDeletedId(currentData, item.id);
           currentData.liturgicalScripts.splice(index, 1);
           saveDataAtomic(currentData);
-          if (!mainWindow?.isDestroyed()) {
+          if (mainWindow && !mainWindow.isDestroyed()) {
             mainWindow.webContents.send('pastoral:data-updated', { type: 'liturgicalScript', action: 'deleted', id: item.id });
           }
           return `Guión litúrgico "${removedTitle}" eliminado del registro.`;
@@ -2128,7 +2082,7 @@ ipcMain.handle('pastoral:ai-chat-start', async (_event, params = {}) => {
         // --- BÚSQUEDA Y VISTA PREVIA ---
         if (toolName === 'search_records') {
           const mod = toolArgs.module || 'all';
-          const q = String(toolArgs.query || '').trim().toLowerCase();
+          const q = cloudManager.normalizeSearchText(toolArgs.query || '');
           const dateFrom = normalizeYmdDate(toolArgs.dateFrom || '');
           const dateTo = normalizeYmdDate(toolArgs.dateTo || '');
           const limit = Math.min(50, Math.max(1, parseInt(toolArgs.limit, 10) || 25));
@@ -2146,7 +2100,7 @@ ipcMain.handle('pastoral:ai-chat-start', async (_event, params = {}) => {
               if (dateFrom && (!recDate || recDate < dateFrom)) continue;
               if (dateTo && (!recDate || recDate > dateTo)) continue;
               if (q) {
-                const hay = JSON.stringify(rec).toLowerCase();
+                const hay = cloudManager.normalizeSearchText(JSON.stringify(rec));
                 if (!hay.includes(q)) continue;
               }
               matches.push({
@@ -2203,7 +2157,7 @@ ipcMain.handle('pastoral:ai-chat-start', async (_event, params = {}) => {
             sourceLabel: toolArgs.sourceLabel || 'Cronograma detectado por IA',
             events: previewEvents
           };
-          if (!mainWindow?.isDestroyed()) {
+          if (mainWindow && !mainWindow.isDestroyed()) {
             mainWindow.webContents.send('pastoral:data-updated', previewPayload);
           }
           return `Vista previa interactiva abierta con ${previewEvents.length} evento(s) (${dupCount} duplicado(s) detectados). El usuario podrá editar fechas/títulos y confirmar el guardado desde la tabla.`;

@@ -37,11 +37,17 @@
   }
 
   function normalizeYmdDate(rawDate) {
-    if (!rawDate || typeof rawDate !== 'string') return rawDate || '';
+    if (!rawDate || typeof rawDate !== 'string') return '';
     const trimmed = rawDate.trim();
-    const match = trimmed.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
-    if (!match) return trimmed;
-    return `${match[1]}-${match[2].padStart(2, '0')}-${match[3].padStart(2, '0')}`;
+    const iso = trimmed.match(/^(\d{4})[/-](\d{1,2})[/-](\d{1,2})$/);
+    if (iso) {
+      return `${iso[1]}-${iso[2].padStart(2, '0')}-${iso[3].padStart(2, '0')}`;
+    }
+    const lat = trimmed.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
+    if (lat) {
+      return `${lat[3]}-${lat[2].padStart(2, '0')}-${lat[1].padStart(2, '0')}`;
+    }
+    return trimmed;
   }
 
   const DELETED_ID_TTL_MS = 90 * 24 * 60 * 60 * 1000;
@@ -1227,9 +1233,30 @@
             firstReading: { type: 'string' },
             psalm: { type: 'string' },
             gospel: { type: 'string' },
-            petitions: { type: 'array', items: { type: 'string' } },
+            homilyNotes: { type: 'string' },
+            petitions: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  intention: { type: 'string' },
+                  response: { type: 'string' }
+                },
+                required: ['intention']
+              }
+            },
             offertoryCommentary: { type: 'string' },
-            offerings: { type: 'array', items: { type: 'string' } },
+            offerings: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  item: { type: 'string' },
+                  meaning: { type: 'string' }
+                },
+                required: ['item', 'meaning']
+              }
+            },
             offertorySong: { type: 'string' },
             communionCommentary: { type: 'string' },
             communionSong: { type: 'string' },
@@ -1263,7 +1290,30 @@
             firstReading: { type: 'string' },
             psalm: { type: 'string' },
             gospel: { type: 'string' },
+            homilyNotes: { type: 'string' },
+            petitions: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  intention: { type: 'string' },
+                  response: { type: 'string' }
+                },
+                required: ['intention']
+              }
+            },
             offertoryCommentary: { type: 'string' },
+            offerings: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  item: { type: 'string' },
+                  meaning: { type: 'string' }
+                },
+                required: ['item', 'meaning']
+              }
+            },
             offertorySong: { type: 'string' },
             communionCommentary: { type: 'string' },
             communionSong: { type: 'string' },
@@ -1496,23 +1546,219 @@ ${personsList.length ? personsList.map(p => `  * [ID: ${p.id}] "${p.name}" (${p.
     return `⛪ *PASTORAL ${schoolName.toUpperCase()}* ✨\n\nQuerida comunidad:\nLes invitamos a vivir juntos nuestro próximo encuentro:\n\n🌟 *${evTitle}*\n📅 *Fecha:* ${dateFormatted}${timeFormatted}\n📍 *Lugar:* ${evLoc}\n👥 *Invita:* ${evAtt || 'Comunidad educativa'}\n\n${evDesc ? `💬 _${evDesc}_\n\n` : ''}¡Los esperamos con alegría! 🙏\nEquipo Pastoral - ${schoolName}`;
   }
 
+  function normalizeSearchText(str) {
+    return String(str || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
   function findEntity(list, targetId, searchKey, query) {
     if (!Array.isArray(list)) return { item: null, index: -1 };
-    if (targetId) {
-      const idx = list.findIndex(x => x && x.id === targetId);
+    if (targetId !== undefined && targetId !== null && String(targetId).trim()) {
+      const cleanId = String(targetId).trim();
+      const idx = list.findIndex(x => x && String(x.id || '').trim() === cleanId);
       if (idx !== -1) return { item: list[idx], index: idx };
     }
-    if (query && typeof query === 'string' && query.trim()) {
-      const q = query.trim().toLowerCase();
-      let idx = list.findIndex(x => (x?.[searchKey] || '').trim().toLowerCase() === q);
+    if (query && typeof query === 'string') {
+      const q = normalizeSearchText(query);
+      if (!q) return { item: null, index: -1 };
+      let idx = list.findIndex(x => normalizeSearchText(x?.[searchKey]) === q);
       if (idx !== -1) return { item: list[idx], index: idx };
       idx = list.findIndex(x => {
-        const val = (x?.[searchKey] || '').trim().toLowerCase();
-        return Boolean(val) && (val.includes(q) || q.includes(val));
+        const val = normalizeSearchText(x?.[searchKey]);
+        return Boolean(val) && val.includes(q);
+      });
+      if (idx !== -1) return { item: list[idx], index: idx };
+      idx = list.findIndex(x => {
+        const val = normalizeSearchText(x?.[searchKey]);
+        return val.length >= 3 && q.includes(val);
       });
       if (idx !== -1) return { item: list[idx], index: idx };
     }
     return { item: null, index: -1 };
+  }
+
+  function buildLiturgicalScript(toolArgs = {}, id = '') {
+    const args = (toolArgs && typeof toolArgs === 'object') ? toolArgs : {};
+    const ir = (args.initialRites && typeof args.initialRites === 'object') ? args.initialRites : {};
+    const wl = (args.wordLiturgy && typeof args.wordLiturgy === 'object') ? args.wordLiturgy : {};
+    const off = (args.offertory && typeof args.offertory === 'object') ? args.offertory : {};
+    const com = (args.communion && typeof args.communion === 'object') ? args.communion : {};
+    const cr = (args.concludingRites && typeof args.concludingRites === 'object') ? args.concludingRites : {};
+
+    return {
+      id: id || ('scr_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7)),
+      title: args.title || 'Nueva Celebración',
+      type: args.type || 'Misa Escolar',
+      date: normalizeYmdDate(args.date || ''),
+      course: args.course || '',
+      celebrant: args.celebrant || '',
+      theme: args.theme || '',
+      initialRites: {
+        ...ir,
+        entranceCommentary: args.entranceCommentary ?? ir.entranceCommentary ?? '',
+        entranceSong: args.entranceSong ?? ir.entranceSong ?? '',
+        penitentialAct: args.penitentialAct ?? ir.penitentialAct ?? ''
+      },
+      wordLiturgy: {
+        ...wl,
+        wordCommentary: args.wordCommentary ?? wl.wordCommentary ?? '',
+        firstReading: args.firstReading ?? wl.firstReading ?? '',
+        psalm: args.psalm ?? wl.psalm ?? '',
+        gospel: args.gospel ?? wl.gospel ?? '',
+        homilyNotes: args.homilyNotes ?? wl.homilyNotes ?? ''
+      },
+      petitions: Array.isArray(args.petitions) ? args.petitions : [],
+      offertory: {
+        ...off,
+        offertoryCommentary: args.offertoryCommentary ?? off.offertoryCommentary ?? '',
+        offerings: Array.isArray(args.offerings) ? args.offerings : (Array.isArray(off.offerings) ? off.offerings : []),
+        offertorySong: args.offertorySong ?? off.offertorySong ?? ''
+      },
+      communion: {
+        ...com,
+        communionCommentary: args.communionCommentary ?? com.communionCommentary ?? '',
+        communionSong: args.communionSong ?? com.communionSong ?? ''
+      },
+      concludingRites: {
+        ...cr,
+        thanksgivingPrayer: args.thanksgivingPrayer ?? cr.thanksgivingPrayer ?? '',
+        recessionalSong: args.recessionalSong ?? cr.recessionalSong ?? ''
+      }
+    };
+  }
+
+  function mergeLiturgicalScriptEdit(item, toolArgs = {}) {
+    if (!item || typeof item !== 'object') return item;
+    const args = (toolArgs && typeof toolArgs === 'object') ? toolArgs : {};
+    const ir = (args.initialRites && typeof args.initialRites === 'object') ? args.initialRites : {};
+    const wl = (args.wordLiturgy && typeof args.wordLiturgy === 'object') ? args.wordLiturgy : {};
+    const off = (args.offertory && typeof args.offertory === 'object') ? args.offertory : {};
+    const com = (args.communion && typeof args.communion === 'object') ? args.communion : {};
+    const cr = (args.concludingRites && typeof args.concludingRites === 'object') ? args.concludingRites : {};
+
+    const pickNonEmpty = (incoming, current) => {
+      if (incoming === undefined || incoming === null) return current ?? '';
+      const str = String(incoming);
+      if (str.trim().length === 0 && typeof current === 'string' && current.trim().length > 0) {
+        return current;
+      }
+      return str.trim().length > 0 ? str : (current ?? '');
+    };
+
+    item.initialRites = { ...(item.initialRites || {}), ...ir };
+    item.wordLiturgy = { ...(item.wordLiturgy || {}), ...wl };
+    item.offertory = { ...(item.offertory || {}), ...off };
+    item.communion = { ...(item.communion || {}), ...com };
+    item.concludingRites = { ...(item.concludingRites || {}), ...cr };
+
+    item.title = pickNonEmpty(args.title, item.title);
+    item.type = pickNonEmpty(args.type, item.type);
+    if (args.date !== undefined && String(args.date).trim()) {
+      item.date = normalizeYmdDate(String(args.date));
+    }
+    item.course = pickNonEmpty(args.course, item.course);
+    item.celebrant = pickNonEmpty(args.celebrant, item.celebrant);
+    item.theme = pickNonEmpty(args.theme, item.theme);
+
+    item.initialRites.entranceCommentary = pickNonEmpty(args.entranceCommentary ?? ir.entranceCommentary, item.initialRites.entranceCommentary);
+    item.initialRites.entranceSong = pickNonEmpty(args.entranceSong ?? ir.entranceSong, item.initialRites.entranceSong);
+    item.initialRites.penitentialAct = pickNonEmpty(args.penitentialAct ?? ir.penitentialAct, item.initialRites.penitentialAct);
+
+    item.wordLiturgy.wordCommentary = pickNonEmpty(args.wordCommentary ?? wl.wordCommentary, item.wordLiturgy.wordCommentary);
+    item.wordLiturgy.firstReading = pickNonEmpty(args.firstReading ?? wl.firstReading, item.wordLiturgy.firstReading);
+    item.wordLiturgy.psalm = pickNonEmpty(args.psalm ?? wl.psalm, item.wordLiturgy.psalm);
+    item.wordLiturgy.gospel = pickNonEmpty(args.gospel ?? wl.gospel, item.wordLiturgy.gospel);
+    item.wordLiturgy.homilyNotes = pickNonEmpty(args.homilyNotes ?? wl.homilyNotes, item.wordLiturgy.homilyNotes);
+
+    if (Array.isArray(args.petitions) && args.petitions.length > 0) {
+      item.petitions = args.petitions;
+    }
+
+    item.offertory.offertoryCommentary = pickNonEmpty(args.offertoryCommentary ?? off.offertoryCommentary, item.offertory.offertoryCommentary);
+    const nextOfferings = Array.isArray(args.offerings) ? args.offerings : off.offerings;
+    if (Array.isArray(nextOfferings) && nextOfferings.length > 0) {
+      item.offertory.offerings = nextOfferings;
+    }
+    item.offertory.offertorySong = pickNonEmpty(args.offertorySong ?? off.offertorySong, item.offertory.offertorySong);
+
+    item.communion.communionCommentary = pickNonEmpty(args.communionCommentary ?? com.communionCommentary, item.communion.communionCommentary);
+    item.communion.communionSong = pickNonEmpty(args.communionSong ?? com.communionSong, item.communion.communionSong);
+
+    item.concludingRites.thanksgivingPrayer = pickNonEmpty(args.thanksgivingPrayer ?? cr.thanksgivingPrayer, item.concludingRites.thanksgivingPrayer);
+    item.concludingRites.recessionalSong = pickNonEmpty(args.recessionalSong ?? cr.recessionalSong, item.concludingRites.recessionalSong);
+
+    return item;
+  }
+
+  function formatDailyGospelAndSaint({
+    readingsRes = null,
+    saintRes = null,
+    readingsError = null,
+    saintError = null,
+    includeReadings = true,
+    includeSaint = true,
+    fallbackInfo = null
+  } = {}) {
+    const sections = [];
+    const wantReadings = includeReadings !== false;
+    const wantSaint = includeSaint !== false;
+
+    const clip = (txt, maxLen) => {
+      const clean = String(txt || '').trim();
+      if (!clean) return '';
+      return clean.length > maxLen ? `${clean.slice(0, maxLen).trimEnd()}...` : clean;
+    };
+
+    if (wantReadings) {
+      const r = readingsRes?.readings || (readingsRes && readingsRes.gospel ? readingsRes : null);
+      if (r && (r.gospel || r.firstReading || r.psalm)) {
+        let block = '📖 LECTURAS LITÚRGICAS DE HOY:\n';
+        if (r.liturgicTitle) block += `Celebración: ${r.liturgicTitle}\n`;
+        if (r.firstReading?.text || r.firstReading?.title) {
+          block += `1ra Lectura (${r.firstReading.title || 'Lectura'}): ${clip(r.firstReading.text, 300)}\n\n`;
+        }
+        if (r.psalm?.text || r.psalm?.title) {
+          block += `Salmo (${r.psalm.title || 'Salmo'}): ${clip(r.psalm.text, 200)}\n\n`;
+        }
+        if (r.gospel?.text || r.gospel?.title) {
+          block += `Evangelio (${r.gospel.title || 'Evangelio'}): ${String(r.gospel.text || '').trim()}\n`;
+        }
+        sections.push(block.trim());
+      } else {
+        const fbLines = [];
+        if (fallbackInfo?.liturgicalSeason) fbLines.push(`Tiempo litúrgico: ${fallbackInfo.liturgicalSeason}`);
+        if (fallbackInfo?.celebration) fbLines.push(`Celebración: ${fallbackInfo.celebration}`);
+        if (fallbackInfo?.verseOfTheDay) fbLines.push(`Palabra de referencia: ${fallbackInfo.verseOfTheDay}`);
+        const errHint = readingsError ? ` (${readingsError.message || readingsError})` : '';
+        sections.push(
+          fbLines.length > 0
+            ? `📖 LECTURAS DE HOY (modo respaldo local):\n${fbLines.join('\n')}`
+            : `📖 Lecturas litúrgicas no disponibles en línea en este momento${errHint}.`
+        );
+      }
+    }
+
+    if (wantSaint) {
+      const s = saintRes?.saint || (saintRes && saintRes.name ? saintRes : null);
+      if (s && s.name) {
+        const feastPart = s.feastDate ? ` (${s.feastDate})` : '';
+        const bio = String(s.shortBio || s.life || s.martirology || s.history || '').trim();
+        sections.push(`✝️ SANTO DEL DÍA:\n${s.name}${feastPart}${bio ? `\n${bio}` : ''}`);
+      } else {
+        const errHint = saintError ? ` (${saintError.message || saintError})` : '';
+        if (fallbackInfo?.celebration) {
+          sections.push(`✝️ SANTORAL DEL DÍA (respaldo local):\n${fallbackInfo.celebration}`);
+        } else {
+          sections.push(`✝️ Santoral del día no disponible en línea en este momento${errHint}.`);
+        }
+      }
+    }
+
+    return sections.join('\n\n') || 'Lecturas y santoral no disponibles en este momento.';
   }
 
   async function executePwaTool(rawToolName, toolArgs = {}) {
@@ -1671,10 +1917,10 @@ ${personsList.length ? personsList.map(p => `  * [ID: ${p.id}] "${p.name}" (${p.
       const { item } = findEntity(data.events, toolArgs.eventId, 'title', toolArgs.search_event);
       if (!item) return `No se encontró el evento "${toolArgs.search_event || toolArgs.eventId}".`;
       if (!Array.isArray(item.checklist)) item.checklist = [];
-      const query = (toolArgs.task_text || '').toLowerCase().trim();
+      const query = normalizeSearchText(toolArgs.task_text || '');
       if (!query) return 'No se especificó la tarea del checklist para actualizar.';
       let taskItem = item.checklist.find(c => {
-        const txt = (c.text || '').toLowerCase().trim();
+        const txt = normalizeSearchText(c.text || '');
         return Boolean(txt) && (txt.includes(query) || query.includes(txt));
       });
       if (!taskItem) {
@@ -1883,40 +2129,7 @@ ${personsList.length ? personsList.map(p => `  * [ID: ${p.id}] "${p.name}" (${p.
     // --- GUIONES LITÚRGICOS ---
     if (toolName === 'create_liturgical_script') {
       if (!Array.isArray(data.liturgicalScripts)) data.liturgicalScripts = [];
-      const newScript = {
-        id,
-        title: toolArgs.title || 'Nueva Celebración',
-        type: toolArgs.type || 'Misa Escolar',
-        date: normalizeYmdDate(toolArgs.date || ''),
-        course: toolArgs.course || '',
-        celebrant: toolArgs.celebrant || '',
-        theme: toolArgs.theme || '',
-        initialRites: {
-          entranceCommentary: toolArgs.entranceCommentary || '',
-          entranceSong: toolArgs.entranceSong || '',
-          penitentialAct: toolArgs.penitentialAct || ''
-        },
-        wordLiturgy: {
-          wordCommentary: toolArgs.wordCommentary || '',
-          firstReading: toolArgs.firstReading || '',
-          psalm: toolArgs.psalm || '',
-          gospel: toolArgs.gospel || ''
-        },
-        petitions: Array.isArray(toolArgs.petitions) ? toolArgs.petitions : [],
-        offertory: {
-          offertoryCommentary: toolArgs.offertoryCommentary || '',
-          offerings: Array.isArray(toolArgs.offerings) ? toolArgs.offerings : [],
-          offertorySong: toolArgs.offertorySong || ''
-        },
-        communion: {
-          communionCommentary: toolArgs.communionCommentary || '',
-          communionSong: toolArgs.communionSong || ''
-        },
-        concludingRites: {
-          thanksgivingPrayer: toolArgs.thanksgivingPrayer || '',
-          recessionalSong: toolArgs.recessionalSong || ''
-        }
-      };
+      const newScript = buildLiturgicalScript(toolArgs, id);
       data.liturgicalScripts.unshift(newScript);
       await PastoralWebAdapter.saveData(data);
       emitDataUpdated({ type: 'liturgicalScript', action: 'created', item: newScript });
@@ -1926,30 +2139,7 @@ ${personsList.length ? personsList.map(p => `  * [ID: ${p.id}] "${p.name}" (${p.
     if (toolName === 'edit_liturgical_script') {
       const { item } = findEntity(data.liturgicalScripts, toolArgs.id, 'title', toolArgs.search_title || toolArgs.title);
       if (!item) return `No se encontró el guión litúrgico "${toolArgs.search_title || toolArgs.id}".`;
-      item.initialRites = item.initialRites || {};
-      item.wordLiturgy = item.wordLiturgy || {};
-      item.offertory = item.offertory || {};
-      item.communion = item.communion || {};
-      item.concludingRites = item.concludingRites || {};
-      if (toolArgs.title !== undefined) item.title = toolArgs.title;
-      if (toolArgs.type !== undefined) item.type = toolArgs.type;
-      if (toolArgs.date !== undefined) item.date = normalizeYmdDate(toolArgs.date);
-      if (toolArgs.course !== undefined) item.course = toolArgs.course;
-      if (toolArgs.celebrant !== undefined) item.celebrant = toolArgs.celebrant;
-      if (toolArgs.theme !== undefined) item.theme = toolArgs.theme;
-      if (toolArgs.entranceCommentary !== undefined) item.initialRites.entranceCommentary = toolArgs.entranceCommentary;
-      if (toolArgs.entranceSong !== undefined) item.initialRites.entranceSong = toolArgs.entranceSong;
-      if (toolArgs.penitentialAct !== undefined) item.initialRites.penitentialAct = toolArgs.penitentialAct;
-      if (toolArgs.wordCommentary !== undefined) item.wordLiturgy.wordCommentary = toolArgs.wordCommentary;
-      if (toolArgs.firstReading !== undefined) item.wordLiturgy.firstReading = toolArgs.firstReading;
-      if (toolArgs.psalm !== undefined) item.wordLiturgy.psalm = toolArgs.psalm;
-      if (toolArgs.gospel !== undefined) item.wordLiturgy.gospel = toolArgs.gospel;
-      if (toolArgs.offertoryCommentary !== undefined) item.offertory.offertoryCommentary = toolArgs.offertoryCommentary;
-      if (toolArgs.offertorySong !== undefined) item.offertory.offertorySong = toolArgs.offertorySong;
-      if (toolArgs.communionCommentary !== undefined) item.communion.communionCommentary = toolArgs.communionCommentary;
-      if (toolArgs.communionSong !== undefined) item.communion.communionSong = toolArgs.communionSong;
-      if (toolArgs.thanksgivingPrayer !== undefined) item.concludingRites.thanksgivingPrayer = toolArgs.thanksgivingPrayer;
-      if (toolArgs.recessionalSong !== undefined) item.concludingRites.recessionalSong = toolArgs.recessionalSong;
+      mergeLiturgicalScriptEdit(item, toolArgs);
       await PastoralWebAdapter.saveData(data);
       emitDataUpdated({ type: 'liturgicalScript', action: 'updated', item });
       return `Guión litúrgico "${item.title}" actualizado.`;
@@ -1968,35 +2158,63 @@ ${personsList.length ? personsList.map(p => `  * [ID: ${p.id}] "${p.name}" (${p.
 
     // --- LECTURAS Y SANTORAL ---
     if (toolName === 'get_daily_gospel_and_saint') {
-      let result = '';
-      try {
-        const readingsRes = await PastoralWebAdapter.readings.getDailyReadings({ force: false });
-        if (readingsRes && readingsRes.readings) {
-          const r = readingsRes.readings;
-          result += `📖 LECTURAS DE HOY:\n`;
-          if (r.liturgicTitle) result += `Celebración: ${r.liturgicTitle}\n`;
-          if (r.firstReading) result += `1ra Lectura (${r.firstReading.title}): ${(r.firstReading.text || '').slice(0, 300)}\n\n`;
-          if (r.psalm) result += `Salmo (${r.psalm.title}): ${(r.psalm.text || '').slice(0, 200)}\n\n`;
-          if (r.gospel) result += `Evangelio (${r.gospel.title}): ${r.gospel.text || ''}\n\n`;
+      const wantReadings = toolArgs?.includeReadings !== false;
+      const wantSaint = toolArgs?.includeSaint !== false;
+      let readingsRes = null;
+      let saintRes = null;
+      let readingsError = null;
+      let saintError = null;
+
+      if (wantReadings) {
+        try {
+          readingsRes = await PastoralWebAdapter.readings.getDailyReadings({ force: false });
+          if (readingsRes && readingsRes.success === false && !readingsRes.readings) {
+            readingsError = new Error(readingsRes.error || 'Lecturas no disponibles');
+          }
+        } catch (e) {
+          readingsError = e;
         }
-      } catch (e) {
-        result += `Lecturas no disponibles (${e.message}).\n`;
       }
-      try {
-        const saintRes = await PastoralWebAdapter.saints.getSaintOfTheDay({ force: false });
-        if (saintRes && saintRes.saint) {
-          const s = saintRes.saint;
-          result += `✝️ SANTO DEL DÍA:\n${s.name}\n${s.martirology || s.history || ''}\n`;
+
+      if (wantSaint) {
+        try {
+          saintRes = await PastoralWebAdapter.saints.getSaintOfTheDay({ force: false });
+          if (saintRes && saintRes.success === false && !saintRes.saint) {
+            saintError = new Error(saintRes.error || 'Santoral no disponible');
+          }
+        } catch (e) {
+          saintError = e;
         }
-      } catch (e) {
-        result += `Santoral no disponible (${e.message}).\n`;
       }
-      return result || 'Lecturas y santoral no disponibles en este momento.';
+
+      let litFallback = null;
+      try {
+        const LitCal = typeof LiturgicalCalendar !== 'undefined' ? LiturgicalCalendar : global.LiturgicalCalendar;
+        if (LitCal && typeof LitCal.getLiturgicalInfo === 'function') {
+          litFallback = LitCal.getLiturgicalInfo(new Date());
+        }
+      } catch (_) {}
+
+      const fallbackInfo = {
+        liturgicalSeason: toolArgs?.liturgicalSeason || litFallback?.season || '',
+        celebration: toolArgs?.celebration || litFallback?.celebration || '',
+        verseOfTheDay: toolArgs?.verseOfTheDay || (litFallback?.verse ? `${litFallback.verse.text} (${litFallback.verse.ref})` : '')
+      };
+
+      return formatDailyGospelAndSaint({
+        readingsRes,
+        saintRes,
+        readingsError,
+        saintError,
+        includeReadings: wantReadings,
+        includeSaint: wantSaint,
+        fallbackInfo
+      });
     }
 
     if (toolName === 'search_records') {
       const mod = toolArgs.module || 'all';
-      const q = String(toolArgs.query || '').trim().toLowerCase();
+      const q = normalizeSearchText(toolArgs.query || '');
       const dateFrom = normalizeYmdDate(toolArgs.dateFrom || '');
       const dateTo = normalizeYmdDate(toolArgs.dateTo || '');
       const limit = Math.min(50, Math.max(1, parseInt(toolArgs.limit, 10) || 25));
@@ -2012,7 +2230,7 @@ ${personsList.length ? personsList.map(p => `  * [ID: ${p.id}] "${p.name}" (${p.
           const recDate = normalizeYmdDate(rec.date || rec.due || '');
           if (dateFrom && (!recDate || recDate < dateFrom)) continue;
           if (dateTo && (!recDate || recDate > dateTo)) continue;
-          if (q && !JSON.stringify(rec).toLowerCase().includes(q)) continue;
+          if (q && !normalizeSearchText(JSON.stringify(rec)).includes(q)) continue;
           matches.push({
             module: m,
             id: rec.id,
@@ -3593,6 +3811,11 @@ Firma como "${pastorName} - Equipo Pastoral ${schoolName}". Responde solo con el
     global.__PastoralPwaInternals = {
       formatLocalDateYMD,
       normalizeYmdDate,
+      normalizeSearchText,
+      findEntity,
+      buildLiturgicalScript,
+      mergeLiturgicalScriptEdit,
+      formatDailyGospelAndSaint,
       normalizePwaData,
       mergeBackupData,
       parseToolArguments,
