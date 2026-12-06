@@ -4,7 +4,207 @@
  * Autor: Manuel Guia
  */
 
+(function () {
+  'use strict';
+
+  function escapeHtml(str) {
+    if (!str) return '';
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#039;');
+  }
+
+  function escapeCsv(str) {
+    if (str === null || str === undefined) return '';
+    let s = String(str);
+    if (!s) return '';
+    if (/^[=+\-@\t\r]/.test(s)) {
+      s = "'" + s;
+    }
+    return s.replace(/"/g, '""');
+  }
+
+  function sanitizeMediaUrl(url) {
+    if (!url || typeof url !== 'string') return '';
+    const trimmed = url.trim();
+    if (/^(?:data:image\/[a-z0-9.+-]+;base64,|blob:|https?:\/\/|\/|\.\/)/i.test(trimmed)) {
+      return trimmed;
+    }
+    return '';
+  }
+
+  function formatDateYMD(d) {
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  }
+
+  function parseYMD(str) {
+    if (!str || typeof str !== 'string') return new Date(NaN);
+    const parts = str.split('-');
+    if (parts.length !== 3) return new Date(NaN);
+    const y = parseInt(parts[0], 10);
+    const m = parseInt(parts[1], 10);
+    const d = parseInt(parts[2], 10);
+    if (!Number.isFinite(y) || !Number.isFinite(m) || !Number.isFinite(d)) return new Date(NaN);
+    return new Date(y, m - 1, d);
+  }
+
+  function getEventCategorySlug(category) {
+    const raw = String(category || 'otro')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .trim()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '');
+    return raw || 'otro';
+  }
+
+  function getCategorySlug(cat) {
+    if (!cat) return 'entrada';
+    const c = String(cat)
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase();
+    if (c.includes('entrada')) return 'entrada';
+    if (c.includes('piedad')) return 'piedad';
+    if (c.includes('gloria')) return 'gloria';
+    if (c.includes('salmo') || c.includes('aclamaci')) return 'salmo';
+    if (c.includes('ofertorio')) return 'ofertorio';
+    if (c.includes('santo')) return 'santo';
+    if (c.includes('paz') || c.includes('cordero')) return 'paz';
+    if (c.includes('comuni')) return 'comunion';
+    if (c.includes('salida')) return 'salida';
+    if (c.includes('mariano')) return 'mariano';
+    if (c.includes('alabanza')) return 'alabanza';
+    if (c.includes('adoraci')) return 'adoracion';
+    return 'entrada';
+  }
+
+  /**
+   * Expande eventos (únicos, semanales y mensuales) dentro de un rango [startStr, endStr] (YYYY-MM-DD),
+   * soportando múltiples meses y ajustando de forma segura los días 29-31 en meses más cortos.
+   */
+  function expandEventsInRange(events, startStr, endStr) {
+    const map = {};
+    if (!startStr || !endStr || startStr > endStr) return map;
+
+    const startDate = parseYMD(startStr);
+    const endDate = parseYMD(endStr);
+    if (isNaN(startDate.getTime()) || isNaN(endDate.getTime())) return map;
+
+    const pushToMap = (dateKey, ev) => {
+      if (!map[dateKey]) map[dateKey] = [];
+      map[dateKey].push(ev);
+    };
+
+    (events || []).forEach(e => {
+      if (!e || !e.date) return;
+      const evDate = parseYMD(e.date);
+      if (isNaN(evDate.getTime())) return;
+
+      const repeatUntilStr = e.repeatUntil ? String(e.repeatUntil) : '9999-12-31';
+      const effectiveEndStr = repeatUntilStr < endStr ? repeatUntilStr : endStr;
+      if (effectiveEndStr < e.date) return;
+
+      // Caso 1: Sin repetición
+      if (!e.repeat || e.repeat === 'none') {
+        if (e.date >= startStr && e.date <= effectiveEndStr) {
+          pushToMap(e.date, e);
+        }
+        return;
+      }
+
+      // Caso 2: Repetición semanal
+      if (e.repeat === 'weekly') {
+        const curr = new Date(evDate.getFullYear(), evDate.getMonth(), evDate.getDate());
+        if (curr < startDate) {
+          const diffDays = Math.floor((startDate.getTime() - curr.getTime()) / 86400000);
+          const weeksToJump = Math.max(0, Math.floor(diffDays / 7) - 1);
+          if (weeksToJump > 0) {
+            curr.setDate(curr.getDate() + weeksToJump * 7);
+          }
+        }
+        let safety = 0;
+        while (safety++ < 5000) {
+          const currStr = formatDateYMD(curr);
+          if (currStr > effectiveEndStr) break;
+          if (currStr >= startStr && currStr >= e.date) {
+            pushToMap(currStr, e);
+          }
+          curr.setDate(curr.getDate() + 7);
+        }
+        return;
+      }
+
+      // Caso 3: Repetición mensual (clamp seguro de días 29-31 al último día del mes)
+      if (e.repeat === 'monthly') {
+        const anchorDay = evDate.getDate();
+        const endDateObj = parseYMD(effectiveEndStr);
+        if (isNaN(endDateObj.getTime())) return;
+
+        let y = Math.max(evDate.getFullYear(), startDate.getFullYear());
+        let m = (y === evDate.getFullYear() && y === startDate.getFullYear())
+          ? Math.max(evDate.getMonth(), startDate.getMonth())
+          : (y === evDate.getFullYear() ? evDate.getMonth() : startDate.getMonth());
+        const endY = endDateObj.getFullYear();
+        const endM = endDateObj.getMonth();
+
+        let safety = 0;
+        while ((y < endY || (y === endY && m <= endM)) && safety++ < 2400) {
+          const daysInMonth = new Date(y, m + 1, 0).getDate();
+          const clampedDay = Math.min(anchorDay, daysInMonth);
+          const candStr = formatDateYMD(new Date(y, m, clampedDay));
+          if (candStr >= e.date && candStr >= startStr && candStr <= effectiveEndStr) {
+            pushToMap(candStr, e);
+          }
+          m++;
+          if (m > 11) {
+            m = 0;
+            y++;
+          }
+        }
+      }
+    });
+
+    return map;
+  }
+
+  const coreHelpers = {
+    escapeHtml,
+    escapeCsv,
+    sanitizeMediaUrl,
+    formatDateYMD,
+    parseYMD,
+    getEventCategorySlug,
+    getCategorySlug,
+    expandEventsInRange
+  };
+
+  if (typeof window !== 'undefined') {
+    window.PastoralCoreHelpers = coreHelpers;
+  }
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = coreHelpers;
+  }
+})();
+
+if (typeof document !== 'undefined') {
 document.addEventListener('DOMContentLoaded', async () => {
+  const {
+    escapeHtml,
+    escapeCsv,
+    sanitizeMediaUrl,
+    formatDateYMD,
+    getEventCategorySlug,
+    getCategorySlug,
+    expandEventsInRange
+  } = window.PastoralCoreHelpers;
   // Estado local sincronizado con la persistencia
   let state = {
     deletedIds: {},
@@ -92,10 +292,13 @@ document.addEventListener('DOMContentLoaded', async () => {
   let selectedDateStr = formatDateYMD(new Date());
   let calendarViewMode = 'month'; // 'month' | 'agenda'
   let activeEventCategoryFilter = 'all'; // 'all' o nombre de categoría
+  let currentDrawerDateStr = null;
   let currentChatImages = []; // Array de dataURLs / archivos
   let pendingChatAttachments = 0;
   let morningPrayerReqSeq = 0;
   let isGeneratingChat = false;
+  let currentChatAbortController = null;
+  let activeChatCleanup = null;
   let currentStreamAccumulatedText = '';
   let currentStreamStatusText = 'Pensando...';
 
@@ -824,6 +1027,10 @@ document.addEventListener('DOMContentLoaded', async () => {
   const mobileRefreshBtn = document.getElementById('mobile-refresh-btn');
   if (mobileRefreshBtn) {
     mobileRefreshBtn.addEventListener('click', async () => {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        showToast('Sin conexión a internet: se mantiene la versión en caché para seguir trabajando sin conexión.', 'warning');
+        return;
+      }
       showToast('Actualizando aplicación...', 'info');
       try {
         if ('caches' in window) {
@@ -853,6 +1060,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
 
   function switchView(viewName) {
+    if (typeof closeDayDetailDrawer === 'function') closeDayDetailDrawer();
     currentView = viewName;
 
     // Si el menú lateral móvil está abierto, cerrarlo al seleccionar vista
@@ -1019,7 +1227,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                     ${pendChk.length} de ${totalChk} preparativos sin marcar: ${escapeHtml(pendChk.slice(0, 2).map(c => c.text).join(', '))}${pendChk.length > 2 ? '...' : ''}
                   </div>
                   <div>
-                    <button type="button" class="btn btn-sm btn-ghost dash-open-prep-btn" data-date="${ev.date}">Revisar checklist →</button>
+                    <button type="button" class="btn btn-sm btn-ghost dash-open-prep-btn" data-date="${escapeHtml(ev.date)}">Revisar checklist →</button>
                   </div>
                 </div>
               `;
@@ -1052,10 +1260,10 @@ document.addEventListener('DOMContentLoaded', async () => {
             <div>
               <strong>${escapeHtml(e.title)}</strong>
               <div style="font-size:0.75rem; color:var(--text-muted);">
-                📅 ${e.date} ${e.time ? '⏰ ' + e.time : ''} ${e.location ? '📍 ' + escapeHtml(e.location) : ''}
+                📅 ${escapeHtml(e.date)} ${e.time ? '⏰ ' + escapeHtml(e.time) : ''} ${e.location ? '📍 ' + escapeHtml(e.location) : ''}
               </div>
             </div>
-            <span class="legend-chip cat-${escapeHtml((e.category || 'otro').toLowerCase())}">${escapeHtml(e.category || 'Otro')}</span>
+            <span class="legend-chip cat-${escapeHtml(getEventCategorySlug(e.category))}">${escapeHtml(e.category || 'Otro')}</span>
           </div>
         `).join('');
       }
@@ -1083,8 +1291,8 @@ document.addEventListener('DOMContentLoaded', async () => {
               <span>${escapeHtml(t.title)}</span>
             </div>
             <div style="display:flex; align-items:center; gap:8px;">
-              ${t.due ? `<span style="font-size:0.75rem; color:var(--text-muted);">${t.due}</span>` : ''}
-              <span class="priority-badge priority-${t.priority}">${t.priority}</span>
+              ${t.due ? `<span style="font-size:0.75rem; color:var(--text-muted);">${escapeHtml(t.due)}</span>` : ''}
+              <span class="priority-badge priority-${escapeHtml(t.priority)}">${escapeHtml(t.priority)}</span>
             </div>
           </div>
         `).join('');
@@ -1107,14 +1315,14 @@ document.addEventListener('DOMContentLoaded', async () => {
         notesContainer.innerHTML = '<div class="empty-state-micro">Sin notas registradas aún</div>';
       } else {
         notesContainer.innerHTML = recent.map(n => `
-          <div class="note-card" style="padding:14px; cursor:pointer;" data-open-note="${n.id}" role="button" tabindex="0">
+          <div class="note-card" style="padding:14px; cursor:pointer;" data-open-note="${escapeHtml(n.id)}" role="button" tabindex="0">
             <div class="note-card-header">
               <h4 class="note-title" style="font-size:0.95rem;">${escapeHtml(n.title)}</h4>
             </div>
             <div class="note-body-preview" style="-webkit-line-clamp:3; font-size:0.82rem;">${window.renderMarkdown(n.body)}</div>
             <div class="note-card-footer" style="padding-top:8px;">
-              <span>${n.createdAt ? n.createdAt.split('T')[0] : ''}</span>
-              <span style="font-size:0.7rem; color:var(--primary);">${(n.tags || []).join(', ')}</span>
+              <span>${escapeHtml(n.createdAt ? n.createdAt.split('T')[0] : '')}</span>
+              <span style="font-size:0.7rem; color:var(--primary);">${escapeHtml((n.tags || []).join(', '))}</span>
             </div>
           </div>
         `).join('');
@@ -1971,7 +2179,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       const dateDisplay = note.updatedAt ? note.updatedAt.split('T')[0] : (note.createdAt ? note.createdAt.split('T')[0] : '');
 
       return `
-        <div class="note-card" data-note-id="${note.id}">
+        <div class="note-card" data-note-id="${escapeHtml(note.id)}">
           <div class="note-card-header">
             <h3 class="note-title" role="button" tabindex="0">${escapeHtml(note.title)}</h3>
             <div class="note-actions">
@@ -1986,7 +2194,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           <div class="note-body-preview">${window.renderMarkdown(note.body)}</div>
           <div class="note-card-footer">
             <div class="note-tags-list">${tagsHtml}</div>
-            <time>${dateDisplay}</time>
+            <time>${escapeHtml(dateDisplay)}</time>
           </div>
         </div>
       `;
@@ -2851,7 +3059,8 @@ Encargado de Pastoral                Representante de Profesores`,
 
       // Filtro de categoría activa
       if (activeEventCategoryFilter && activeEventCategoryFilter !== 'all') {
-        dayEvents = dayEvents.filter(e => (e.category || 'Otro').toLowerCase() === activeEventCategoryFilter.toLowerCase());
+        const activeSlug = getEventCategorySlug(activeEventCategoryFilter);
+        dayEvents = dayEvents.filter(e => getEventCategorySlug(e.category) === activeSlug);
       }
 
       // Filtro de búsqueda
@@ -2865,8 +3074,8 @@ Encargado de Pastoral                Representante de Profesores`,
 
       const maxPills = 2;
       const eventsHtml = dayEvents.slice(0, maxPills).map(e => `
-        <div class="cal-event-pill cat-${(e.category || 'otro').toLowerCase()}" title="${escapeHtml(e.title)} ${e.time ? '(' + e.time + ')' : ''}">
-          ${e.time ? e.time + ' ' : ''}${escapeHtml(e.title)}
+        <div class="cal-event-pill cat-${escapeHtml(getEventCategorySlug(e.category))}" title="${escapeHtml(e.title)} ${e.time ? '(' + escapeHtml(e.time) + ')' : ''}">
+          ${e.time ? escapeHtml(e.time) + ' ' : ''}${escapeHtml(e.title)}
         </div>
       `).join('');
 
@@ -2876,7 +3085,7 @@ Encargado de Pastoral                Representante de Profesores`,
       cell.innerHTML = `
         <div class="cal-day-header">
           <span class="cal-day-number">${day}</span>
-          <span class="cal-liturgical-dot" style="background-color: ${litInfo.colorHex};" title="${escapeHtml(litInfo.celebration)} (${litInfo.color})"></span>
+          <span class="cal-liturgical-dot" style="background-color: ${escapeHtml(litInfo.colorHex)};" title="${escapeHtml(litInfo.celebration)} (${escapeHtml(litInfo.color)})"></span>
         </div>
         <div class="cal-events-stack">
           ${eventsHtml}
@@ -2922,7 +3131,8 @@ Encargado de Pastoral                Representante de Profesores`,
     sortedDates.forEach(dStr => {
       let events = monthEventsMap[dStr] || [];
       if (activeEventCategoryFilter && activeEventCategoryFilter !== 'all') {
-        events = events.filter(e => (e.category || 'Otro').toLowerCase() === activeEventCategoryFilter.toLowerCase());
+        const activeSlug = getEventCategorySlug(activeEventCategoryFilter);
+        events = events.filter(e => getEventCategorySlug(e.category) === activeSlug);
       }
       if (searchVal) {
         events = events.filter(e => 
@@ -2967,7 +3177,7 @@ Encargado de Pastoral                Representante de Profesores`,
       groupDiv.className = 'agenda-date-group';
 
       let eventsCardsHtml = group.events.map(e => {
-        const catClass = (e.category || 'otro').toLowerCase();
+        const catClass = escapeHtml(getEventCategorySlug(e.category));
         
         // Checklist summary
         let checklistHtml = '';
@@ -2985,7 +3195,7 @@ Encargado de Pastoral                Representante de Profesores`,
               <div class="agenda-checklist-list">
                 ${e.checklist.map(item => `
                   <label class="agenda-check-item ${item.done ? 'done' : ''}">
-                    <input type="checkbox" class="agenda-chk-toggle" data-event-id="${e.id}" data-item-id="${item.id}" ${item.done ? 'checked' : ''}>
+                    <input type="checkbox" class="agenda-chk-toggle" data-event-id="${escapeHtml(e.id)}" data-item-id="${escapeHtml(item.id)}" ${item.done ? 'checked' : ''}>
                     <span>${escapeHtml(item.text)}</span>
                   </label>
                 `).join('')}
@@ -3001,11 +3211,11 @@ Encargado de Pastoral                Representante de Profesores`,
           if (linkedScript) {
             scriptHtml = `
               <div style="display:flex; align-items:center; gap:6px; margin-top:2px;">
-                <button type="button" class="btn btn-sm btn-secondary btn-open-linked-script" data-script-id="${linkedScript.id}" title="Ver o editar el guión litúrgico">
+                <button type="button" class="btn btn-sm btn-secondary btn-open-linked-script" data-script-id="${escapeHtml(linkedScript.id)}" title="Ver o editar el guión litúrgico">
                   <svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor"><path d="M14 2H6c-1.1 0-1.99.9-1.99 2L4 20c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z"/></svg>
                   <span>Guión: ${escapeHtml(linkedScript.title)}</span>
                 </button>
-                <button type="button" class="btn btn-icon btn-sm btn-ghost btn-print-linked-script" data-script-id="${linkedScript.id}" title="Imprimir guión">
+                <button type="button" class="btn btn-icon btn-sm btn-ghost btn-print-linked-script" data-script-id="${escapeHtml(linkedScript.id)}" title="Imprimir guión">
                   <svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor"><path d="M19 8H5c-1.66 0-3 1.34-3 3v6h4v4h12v-4h4v-6c0-1.66-1.34-3-3-3zm-3 11H8v-5h8v5zm3-7c-.55 0-1-.45-1-1s.45-1 1-1 1 .45 1 1-.45 1-1 1zm-1-9H6v4h12V3z"/></svg>
                 </button>
               </div>
@@ -3021,7 +3231,7 @@ Encargado de Pastoral                Representante de Profesores`,
                 <span class="legend-chip cat-${catClass}">${escapeHtml(e.category || 'Otro')}</span>
               </div>
               <div class="agenda-meta-row">
-                ${e.time ? `<span class="agenda-meta-item">⏰ ${e.time} hrs</span>` : ''}
+                ${e.time ? `<span class="agenda-meta-item">⏰ ${escapeHtml(e.time)} hrs</span>` : ''}
                 ${e.location ? `<span class="agenda-meta-item">📍 ${escapeHtml(e.location)}</span>` : ''}
                 ${e.attendees ? `<span class="agenda-meta-item">👥 ${escapeHtml(e.attendees)}</span>` : ''}
               </div>
@@ -3032,12 +3242,12 @@ Encargado de Pastoral                Representante de Profesores`,
             ${checklistHtml}
 
             <div class="agenda-event-actions">
-              <button class="btn btn-sm btn-secondary btn-announcement-event" data-event-id="${e.id}" title="Generar circular o mensaje de difusión con IA">
+              <button class="btn btn-sm btn-secondary btn-announcement-event" data-event-id="${escapeHtml(e.id)}" title="Generar circular o mensaje de difusión con IA">
                 <svg viewBox="0 0 24 24" width="13" height="13" fill="#f59e0b"><path d="M12 2L13.5 5.5L17 7L13.5 8.5L12 12L10.5 8.5L7 7L10.5 5.5L12 2Z"/></svg>
                 <span>Convocatoria IA</span>
               </button>
-              <button class="btn btn-sm btn-ghost edit-event-btn" data-event-id="${e.id}">Editar</button>
-              <button class="btn btn-sm btn-ghost delete-event-btn" data-event-id="${e.id}" style="color:var(--danger);">Eliminar</button>
+              <button class="btn btn-sm btn-ghost edit-event-btn" data-event-id="${escapeHtml(e.id)}">Editar</button>
+              <button class="btn btn-sm btn-ghost delete-event-btn" data-event-id="${escapeHtml(e.id)}" style="color:var(--danger);">Eliminar</button>
             </div>
           </div>
         `;
@@ -3046,10 +3256,10 @@ Encargado de Pastoral                Representante de Profesores`,
       groupDiv.innerHTML = `
         <div class="agenda-date-header">
           <div class="agenda-date-title">
-            <span style="text-transform:capitalize;">${friendlyDate}</span>
+            <span style="text-transform:capitalize;">${escapeHtml(friendlyDate)}</span>
           </div>
-          <div class="agenda-liturgical-badge" title="${escapeHtml(litInfo.celebration)} (${litInfo.color})">
-            <span class="lit-dot" style="background-color: ${litInfo.colorHex};"></span>
+          <div class="agenda-liturgical-badge" title="${escapeHtml(litInfo.celebration)} (${escapeHtml(litInfo.color)})">
+            <span class="lit-dot" style="background-color: ${escapeHtml(litInfo.colorHex)};"></span>
             <span>${escapeHtml(litInfo.celebration)}</span>
           </div>
         </div>
@@ -3112,6 +3322,7 @@ Encargado de Pastoral                Representante de Profesores`,
             }
             renderCalendar();
             renderDashboard();
+            closeDayDetailDrawer();
             if (snapshot) recordUndoDelete('events', snapshot, idx, snapshot.title || 'Evento');
             else showToast('Evento eliminado', 'info');
           }
@@ -3138,60 +3349,20 @@ Encargado de Pastoral                Representante de Profesores`,
    * Mapea y proyecta los eventos (incluyendo semanales y mensuales) en el mes visible
    */
   function getEventsMapForMonth(year, month) {
-    const map = {};
     const startOfMonth = new Date(year, month, 1);
     const endOfMonth = new Date(year, month + 1, 0);
-    const startStr = formatDateYMD(startOfMonth);
-    const endStr = formatDateYMD(endOfMonth);
+    return expandEventsInRange(state.events || [], formatDateYMD(startOfMonth), formatDateYMD(endOfMonth));
+  }
 
-    (state.events || []).forEach(e => {
-      if (!e.date) return;
-
-      // Caso 1: Sin repetición
-      if (!e.repeat || e.repeat === 'none') {
-        if (e.date >= startStr && e.date <= endStr) {
-          if (!map[e.date]) map[e.date] = [];
-          map[e.date].push(e);
-        }
-        return;
-      }
-
-      // Caso 2: Repetición semanal
-      if (e.repeat === 'weekly') {
-        const evDate = parseYMD(e.date);
-        const repeatUntil = e.repeatUntil ? parseYMD(e.repeatUntil) : new Date(year + 1, 11, 31);
-
-        let curr = new Date(evDate);
-        while (curr <= repeatUntil && curr <= endOfMonth) {
-          const currStr = formatDateYMD(curr);
-          if (curr >= startOfMonth && curr >= evDate) {
-            if (!map[currStr]) map[currStr] = [];
-            map[currStr].push(e);
-          }
-          curr.setDate(curr.getDate() + 7);
-        }
-      }
-
-      // Caso 3: Repetición mensual
-      if (e.repeat === 'monthly') {
-        const evDate = parseYMD(e.date);
-        const dayOfMonth = evDate.getDate();
-        const candidate = new Date(year, month, dayOfMonth);
-        const candStr = formatDateYMD(candidate);
-
-        const repeatUntil = e.repeatUntil ? e.repeatUntil : '9999-12-31';
-        if (candStr >= e.date && candStr <= repeatUntil && candidate.getMonth() === month) {
-          if (!map[candStr]) map[candStr] = [];
-          map[candStr].push(e);
-        }
-      }
-    });
-
-    return map;
+  function getEventsForDate(dateStr) {
+    if (!dateStr) return [];
+    const map = expandEventsInRange(state.events || [], dateStr, dateStr);
+    return map[dateStr] || [];
   }
 
   // Drawer de Detalles de Día
   function closeDayDetailDrawer() {
+    currentDrawerDateStr = null;
     const drawer = document.getElementById('cal-day-drawer');
     const backdrop = document.getElementById('cal-drawer-backdrop');
     if (drawer) drawer.style.display = 'none';
@@ -3204,8 +3375,19 @@ Encargado de Pastoral                Representante de Profesores`,
     const backdrop = document.getElementById('cal-drawer-backdrop');
     const titleElem = document.getElementById('drawer-date-title');
     const listElem = document.getElementById('drawer-events-list');
-    if (!drawer || !titleElem || !listElem) return;
+    if (!drawer || !titleElem || !listElem || !dateStr) return;
 
+    const resolvedEvents = Array.isArray(events) ? events : getEventsForDate(dateStr);
+    let resolvedLitInfo = litInfo;
+    if (!resolvedLitInfo) {
+      const parts = String(dateStr).split('-').map(Number);
+      const dObj = (parts.length === 3 && !parts.some(isNaN))
+        ? new Date(parts[0], parts[1] - 1, parts[2])
+        : new Date();
+      resolvedLitInfo = LiturgicalCalendar.getLiturgicalInfo(dObj, { customCelebrations: getCustomCelebrations() });
+    }
+
+    currentDrawerDateStr = dateStr;
     drawer.style.display = 'flex';
     if (backdrop) backdrop.style.display = 'block';
 
@@ -3217,17 +3399,17 @@ Encargado de Pastoral                Representante de Profesores`,
       prettyDate = prettyDate.charAt(0).toUpperCase() + prettyDate.slice(1);
     } catch (e) {}
 
-    titleElem.textContent = `${prettyDate} · ${litInfo.celebration}`;
+    titleElem.textContent = `${prettyDate} · ${resolvedLitInfo.celebration}`;
 
-    if (events.length === 0) {
+    if (resolvedEvents.length === 0) {
       listElem.innerHTML = `
         <div style="text-align:center; padding: 20px 0; color:var(--text-muted);">
           <p>Sin eventos agendados para este día</p>
-          <small style="color:${litInfo.colorHex}; font-weight:600;">Celebración: ${litInfo.celebration} (${litInfo.color})</small>
+          <small style="color:${escapeHtml(resolvedLitInfo.colorHex)}; font-weight:600;">Celebración: ${escapeHtml(resolvedLitInfo.celebration)} (${escapeHtml(resolvedLitInfo.color)})</small>
         </div>
       `;
     } else {
-      listElem.innerHTML = events.map(e => {
+      listElem.innerHTML = resolvedEvents.map(e => {
         // Checklist summary
         let checklistHtml = '';
         if (Array.isArray(e.checklist) && e.checklist.length > 0) {
@@ -3240,7 +3422,7 @@ Encargado de Pastoral                Representante de Profesores`,
               <div class="drawer-checklist-list">
                 ${e.checklist.map(item => `
                   <label class="drawer-check-item ${item.done ? 'done' : ''}">
-                    <input type="checkbox" class="drawer-chk-toggle" data-event-id="${e.id}" data-item-id="${item.id}" ${item.done ? 'checked' : ''}>
+                    <input type="checkbox" class="drawer-chk-toggle" data-event-id="${escapeHtml(e.id)}" data-item-id="${escapeHtml(item.id)}" ${item.done ? 'checked' : ''}>
                     <span>${escapeHtml(item.text)}</span>
                   </label>
                 `).join('')}
@@ -3256,7 +3438,7 @@ Encargado de Pastoral                Representante de Profesores`,
           if (linkedScript) {
             scriptHtml = `
               <div style="margin-top:4px;">
-                <button type="button" class="btn btn-sm btn-secondary btn-open-linked-script" data-script-id="${linkedScript.id}" style="font-size:0.78rem;">
+                <button type="button" class="btn btn-sm btn-secondary btn-open-linked-script" data-script-id="${escapeHtml(linkedScript.id)}" style="font-size:0.78rem;">
                   📜 Guión: ${escapeHtml(linkedScript.title)}
                 </button>
               </div>
@@ -3268,19 +3450,19 @@ Encargado de Pastoral                Representante de Profesores`,
           <div class="dash-list-item" style="flex-direction:column; align-items:flex-start; gap:6px; width:100%;">
             <div style="display:flex; justify-content:space-between; width:100%; align-items:center;">
               <strong style="color:var(--text-primary); font-size:0.95rem;">${escapeHtml(e.title)}</strong>
-              <span class="legend-chip cat-${(e.category || 'otro').toLowerCase()}">${escapeHtml(e.category || 'Otro')}</span>
+              <span class="legend-chip cat-${escapeHtml(getEventCategorySlug(e.category))}">${escapeHtml(e.category || 'Otro')}</span>
             </div>
             <div style="font-size:0.8rem; color:var(--text-secondary);">
-              ${e.time ? '⏰ ' + e.time + ' hrs ' : ''} ${e.location ? '📍 ' + escapeHtml(e.location) : ''}
+              ${e.time ? '⏰ ' + escapeHtml(e.time) + ' hrs ' : ''} ${e.location ? '📍 ' + escapeHtml(e.location) : ''}
               ${e.attendees ? '👥 ' + escapeHtml(e.attendees) : ''}
             </div>
             ${e.description ? `<p style="font-size:0.8rem; color:var(--text-muted); margin:2px 0;">${escapeHtml(e.description)}</p>` : ''}
             ${scriptHtml}
             ${checklistHtml}
             <div style="display:flex; gap:6px; margin-top:6px; flex-wrap:wrap;">
-              <button class="btn btn-sm btn-secondary btn-announcement-event" data-event-id="${e.id}">📣 Convocatoria IA</button>
-              <button class="btn btn-sm btn-ghost edit-event-btn" data-event-id="${e.id}">Editar</button>
-              <button class="btn btn-sm btn-ghost delete-event-btn" data-event-id="${e.id}" style="color:var(--danger);">Eliminar</button>
+              <button class="btn btn-sm btn-secondary btn-announcement-event" data-event-id="${escapeHtml(e.id)}">📣 Convocatoria IA</button>
+              <button class="btn btn-sm btn-ghost edit-event-btn" data-event-id="${escapeHtml(e.id)}">Editar</button>
+              <button class="btn btn-sm btn-ghost delete-event-btn" data-event-id="${escapeHtml(e.id)}" style="color:var(--danger);">Eliminar</button>
             </div>
           </div>
         `;
@@ -3293,6 +3475,14 @@ Encargado de Pastoral                Representante de Profesores`,
             const it = ev.checklist.find(c => c.id === chk.dataset.itemId);
             if (it) {
               it.done = chk.checked;
+              const label = chk.closest('.drawer-check-item');
+              if (label) label.classList.toggle('done', chk.checked);
+              const box = chk.closest('.drawer-checklist-box');
+              const titleSpan = box?.querySelector('.drawer-checklist-title span');
+              if (titleSpan) {
+                const doneCount = ev.checklist.filter(c => c.done).length;
+                titleSpan.textContent = `Preparación (${doneCount}/${ev.checklist.length})`;
+              }
               persistData();
               renderCalendar();
               renderDashboard();
@@ -3351,9 +3541,12 @@ Encargado de Pastoral                Representante de Profesores`,
       });
     }
 
-    document.getElementById('drawer-add-event-btn').onclick = () => {
-      openEventEditorModal({ date: dateStr });
-    };
+    const addEventBtn = document.getElementById('drawer-add-event-btn');
+    if (addEventBtn) {
+      addEventBtn.onclick = () => {
+        openEventEditorModal({ date: dateStr });
+      };
+    }
   }
 
   document.getElementById('drawer-close-btn')?.addEventListener('click', closeDayDetailDrawer);
@@ -3452,18 +3645,18 @@ Encargado de Pastoral                Representante de Profesores`,
         <div class="form-row-2">
           <div class="form-group">
             <label for="modal-ev-date">Fecha (YYYY-MM-DD): *</label>
-            <input type="date" id="modal-ev-date" value="${dateVal}" required>
+            <input type="date" id="modal-ev-date" value="${escapeHtml(dateVal)}" required>
           </div>
           <div class="form-group">
             <label for="modal-ev-time">Hora (HH:MM):</label>
-            <input type="time" id="modal-ev-time" value="${timeVal}">
+            <input type="time" id="modal-ev-time" value="${escapeHtml(timeVal)}">
           </div>
         </div>
         <div class="form-row-2">
           <div class="form-group">
             <label for="modal-ev-category">Categoría:</label>
             <select id="modal-ev-category">
-              ${categories.map(c => `<option value="${c}" ${c === categoryVal ? 'selected' : ''}>${c}</option>`).join('')}
+              ${categories.map(c => `<option value="${escapeHtml(c)}" ${c === categoryVal ? 'selected' : ''}>${escapeHtml(c)}</option>`).join('')}
             </select>
           </div>
           <div class="form-group">
@@ -3482,7 +3675,7 @@ Encargado de Pastoral                Representante de Profesores`,
           </div>
           <div class="form-group">
             <label for="modal-ev-repeat-until">Repetir hasta:</label>
-            <input type="date" id="modal-ev-repeat-until" value="${repeatUntilVal}">
+            <input type="date" id="modal-ev-repeat-until" value="${escapeHtml(repeatUntilVal)}">
           </div>
         </div>
         <div class="form-group">
@@ -3493,7 +3686,7 @@ Encargado de Pastoral                Representante de Profesores`,
           <label for="modal-ev-script">Guión Litúrgico Vinculado:</label>
           <select id="modal-ev-script">
             <option value="">-- Sin guión vinculado --</option>
-            ${scripts.map(s => `<option value="${s.id}" ${s.id === scriptIdVal ? 'selected' : ''}>${escapeHtml(s.title || 'Guión')} (${s.type || 'Liturgia'})</option>`).join('')}
+            ${scripts.map(s => `<option value="${escapeHtml(s.id)}" ${s.id === scriptIdVal ? 'selected' : ''}>${escapeHtml(s.title || 'Guión')} (${escapeHtml(s.type || 'Liturgia')})</option>`).join('')}
           </select>
         </div>
 
@@ -3565,6 +3758,10 @@ Encargado de Pastoral                Representante de Profesores`,
         persistData();
         renderCalendar();
         renderDashboard();
+        const drawerEl = document.getElementById('cal-day-drawer');
+        if (drawerEl && drawerEl.style.display !== 'none' && currentDrawerDateStr) {
+          openDayDetailDrawer(currentDrawerDateStr);
+        }
         showToast(isEdit ? 'Evento actualizado' : 'Evento registrado con éxito', 'success');
         return true;
       }
@@ -3629,9 +3826,9 @@ Encargado de Pastoral                Representante de Profesores`,
     infoBanner.innerHTML = `
       <div class="announcement-banner-title">${escapeHtml(event.title)}</div>
       <div class="announcement-banner-meta">
-        <span>📅 ${event.date || 'Fecha por definir'}${event.time ? ' &bull; ' + event.time + ' hrs.' : ''}</span>
+        <span>📅 ${escapeHtml(event.date || 'Fecha por definir')}${event.time ? ' &bull; ' + escapeHtml(event.time) + ' hrs.' : ''}</span>
         <span>📍 ${escapeHtml(event.location || 'Colegio')}</span>
-        <span class="legend-chip cat-${(event.category || 'otro').toLowerCase()}">${escapeHtml(event.category || 'Celebración')}</span>
+        <span class="legend-chip cat-${escapeHtml(getEventCategorySlug(event.category))}">${escapeHtml(event.category || 'Celebración')}</span>
         ${event.attendees ? `<span>👥 ${escapeHtml(event.attendees)}</span>` : ''}
       </div>
     `;
@@ -3834,7 +4031,7 @@ Encargado de Pastoral                Representante de Profesores`,
             <h4 class="template-preset-title">${escapeHtml(t.title)}</h4>
             <p class="template-preset-desc">${escapeHtml(t.description)}</p>
           </div>
-          <span class="legend-chip cat-${t.category.toLowerCase()}">${t.category}</span>
+          <span class="legend-chip cat-${escapeHtml(getEventCategorySlug(t.category))}">${escapeHtml(t.category)}</span>
         </div>
         <div class="template-preset-meta">
           <span>📍 ${escapeHtml(t.location)}</span>
@@ -3972,15 +4169,15 @@ Encargado de Pastoral                Representante de Profesores`,
       const isOverdue = t.due && t.due < todayStr && !t.done;
 
       return `
-        <div class="task-item ${t.done ? 'completed' : ''}" data-task-id="${t.id}">
+        <div class="task-item ${t.done ? 'completed' : ''}" data-task-id="${escapeHtml(t.id)}">
           <div class="task-checkbox-wrap">
             <input type="checkbox" class="task-checkbox" aria-label="Completar tarea: ${escapeHtml(t.title)}" ${t.done ? 'checked' : ''}>
           </div>
           <div class="task-content">
             <div class="task-title">${escapeHtml(t.title)}</div>
             <div class="task-meta-row">
-              <span class="priority-badge priority-${t.priority}">${t.priority}</span>
-              ${t.due ? `<span class="task-due ${isOverdue ? 'overdue' : ''}">📅 Límite: ${t.due} ${isOverdue ? '(Vencida)' : ''}</span>` : ''}
+              <span class="priority-badge priority-${escapeHtml(t.priority)}">${escapeHtml(t.priority)}</span>
+              ${t.due ? `<span class="task-due ${isOverdue ? 'overdue' : ''}">📅 Límite: ${escapeHtml(t.due)} ${isOverdue ? '(Vencida)' : ''}</span>` : ''}
               ${t.notes ? `<span>💬 ${escapeHtml(t.notes)}</span>` : ''}
             </div>
           </div>
@@ -4091,7 +4288,7 @@ Encargado de Pastoral                Representante de Profesores`,
         <div class="form-row-2">
           <div class="form-group">
             <label for="modal-task-due">Fecha Límite:</label>
-            <input type="date" id="modal-task-due" value="${dueVal}">
+            <input type="date" id="modal-task-due" value="${escapeHtml(dueVal)}">
           </div>
           <div class="form-group">
             <label for="modal-task-priority">Prioridad:</label>
@@ -4204,7 +4401,7 @@ Encargado de Pastoral                Representante de Profesores`,
     }
 
     container.innerHTML = list.map(g => `
-      <div class="community-card" data-group-id="${g.id}">
+      <div class="community-card" data-group-id="${escapeHtml(g.id)}">
         <div class="community-card-header">
           <h4 class="community-name">${escapeHtml(g.name)}</h4>
           <div style="display:flex; gap:4px;">
@@ -4281,7 +4478,7 @@ Encargado de Pastoral                Representante de Profesores`,
     }
 
     container.innerHTML = list.map(p => `
-      <div class="community-card" data-person-id="${p.id}">
+      <div class="community-card" data-person-id="${escapeHtml(p.id)}">
         <div class="community-card-header">
           <h4 class="community-name">${escapeHtml(p.name)}</h4>
           <div style="display:flex; gap:4px;">
@@ -4598,7 +4795,7 @@ Encargado de Pastoral                Representante de Profesores`,
       const petitionsCount = Array.isArray(s.petitions) ? s.petitions.length : 0;
       const offeringsCount = Array.isArray(s.offertory?.offerings) ? s.offertory.offerings.length : 0;
       return `
-        <div class="script-card-item" data-id="${s.id}">
+        <div class="script-card-item" data-id="${escapeHtml(s.id)}">
           <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
             <h3 class="script-card-title">${escapeHtml(s.title)}</h3>
             <span class="moment-badge" style="background:rgba(245,158,11,0.15); color:#b45309;">${escapeHtml(s.type || 'Misa Escolar')}</span>
@@ -4612,22 +4809,22 @@ Encargado de Pastoral                Representante de Profesores`,
           </div>
           ${s.theme ? `<p class="script-card-theme">«${escapeHtml(s.theme)}»</p>` : ''}
           <div class="script-card-actions">
-            <button class="btn btn-sm btn-secondary btn-edit-script" data-id="${s.id}">
+            <button class="btn btn-sm btn-secondary btn-edit-script" data-id="${escapeHtml(s.id)}">
               <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04c.39-.39.39-1.02 0-1.41l-2.34-2.34c-.39-.39-1.02-.39-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>
               <span>Ver / Editar</span>
             </button>
-            <button class="btn btn-sm btn-primary btn-print-script" data-id="${s.id}" title="Imprimir guión para lectores y sacerdote">
+            <button class="btn btn-sm btn-primary btn-print-script" data-id="${escapeHtml(s.id)}" title="Imprimir guión para lectores y sacerdote">
               <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M19 8H5c-1.66 0-3 1.34-3 3v6h4v4h12v-4h4v-6c0-1.66-1.34-3-3-3zm-3 11H8v-5h8v5zm3-7c-.55 0-1-.45-1-1s.45-1 1-1 1 .45 1 1-.45 1-1 1zm-1-9H6v4h12V3z"/></svg>
               <span>Imprimir</span>
             </button>
-            <button class="btn btn-sm btn-secondary btn-celebrant-book-script" data-id="${s.id}" title="Imprimir en formato Libro del Celebrante y Lectores (letra grande con cantos)">
+            <button class="btn btn-sm btn-secondary btn-celebrant-book-script" data-id="${escapeHtml(s.id)}" title="Imprimir en formato Libro del Celebrante y Lectores (letra grande con cantos)">
               <span>📖 Libro Celebrante</span>
             </button>
-            <button class="btn btn-sm btn-ghost btn-copy-script" data-id="${s.id}" title="Copiar guión completo">
+            <button class="btn btn-sm btn-ghost btn-copy-script" data-id="${escapeHtml(s.id)}" title="Copiar guión completo">
               <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/></svg>
               <span>Copiar</span>
             </button>
-            <button class="btn btn-sm btn-ghost btn-delete-script text-danger" data-id="${s.id}" aria-label="Eliminar guión ${escapeHtml(s.title)}" title="Eliminar guión">
+            <button class="btn btn-sm btn-ghost btn-delete-script text-danger" data-id="${escapeHtml(s.id)}" aria-label="Eliminar guión ${escapeHtml(s.title)}" title="Eliminar guión">
               <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
             </button>
           </div>
@@ -4752,7 +4949,7 @@ Encargado de Pastoral                Representante de Profesores`,
     document.getElementById('script-input-first-reading').value = script?.wordLiturgy?.firstReading || '';
     document.getElementById('script-input-psalm').value = script?.wordLiturgy?.psalm || '';
     document.getElementById('script-input-gospel').value = script?.wordLiturgy?.gospel || '';
-    const homilyInput = document.getElementById('script-input-homily-notes');
+    const homilyInput = document.getElementById('script-input-homily-notes') || document.getElementById('script-input-homily');
     if (homilyInput) homilyInput.value = script?.wordLiturgy?.homilyNotes || '';
 
     // Peticiones
@@ -4868,6 +5065,8 @@ Encargado de Pastoral                Representante de Profesores`,
         document.getElementById('script-input-first-reading').value = tmpl.wordLiturgy?.firstReading || '';
         document.getElementById('script-input-psalm').value = tmpl.wordLiturgy?.psalm || '';
         document.getElementById('script-input-gospel').value = tmpl.wordLiturgy?.gospel || '';
+        const homilyEl = document.getElementById('script-input-homily-notes') || document.getElementById('script-input-homily');
+        if (homilyEl) homilyEl.value = tmpl.wordLiturgy?.homilyNotes || '';
         renderScriptPetitionsEditor(tmpl.petitions || []);
         document.getElementById('script-input-offertory-com').value = tmpl.offertory?.offertoryCommentary || '';
         document.getElementById('script-input-offertory-song').value = tmpl.offertory?.offertorySong || '';
@@ -4881,7 +5080,7 @@ Encargado de Pastoral                Representante de Profesores`,
     });
   });
 
-  function collectScriptFormData(id = '') {
+  function collectScriptFormData(id = '', existingScript = null) {
     const title = document.getElementById('script-input-title').value.trim();
 
     // Recoger peticiones
@@ -4899,6 +5098,11 @@ Encargado de Pastoral                Representante de Profesores`,
       const meaning = row.querySelector('.offering-mean-input')?.value.trim();
       if (item) offerings.push({ item, meaning });
     });
+
+    const homilyEl = document.getElementById('script-input-homily-notes') || document.getElementById('script-input-homily');
+    const homilyNotesVal = homilyEl
+      ? (homilyEl.value || '').trim()
+      : (existingScript?.wordLiturgy?.homilyNotes || '');
 
     return {
       id,
@@ -4918,7 +5122,7 @@ Encargado de Pastoral                Representante de Profesores`,
         firstReading: document.getElementById('script-input-first-reading').value.trim(),
         psalm: document.getElementById('script-input-psalm').value.trim(),
         gospel: document.getElementById('script-input-gospel').value.trim(),
-        homilyNotes: (document.getElementById('script-input-homily-notes')?.value || '').trim()
+        homilyNotes: homilyNotesVal
       },
       petitions,
       offertory: {
@@ -4938,7 +5142,9 @@ Encargado de Pastoral                Representante de Profesores`,
   }
 
   function saveCustomTemplateFromForm(existingId = '') {
-    const rawData = collectScriptFormData(existingId);
+    const list = getCustomTemplates();
+    const existing = existingId ? list.find(t => t && t.id === existingId) : null;
+    const rawData = collectScriptFormData(existingId, existing);
     if (!rawData.title) {
       showToast('Por favor ingresa un título para la plantilla', 'warning');
       return null;
@@ -4962,7 +5168,6 @@ Encargado de Pastoral                Representante de Profesores`,
       };
     }
 
-    const list = getCustomTemplates();
     const idx = existingId ? list.findIndex(t => t && t.id === existingId) : -1;
     if (idx >= 0) {
       list[idx] = normalized;
@@ -5004,12 +5209,13 @@ Encargado de Pastoral                Representante de Profesores`,
     }
 
     const id = document.getElementById('script-edit-id').value || `script-${Date.now()}`;
-    const scriptData = collectScriptFormData(id);
-
     if (!Array.isArray(state.liturgicalScripts)) state.liturgicalScripts = [];
     const idx = state.liturgicalScripts.findIndex(s => s.id === id);
+    const existingScript = idx >= 0 ? state.liturgicalScripts[idx] : null;
+    const scriptData = collectScriptFormData(id, existingScript);
+
     if (idx >= 0) {
-      state.liturgicalScripts[idx] = scriptData;
+      state.liturgicalScripts[idx] = { ...existingScript, ...scriptData };
     } else {
       state.liturgicalScripts.unshift(scriptData);
     }
@@ -5473,23 +5679,6 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
     };
   }
 
-  function getCategorySlug(cat) {
-    if (!cat) return 'entrada';
-    const c = cat.toLowerCase();
-    if (c.includes('entrada')) return 'entrada';
-    if (c.includes('piedad')) return 'piedad';
-    if (c.includes('gloria')) return 'gloria';
-    if (c.includes('salmo') || c.includes('aclamaci')) return 'salmo';
-    if (c.includes('ofertorio')) return 'ofertorio';
-    if (c.includes('santo')) return 'santo';
-    if (c.includes('paz') || c.includes('cordero')) return 'paz';
-    if (c.includes('comuni')) return 'comunion';
-    if (c.includes('salida')) return 'salida';
-    if (c.includes('mariano')) return 'mariano';
-    if (c.includes('alabanza')) return 'alabanza';
-    return 'entrada';
-  }
-
   function renderSongbookView() {
     const songs = state.songs || [];
     const listContainer = document.getElementById('songs-list-container');
@@ -5503,8 +5692,24 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
 
     if (!listContainer) return;
 
+    const normalizeSongText = (v) => String(v || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .trim();
+
     let filtered = songs.filter(s => {
-      if (activeSongCategoryFilter !== 'all' && s.category !== activeSongCategoryFilter) return false;
+      if (activeSongCategoryFilter !== 'all') {
+        const filterNorm = normalizeSongText(activeSongCategoryFilter);
+        const catNorm = normalizeSongText(s.category);
+        const seasonNorm = normalizeSongText(s.season);
+        const targetSlug = getCategorySlug(activeSongCategoryFilter);
+        const songSlug = getCategorySlug(s.category);
+        const matchesCategory = catNorm === filterNorm ||
+          (targetSlug === 'entrada' ? catNorm.includes('entrada') : songSlug === targetSlug) ||
+          (targetSlug === 'adoracion' && seasonNorm.includes('adoraci'));
+        if (!matchesCategory) return false;
+      }
       if (query) {
         const titleMatch = (s.title || '').toLowerCase().includes(query);
         const authorMatch = (s.author || '').toLowerCase().includes(query);
@@ -5523,7 +5728,7 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
         const keyDisplay = formatChordNotationLocal(s.key || 'C', songNotation);
 
         return `
-          <div class="song-card-item ${isActive ? 'active' : ''}" data-id="${s.id}" role="button" tabindex="0" aria-pressed="${isActive ? 'true' : 'false'}">
+          <div class="song-card-item ${isActive ? 'active' : ''}" data-id="${escapeHtml(s.id)}" role="button" tabindex="0" aria-pressed="${isActive ? 'true' : 'false'}">
             <div style="flex:1; min-width:0;">
               <div class="song-card-title">${escapeHtml(s.title)}</div>
               <div class="song-card-author">${escapeHtml(s.author || 'Tradicional Católico')}</div>
@@ -6054,7 +6259,7 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
       if (!select) return;
       const catSongs = songs.filter(s => s.category === cat || cat === 'all');
       select.innerHTML = '<option value="">-- Ninguno seleccionado --</option>' + catSongs.map(s => `
-        <option value="${s.id}">${escapeHtml(s.title)} (${escapeHtml(s.key || 'C')})</option>
+        <option value="${escapeHtml(s.id)}">${escapeHtml(s.title)} (${escapeHtml(s.key || 'C')})</option>
       `).join('');
     });
 
@@ -6239,8 +6444,10 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
           if (part.type === 'text') {
             textPart += part.text;
           } else if (part.type === 'image_url') {
-            const url = part.image_url?.url || '';
-            attachmentsHtml += `<img src="${url}" style="max-height:140px; border-radius:6px; margin-top:6px; display:block;">`;
+            const safeUrl = sanitizeMediaUrl(part.image_url?.url || '');
+            if (safeUrl) {
+              attachmentsHtml += `<img src="${escapeHtml(safeUrl)}" style="max-height:140px; border-radius:6px; margin-top:6px; display:block;">`;
+            }
           } else if (part.type === 'file_url') {
             const f = part.file_url || {};
             const name = f.name || 'Documento adjunto';
@@ -6263,8 +6470,21 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
         contentHtml = renderMarkdown(m.content || '');
       }
 
+      const isLastMsg = idx === (state.chat || []).length - 1;
+      const msgText = typeof m.content === 'string' ? m.content : '';
+      const isFailedOrAbortedAssistant = !isUser && (
+        Boolean(m.isError || m.aborted) ||
+        /^(?:⚠️|❌)/.test(msgText) ||
+        msgText.includes('*(Generación detenida)*') ||
+        msgText.includes('*(Error ')
+      );
+      const retryBtnHtml = (!isGeneratingChat && isLastMsg && (isUser || isFailedOrAbortedAssistant))
+        ? `<button type="button" class="chat-save-action-btn chat-retry-msg-btn" data-msg-idx="${idx}" title="Reintentar envío sin perder tu mensaje">🔄 Reintentar</button>`
+        : '';
+
       const actionsHtml = !isUser ? `
         <div class="chat-msg-actions">
+          ${retryBtnHtml}
           <button type="button" class="chat-copy-msg-btn" data-msg-idx="${idx}" title="Copiar mensaje de la IA al portapapeles">
             <svg viewBox="0 0 24 24" width="13" height="13" style="vertical-align:middle; margin-right:4px;" fill="currentColor">
               <path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/>
@@ -6276,7 +6496,12 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
           <button type="button" class="chat-save-action-btn chat-use-prayer-btn" data-msg-idx="${idx}" title="Abrir en Modal de Oración Matutina">🙏 Usar como Oración</button>
           <button type="button" class="chat-save-action-btn chat-save-song-btn" data-msg-idx="${idx}" title="Guardar como Canto en Cancionero">🎵 + Canto</button>
         </div>
-      ` : '';
+      ` : (retryBtnHtml ? `
+        <div class="chat-msg-actions">
+          ${retryBtnHtml}
+          <button type="button" class="chat-save-action-btn chat-edit-resend-btn" data-msg-idx="${idx}" title="Editar mensaje en la caja de texto">✏️ Editar</button>
+        </div>
+      ` : '');
 
       return `
         <div class="chat-msg ${isUser ? 'user' : 'assistant'}">
@@ -6381,6 +6606,31 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
       return;
     }
 
+    const retryBtn = e.target.closest('.chat-retry-msg-btn');
+    if (retryBtn) {
+      if (isGeneratingChat) return;
+      const idx = parseInt(retryBtn.dataset.msgIdx, 10);
+      if (isNaN(idx) || !state.chat[idx]) return;
+      if (state.chat[idx].role === 'assistant' && idx === state.chat.length - 1) {
+        state.chat.pop();
+      }
+      if (state.chat.length > 0 && state.chat[state.chat.length - 1].role === 'user') {
+        sendChatRequestForTail();
+      }
+      return;
+    }
+
+    const editResendBtn = e.target.closest('.chat-edit-resend-btn');
+    if (editResendBtn) {
+      if (isGeneratingChat) return;
+      const idx = parseInt(editResendBtn.dataset.msgIdx, 10);
+      if (!isNaN(idx) && state.chat[idx] && state.chat[idx].role === 'user' && chatTextarea) {
+        loadUserMsgIntoComposer(state.chat[idx]);
+        chatTextarea.focus();
+      }
+      return;
+    }
+
     const saveSongBtn = e.target.closest('.chat-save-song-btn');
     if (saveSongBtn) {
       const txt = extractBubbleMsgText(saveSongBtn);
@@ -6455,11 +6705,31 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
 
   if (chatStopBtn) {
     chatStopBtn.addEventListener('click', async () => {
+      if (currentChatAbortController) {
+        try { currentChatAbortController.abort(); } catch (_) {}
+        currentChatAbortController = null;
+      }
+      if (typeof activeChatCleanup === 'function') {
+        activeChatCleanup();
+        activeChatCleanup = null;
+      }
+      isGeneratingChat = false;
+      if (currentStreamAccumulatedText && currentStreamAccumulatedText.trim()) {
+        state.chat.push({
+          role: 'assistant',
+          content: currentStreamAccumulatedText + ' *(Generación detenida)*',
+          aborted: true
+        });
+      }
+      currentStreamAccumulatedText = '';
+      currentStreamStatusText = 'Pensando...';
+      persistData();
+      renderChatHistory();
+      chatStopBtn.style.display = 'none';
       try {
         await window.pastoral.ai.cancelChat();
       } catch (_) {}
-      chatStopBtn.style.display = 'none';
-      showToast('Deteniendo generación...', 'info');
+      showToast('Generación detenida', 'info');
     });
   }
 
@@ -6800,9 +7070,10 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
         `;
       }
 
+      const safeThumbSrc = sanitizeMediaUrl(src);
       return `
         <div class="preview-thumb-box" title="${escapeHtml(name)}">
-          <img src="${src}" alt="${escapeHtml(name)}">
+          <img src="${escapeHtml(safeThumbSrc)}" alt="${escapeHtml(name)}">
           <button class="preview-thumb-remove" data-img-idx="${idx}" title="Eliminar">&times;</button>
         </div>
       `;
@@ -6818,6 +7089,36 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
     });
   }
 
+  function loadUserMsgIntoComposer(userMsg) {
+    if (!userMsg || !chatTextarea) return;
+    if (typeof userMsg.content === 'string') {
+      chatTextarea.value = userMsg.content;
+    } else if (Array.isArray(userMsg.content)) {
+      const textParts = [];
+      currentChatImages = [];
+      userMsg.content.forEach(part => {
+        if (part.type === 'text' && part.text) {
+          textParts.push(part.text);
+        } else if (part.type === 'image_url' && part.image_url?.url) {
+          currentChatImages.push(part.image_url.url);
+        } else if (part.type === 'file_url' && part.file_url) {
+          const fName = part.file_url.name || 'documento.pdf';
+          const mime = part.file_url.mimeType || 'application/pdf';
+          currentChatImages.push({
+            url: part.file_url.url || '',
+            name: fName,
+            mimeType: mime,
+            isFile: true,
+            isPdf: mime === 'application/pdf' || fName.toLowerCase().endsWith('.pdf'),
+            extractedText: part.file_url.extractedText || ''
+          });
+        }
+      });
+      chatTextarea.value = textParts.join('\n').trim();
+      renderChatAttachmentPreviews();
+    }
+  }
+
   async function sendMessage() {
     if (pendingChatAttachments > 0) {
       showToast('Espera un instante mientras se termina de procesar el archivo adjunto...', 'info');
@@ -6828,9 +7129,6 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
     if (isGeneratingChat) return;
 
     const apiKey = state.settings.cloud?.apiKey;
-    const provider = state.settings.cloud?.provider || 'gemini';
-    const model = state.settings.cloud?.model || (provider === 'gemini' ? 'gemini-2.5-flash' : 'openrouter/free');
-
     if (!apiKey) {
       showToast('Configura tu clave de API para usar el asistente.', 'warning');
       return;
@@ -6869,7 +7167,7 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
       userMsgContent = text;
     }
 
-    // Agregar a estado y activar streaming
+    // Conservar userMsg en state.chat antes de iniciar el streaming
     const userMsg = { role: 'user', content: userMsgContent };
     state.chat.push(userMsg);
 
@@ -6877,20 +7175,48 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
     currentChatImages = [];
     renderChatAttachmentPreviews();
 
+    await sendChatRequestForTail();
+  }
+
+  async function sendChatRequestForTail() {
+    if (isGeneratingChat) return;
+    const apiKey = state.settings.cloud?.apiKey;
+    const provider = state.settings.cloud?.provider || 'gemini';
+    const model = state.settings.cloud?.model || (provider === 'gemini' ? 'gemini-2.5-flash' : 'openrouter/free');
+
+    if (!apiKey) {
+      showToast('Configura tu clave de API para usar el asistente.', 'warning');
+      return;
+    }
+
+    if (currentChatAbortController) {
+      try { currentChatAbortController.abort(); } catch (_) {}
+    }
+    const requestAbortController = typeof AbortController !== 'undefined'
+      ? new AbortController()
+      : { signal: { aborted: false }, abort() { this.signal.aborted = true; } };
+    currentChatAbortController = requestAbortController;
+
     isGeneratingChat = true;
     currentStreamAccumulatedText = '';
     currentStreamStatusText = 'Pensando...';
     if (chatStopBtn) chatStopBtn.style.display = 'inline-flex';
 
+    persistData();
     renderChatHistory();
 
     // Suscribir eventos de streaming con render fluido optimizado (requestAnimationFrame)
     let renderFramePending = false;
     const removeChunkListener = window.pastoral.ai.onStreamChunk((chunk) => {
+      if (currentChatAbortController !== requestAbortController || requestAbortController.signal.aborted) return;
       currentStreamAccumulatedText += chunk;
       if (!renderFramePending) {
         renderFramePending = true;
         requestAnimationFrame(() => {
+          if (currentChatAbortController !== requestAbortController || requestAbortController.signal.aborted) {
+            renderFramePending = false;
+            return;
+          }
           const contentBox = document.getElementById('stream-content-box');
           if (contentBox) {
             contentBox.innerHTML = renderMarkdown(currentStreamAccumulatedText);
@@ -6902,6 +7228,7 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
     });
 
     const removeStatusListener = window.pastoral.ai.onStreamStatus((status) => {
+      if (currentChatAbortController !== requestAbortController || requestAbortController.signal.aborted) return;
       let msg = 'Pensando...';
       if (typeof status === 'string' && status.trim()) {
         msg = status.trim();
@@ -6916,6 +7243,11 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
         statusText.textContent = msg;
       }
     });
+
+    activeChatCleanup = () => {
+      try { removeChunkListener(); } catch (_) {}
+      try { removeStatusListener(); } catch (_) {}
+    };
 
     // Preparar contexto pastoral para el prompt de sistema
     const litInfo = LiturgicalCalendar.getLiturgicalInfo(new Date(), { customCelebrations: getCustomCelebrations() });
@@ -6993,30 +7325,49 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
         apiKey,
         model,
         messages: recentChat,
-        appContext
+        appContext,
+        signal: requestAbortController.signal
       });
 
       removeChunkListener();
       removeStatusListener();
 
+      if (currentChatAbortController !== requestAbortController) {
+        return;
+      }
+
+      currentChatAbortController = null;
+      activeChatCleanup = null;
       isGeneratingChat = false;
       if (chatStopBtn) chatStopBtn.style.display = 'none';
 
-      if (res.success) {
+      if (res && res.success) {
         const assistantMsg = res.response || { role: 'assistant', content: currentStreamAccumulatedText };
         state.chat.push(assistantMsg);
         persistData();
-      } else if (res.aborted || res.cancelled) {
-        if (currentStreamAccumulatedText) {
-          state.chat.push({ role: 'assistant', content: currentStreamAccumulatedText + ' *(Generación detenida)*' });
-          persistData();
+      } else if (res?.aborted || res?.cancelled || requestAbortController.signal.aborted) {
+        if (currentStreamAccumulatedText && currentStreamAccumulatedText.trim()) {
+          state.chat.push({
+            role: 'assistant',
+            content: currentStreamAccumulatedText + ' *(Generación detenida)*',
+            aborted: true
+          });
         }
+        persistData();
       } else {
-        const errorMsg = res.error || 'Fallo de conexión';
+        const errorMsg = res?.error || 'Fallo de conexión';
         if (currentStreamAccumulatedText) {
-          state.chat.push({ role: 'assistant', content: currentStreamAccumulatedText + `\n\n*(Error al completar: ${errorMsg})*` });
+          state.chat.push({
+            role: 'assistant',
+            content: currentStreamAccumulatedText + `\n\n*(Error al completar: ${errorMsg})*`,
+            isError: true
+          });
         } else {
-          state.chat.push({ role: 'assistant', content: `⚠️ **Error:** ${errorMsg}` });
+          state.chat.push({
+            role: 'assistant',
+            content: `⚠️ **Error:** ${errorMsg}`,
+            isError: true
+          });
         }
         persistData();
         showToast(`Error de IA: ${errorMsg}`, 'danger');
@@ -7030,19 +7381,48 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
     } catch (err) {
       removeChunkListener();
       removeStatusListener();
+
+      if (currentChatAbortController !== requestAbortController) {
+        return;
+      }
+
+      currentChatAbortController = null;
+      activeChatCleanup = null;
       isGeneratingChat = false;
       if (chatStopBtn) chatStopBtn.style.display = 'none';
-      const errMsg = err?.message || 'Error inesperado';
-      if (currentStreamAccumulatedText) {
-        state.chat.push({ role: 'assistant', content: currentStreamAccumulatedText + `\n\n*(Error inesperado: ${errMsg})*` });
+
+      const isAborted = err?.name === 'AbortError' || requestAbortController.signal.aborted;
+      if (isAborted) {
+        if (currentStreamAccumulatedText && currentStreamAccumulatedText.trim()) {
+          state.chat.push({
+            role: 'assistant',
+            content: currentStreamAccumulatedText + ' *(Generación detenida)*',
+            aborted: true
+          });
+        }
+        persistData();
       } else {
-        state.chat.push({ role: 'assistant', content: `⚠️ **Error de comunicación:** ${errMsg}` });
+        const errMsg = err?.message || 'Error inesperado';
+        if (currentStreamAccumulatedText) {
+          state.chat.push({
+            role: 'assistant',
+            content: currentStreamAccumulatedText + `\n\n*(Error inesperado: ${errMsg})*`,
+            isError: true
+          });
+        } else {
+          state.chat.push({
+            role: 'assistant',
+            content: `⚠️ **Error de comunicación:** ${errMsg}`,
+            isError: true
+          });
+        }
+        persistData();
+        showToast(`Error: ${errMsg}`, 'danger');
       }
-      persistData();
+
       currentStreamAccumulatedText = '';
       currentStreamStatusText = 'Pensando...';
       renderChatHistory();
-      showToast(`Error: ${errMsg}`, 'danger');
       if (chatTextarea) setTimeout(() => chatTextarea.focus(), 50);
     }
   }
@@ -7060,39 +7440,16 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
   document.getElementById('chat-btn-redo')?.addEventListener('click', () => {
     if (isGeneratingChat) return;
     if (state.chat.length === 0) return;
-    // Si el último mensaje es del asistente, removerlo y reenviar el último del usuario
+    if (!state.settings.cloud?.apiKey) {
+      showToast('Configura tu clave de API para usar el asistente.', 'warning');
+      return;
+    }
+    // Si el último mensaje es del asistente, removerlo y reenviar conservando userMsg en state.chat
     if (state.chat[state.chat.length - 1].role === 'assistant') {
       state.chat.pop();
     }
     if (state.chat.length > 0 && state.chat[state.chat.length - 1].role === 'user') {
-      const lastUserMsg = state.chat.pop();
-      if (typeof lastUserMsg.content === 'string') {
-        chatTextarea.value = lastUserMsg.content;
-      } else if (Array.isArray(lastUserMsg.content)) {
-        const textParts = [];
-        currentChatImages = [];
-        lastUserMsg.content.forEach(part => {
-          if (part.type === 'text' && part.text) {
-            textParts.push(part.text);
-          } else if (part.type === 'image_url' && part.image_url?.url) {
-            currentChatImages.push(part.image_url.url);
-          } else if (part.type === 'file_url' && part.file_url) {
-            const fName = part.file_url.name || 'documento.pdf';
-            const mime = part.file_url.mimeType || 'application/pdf';
-            currentChatImages.push({
-              url: part.file_url.url || '',
-              name: fName,
-              mimeType: mime,
-              isFile: true,
-              isPdf: mime === 'application/pdf' || fName.toLowerCase().endsWith('.pdf'),
-              extractedText: part.file_url.extractedText || ''
-            });
-          }
-        });
-        chatTextarea.value = textParts.join('\n').trim();
-        renderChatAttachmentPreviews();
-      }
-      sendMessage();
+      sendChatRequestForTail();
     }
   });
 
@@ -7104,6 +7461,14 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
       confirmText: 'Limpiar Chat',
       confirmBtnClass: 'btn-danger',
       onConfirm: async () => {
+        if (currentChatAbortController) {
+          try { currentChatAbortController.abort(); } catch (_) {}
+          currentChatAbortController = null;
+        }
+        if (typeof activeChatCleanup === 'function') {
+          activeChatCleanup();
+          activeChatCleanup = null;
+        }
         if (isGeneratingChat) {
           try {
             await window.pastoral.ai.cancelChat();
@@ -7175,21 +7540,33 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
   });
 
   function attachGeminiLinkListeners() {
-    document.getElementById('link-get-gemini-key')?.addEventListener('click', (e) => {
-      e.preventDefault();
-      window.pastoral.openExternal('https://aistudio.google.com/app/apikey');
-    });
-    document.getElementById('link-get-gemini-key-settings')?.addEventListener('click', (e) => {
-      e.preventDefault();
-      window.pastoral.openExternal('https://aistudio.google.com/app/apikey');
-    });
+    const setupLink = document.getElementById('link-get-gemini-key');
+    if (setupLink && setupLink.dataset.externalBound !== '1') {
+      setupLink.dataset.externalBound = '1';
+      setupLink.addEventListener('click', (e) => {
+        e.preventDefault();
+        window.pastoral.openExternal('https://aistudio.google.com/app/apikey');
+      });
+    }
+    const settingsLink = document.getElementById('link-get-gemini-key-settings');
+    if (settingsLink && settingsLink.dataset.externalBound !== '1') {
+      settingsLink.dataset.externalBound = '1';
+      settingsLink.addEventListener('click', (e) => {
+        e.preventDefault();
+        window.pastoral.openExternal('https://aistudio.google.com/app/apikey');
+      });
+    }
   }
 
   function attachOpenRouterLinkListeners() {
-    document.getElementById('link-openrouter')?.addEventListener('click', (e) => {
-      e.preventDefault();
-      window.pastoral.openExternal('https://openrouter.ai/keys');
-    });
+    const orLink = document.getElementById('link-openrouter');
+    if (orLink && orLink.dataset.externalBound !== '1') {
+      orLink.dataset.externalBound = '1';
+      orLink.addEventListener('click', (e) => {
+        e.preventDefault();
+        window.pastoral.openExternal('https://openrouter.ai/keys');
+      });
+    }
   }
 
   attachGeminiLinkListeners();
@@ -7297,7 +7674,7 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
     }
 
     container.innerHTML = models.slice(0, 80).map(m => `
-      <div class="model-item-row" data-model-id="${m.id}">
+      <div class="model-item-row" data-model-id="${escapeHtml(m.id)}">
         <div>
           <div class="model-item-id">${escapeHtml(m.id)}</div>
           ${m.description ? `<div class="model-item-desc">${escapeHtml(m.description.slice(0, 100))}...</div>` : ''}
@@ -7422,6 +7799,14 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
         if (currentView === 'community') renderCommunity();
         if (currentView === 'liturgical-scripts') renderLiturgicalScriptsView();
         if (currentView === 'songbook') renderSongbookView();
+        const drawerEl = document.getElementById('cal-day-drawer');
+        if (info.type === 'event' && drawerEl && drawerEl.style.display !== 'none' && currentDrawerDateStr) {
+          if (actionKey === 'deleted') {
+            closeDayDetailDrawer();
+          } else {
+            openDayDetailDrawer(currentDrawerDateStr);
+          }
+        }
       }
     });
   }
@@ -7753,8 +8138,8 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
           const sizeKb = (b.sizeBytes / 1024).toFixed(1) + ' KB';
           return `
             <tr>
-              <td><strong>${escapeHtml(b.filename)}</strong><br><small style="color:var(--text-muted);">${date}</small></td>
-              <td>${sizeKb}</td>
+              <td><strong>${escapeHtml(b.filename)}</strong><br><small style="color:var(--text-muted);">${escapeHtml(date)}</small></td>
+              <td>${escapeHtml(sizeKb)}</td>
               <td class="text-right">
                 <button class="btn btn-sm btn-secondary restore-bk-btn" data-file="${escapeHtml(b.filename)}">Restaurar</button>
                 <button class="btn btn-sm btn-ghost delete-bk-btn" data-file="${escapeHtml(b.filename)}" style="color:var(--danger);">&times;</button>
@@ -7813,10 +8198,10 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
         });
 
       } else {
-        tbody.innerHTML = `<tr><td colspan="3" class="text-center text-danger">Error: ${res.error}</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="3" class="text-center text-danger">Error: ${escapeHtml(res.error)}</td></tr>`;
       }
     } catch (e) {
-      tbody.innerHTML = `<tr><td colspan="3" class="text-center text-danger">Fallo al leer copias: ${e.message}</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="3" class="text-center text-danger">Fallo al leer copias: ${escapeHtml(e.message)}</td></tr>`;
     }
   }
 
@@ -8390,7 +8775,7 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
   function renderOmnisearchItems() {
     omnisearchResults.innerHTML = omnisearchFilteredResults.map((item, idx) => `
       <div class="omnisearch-item ${idx === omnisearchIndex ? 'active' : ''}" data-idx="${idx}" role="button" tabindex="0">
-        <span class="omnisearch-item-type">${item.type}</span>
+        <span class="omnisearch-item-type">${escapeHtml(item.type)}</span>
         <span class="omnisearch-item-title">${escapeHtml(item.title)}</span>
       </div>
     `).join('');
@@ -8612,33 +8997,6 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
   // ========================================================
   // UTILIDADES GENERALES
   // ========================================================
-
-  function escapeHtml(str) {
-    if (!str) return '';
-    return String(str)
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#039;');
-  }
-
-  function escapeCsv(str) {
-    if (!str) return '';
-    return String(str).replace(/"/g, '""');
-  }
-
-  function formatDateYMD(d) {
-    const y = d.getFullYear();
-    const m = String(d.getMonth() + 1).padStart(2, '0');
-    const day = String(d.getDate()).padStart(2, '0');
-    return `${y}-${m}-${day}`;
-  }
-
-  function parseYMD(str) {
-    const parts = str.split('-');
-    return new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, parseInt(parts[2], 10));
-  }
 
   function downloadBlob(content, filename, contentType) {
     const blob = new Blob([content], { type: contentType });
@@ -9523,3 +9881,4 @@ Por favor incluye: Monición de entrada, sugerencia de lecturas y Evangelio, 5 p
   // Arrancar la aplicación
   await initApp();
 });
+}
