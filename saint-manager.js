@@ -140,81 +140,138 @@ const OFFLINE_SAINTS = {
  * 2. Inmunidad a bloqueos HTTP 429 de Wikimedia por hotlinking directo desde Chromium.
  * 3. Compatibilidad total sin restricciones de CORS ni CSP en Electron.
  */
-function downloadImageAsDataUrl(imageUrl, redirectCount = 0) {
+function downloadImageAsDataUrl(imageUrl, redirectCount = 0, timeoutMs = 10000) {
   return new Promise((resolve) => {
     if (!imageUrl || typeof imageUrl !== 'string' || !imageUrl.startsWith('http') || redirectCount > 4) {
-      return resolve(null);
+      return resolve('');
     }
+    const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
     const client = imageUrl.startsWith('https:') ? https : http;
-    const req = client.get(imageUrl, {
-      headers: {
-        'User-Agent': 'OrganizadorPastoral/2.0 (contact: pastoral-app@colegio.edu; Catholic school pastoral assistant)',
-        'Accept': 'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8'
-      },
-      timeout: 10000
-    }, (res) => {
-      // Seguir redirecciones HTTP (301, 302, 307, 308)
-      if ([301, 302, 307, 308].includes(res.statusCode) && res.headers.location) {
-        let newUrl = res.headers.location;
-        if (newUrl.startsWith('/')) {
-          try {
-            const parsed = new URL(imageUrl);
-            newUrl = `${parsed.protocol}//${parsed.host}${newUrl}`;
-          } catch (_) {}
-        }
-        res.resume();
-        return downloadImageAsDataUrl(newUrl, redirectCount + 1).then(resolve);
-      }
+    const controller = new AbortController();
+    let settled = false;
+    let timer = null;
 
-      if (res.statusCode !== 200) {
-        res.resume();
-        return resolve(null);
+    const finish = (val = '') => {
+      if (settled) return;
+      settled = true;
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
       }
+      resolve(val);
+    };
 
-      const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
-      const chunks = [];
-      let totalBytes = 0;
-      let abortedTooLarge = false;
-      res.on('data', (chunk) => {
-        totalBytes += chunk.length;
-        if (totalBytes > MAX_IMAGE_BYTES) {
-          abortedTooLarge = true;
-          req.destroy();
+    let req = null;
+    timer = setTimeout(() => {
+      controller.abort();
+      if (req && !req.destroyed) {
+        try { req.destroy(); } catch (_) {}
+      }
+      finish('');
+    }, timeoutMs);
+
+    try {
+      req = client.get(imageUrl, {
+        headers: {
+          'User-Agent': 'OrganizadorPastoral/2.0 (contact: pastoral-app@colegio.edu; Catholic school pastoral assistant)',
+          'Accept': 'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8'
+        },
+        signal: controller.signal
+      }, (res) => {
+        // Seguir redirecciones HTTP (301, 302, 307, 308)
+        if ([301, 302, 307, 308].includes(res.statusCode) && res.headers.location) {
+          let newUrl = res.headers.location;
+          if (newUrl.startsWith('/')) {
+            try {
+              const parsed = new URL(imageUrl);
+              newUrl = `${parsed.protocol}//${parsed.host}${newUrl}`;
+            } catch (_) {}
+          }
+          if (timer) {
+            clearTimeout(timer);
+            timer = null;
+          }
+          res.resume();
+          downloadImageAsDataUrl(newUrl, redirectCount + 1, timeoutMs).then(finish);
           return;
         }
-        chunks.push(chunk);
-      });
-      res.on('end', () => {
-        if (abortedTooLarge) return resolve(null);
-        try {
-          const buffer = Buffer.concat(chunks);
-          if (buffer.length < 50) return resolve(null);
-          const rawCt = res.headers['content-type'] || 'image/jpeg';
-          const contentType = rawCt.split(';')[0].trim() || 'image/jpeg';
-          if (!contentType.startsWith('image/')) return resolve(null);
-          const dataUrl = `data:${contentType};base64,${buffer.toString('base64')}`;
-          resolve(dataUrl);
-        } catch (_) {
-          resolve(null);
+
+        if (res.statusCode !== 200) {
+          res.resume();
+          return finish('');
         }
+
+        const contentLength = Number(res.headers['content-length']);
+        if (Number.isFinite(contentLength) && contentLength > MAX_IMAGE_BYTES) {
+          res.resume();
+          try { req.destroy(); } catch (_) {}
+          return finish('');
+        }
+
+        const chunks = [];
+        let totalBytes = 0;
+        let abortedTooLarge = false;
+
+        res.on('data', (chunk) => {
+          if (settled || abortedTooLarge) return;
+          totalBytes += chunk.length;
+          if (totalBytes > MAX_IMAGE_BYTES) {
+            abortedTooLarge = true;
+            try { req.destroy(); } catch (_) {}
+            finish('');
+            return;
+          }
+          chunks.push(chunk);
+        });
+
+        res.on('end', () => {
+          if (abortedTooLarge || settled) return finish('');
+          try {
+            const buffer = Buffer.concat(chunks);
+            if (buffer.length < 50) return finish('');
+            const rawCt = res.headers['content-type'] || 'image/jpeg';
+            const contentType = rawCt.split(';')[0].trim() || 'image/jpeg';
+            if (!contentType.startsWith('image/')) return finish('');
+            const dataUrl = `data:${contentType};base64,${buffer.toString('base64')}`;
+            finish(dataUrl);
+          } catch (_) {
+            finish('');
+          }
+        });
+
+        res.on('error', () => finish(''));
+        res.on('close', () => finish(''));
       });
-    });
 
-    req.on('timeout', () => {
-      req.destroy();
-      resolve(null);
-    });
-
-    req.on('error', () => {
-      resolve(null);
-    });
+      req.on('error', () => finish(''));
+      req.on('close', () => {
+        if (settled) return;
+      });
+    } catch (_) {
+      finish('');
+    }
   });
+}
+
+/**
+ * Ejecuta fetch con timeout mediante AbortController.
+ */
+async function fetchJsonWithTimeout(url, options = {}, timeoutMs = 10000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { ...options, signal: controller.signal });
+    if (!res.ok) return null;
+    return await res.json();
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /**
  * Consulta la API de Wikipedia / Wikimedia Commons para obtener imagen de arte sacro del santo
  */
-async function fetchSaintImage(saintName) {
+async function fetchSaintImage(saintName, timeoutMs = 10000) {
   if (!saintName) return null;
   const cleanName = saintName.replace(/^(san|santa|santos|santas|beato|beata)\s+/i, '').trim();
   const searchVariants = [
@@ -227,11 +284,10 @@ async function fetchSaintImage(saintName) {
   for (const name of searchVariants) {
     try {
       const url = `https://es.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(name)}`;
-      const res = await fetch(url, {
+      const data = await fetchJsonWithTimeout(url, {
         headers: { 'User-Agent': 'OrganizadorPastoral/2.0 (contact: pastoral-app@colegio.edu; Catholic school pastoral assistant)' }
-      });
-      if (res.ok) {
-        const data = await res.json();
+      }, timeoutMs);
+      if (data) {
         const img = data.thumbnail?.source || data.originalimage?.source;
         if (img) return img;
       }
@@ -367,7 +423,7 @@ function abbreviateHistory(paragraphs, saintName = '') {
 /**
  * Consulta el santoral de hoy en Evangelizo
  */
-async function fetchFromEvangelizo(targetDate = new Date()) {
+async function fetchFromEvangelizo(targetDate = new Date(), timeoutMs = 10000) {
   const y = targetDate.getFullYear();
   const m = String(targetDate.getMonth() + 1).padStart(2, '0');
   const d = String(targetDate.getDate()).padStart(2, '0');
@@ -376,7 +432,10 @@ async function fetchFromEvangelizo(targetDate = new Date()) {
   const listUrl = `https://feed.evangelizo.org/v2/reader.php?date=${dateStr}&lang=SP&type=saint`;
 
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 8000); // 8s timeout
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+
+  let detailHtml = '';
+  let rawSaintName = '';
 
   try {
     const res = await fetch(listUrl, { signal: controller.signal });
@@ -389,14 +448,20 @@ async function fetchFromEvangelizo(targetDate = new Date()) {
 
     const rawUrl = match[1].replace(/&amp;/g, '&');
     const fullUrl = rawUrl.startsWith('http') ? rawUrl : `https://feed.evangelizo.org${rawUrl.startsWith('/') ? '' : '/'}${rawUrl}`;
-    const rawSaintName = decodeHtmlEntities(match[3].replace(/<[^>]+>/g, '').trim());
+    rawSaintName = decodeHtmlEntities(match[3].replace(/<[^>]+>/g, '').trim());
 
     // Obtener la página de detalle
     const detailRes = await fetch(fullUrl, { signal: controller.signal });
     if (!detailRes.ok) throw new Error(`Detail HTTP error ${detailRes.status}`);
-    const detailHtml = await detailRes.text();
-
+    detailHtml = await detailRes.text();
+  } catch (err) {
+    console.warn('[SaintManager] Error consultando Evangelizo online:', err.message);
+    return null;
+  } finally {
     clearTimeout(timeoutId);
+  }
+
+  try {
 
     // Extraer texto
     const cleanedText = cleanHtmlToParagraphs(detailHtml);
@@ -454,8 +519,7 @@ async function fetchFromEvangelizo(targetDate = new Date()) {
       source: 'evangelizo'
     };
   } catch (err) {
-    clearTimeout(timeoutId);
-    console.warn('[SaintManager] Error consultando Evangelizo online:', err.message);
+    console.warn('[SaintManager] Error procesando respuesta de Evangelizo:', err.message);
     return null;
   }
 }
@@ -641,6 +705,8 @@ async function getSaintOfTheDay({ force = false, currentCache = null, cloudSetti
 module.exports = {
   getSaintOfTheDay,
   fetchFromEvangelizo,
+  fetchSaintImage,
+  downloadImageAsDataUrl,
   getOfflineSaint,
   OFFLINE_SAINTS
 };

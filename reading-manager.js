@@ -6,8 +6,7 @@
  * Autor: Manuel Guia
  */
 
-const https = require('https');
-const http = require('http');
+// Módulo de lecturas bíblicas y Oración de la Mañana (usa fetch nativo con AbortController)
 
 // Tabla de entidades HTML para decodificación limpia
 const HTML_ENTITIES_MAP = {
@@ -111,16 +110,15 @@ const OFFLINE_GOSPEL_BACKUPS = [
 ];
 
 /**
- * Consulta un endpoint de Evangelizo con timeout de 8 segundos
+ * Consulta un endpoint de Evangelizo con timeout con AbortController (10s por defecto)
  */
-async function fetchEvangelizoText(params) {
+async function fetchEvangelizoText(params, timeoutMs = 10000) {
   const url = `https://feed.evangelizo.org/v2/reader.php?${params}`;
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 8000);
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
     const res = await fetch(url, { signal: controller.signal });
-    clearTimeout(timeoutId);
     if (!res.ok) return null;
     const text = await res.text();
     if (!text || text.includes('Error : wrong param') || text.includes('<title>Reader Evangelizo</title>')) {
@@ -128,8 +126,9 @@ async function fetchEvangelizoText(params) {
     }
     return text.trim();
   } catch (_) {
-    clearTimeout(timeoutId);
     return null;
+  } finally {
+    clearTimeout(timeoutId);
   }
 }
 
@@ -368,5 +367,6 @@ Estructura requerida (responde exclusivamente en formato JSON válido sin markdo
 module.exports = {
   getDailyReadings,
   generateMorningPrayer,
+  fetchEvangelizoText,
   decodeHtmlEntities
 };
