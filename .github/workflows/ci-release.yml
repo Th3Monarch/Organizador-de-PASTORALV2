@@ -74,7 +74,7 @@ jobs:
         run: npm ci
 
       - name: Build NSIS & Portable Windows Executables
-        run: npm run dist
+        run: npm run dist -- --publish never
 
       - name: Upload Release Artifacts to GitHub Release
         uses: softprops/action-gh-release@v2
