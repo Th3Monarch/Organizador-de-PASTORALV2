@@ -1,6 +1,6 @@
 {
   "name": "organizador-pastoral",
-  "version": "2.7.0",
+  "version": "2.8.0",
   "description": "Organizador de escritorio para la pastoral de un colegio católico con asistente de IA integrado",
   "main": "main.js",
   "author": "Manuel Guia",

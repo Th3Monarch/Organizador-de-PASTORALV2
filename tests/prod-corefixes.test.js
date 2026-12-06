@@ -322,7 +322,7 @@ function createMockDomHarness(initialData = {}, options = {}) {
       removeItem(k) { this._map.delete(k); }
     },
     caches: {
-      async keys() { return ['pastoral-pwa-v2.7.0']; },
+      async keys() { return ['pastoral-pwa-v2.8.0']; },
       async delete(k) { cacheDeletes.push(k); return true; }
     },
     location: {

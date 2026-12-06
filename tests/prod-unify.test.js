@@ -106,15 +106,15 @@ test('3. Carga ordenada de styles-base.css -> styles.css y app-core.js -> app.js
   assert(deskHtml.indexOf('src="app-core.js"') < deskHtml.indexOf('src="app.js"'), 'Desktop debe cargar app-core.js antes de app.js');
 
   const pwaHtml = read('web/app/index.html');
-  assert(pwaHtml.indexOf('href="styles-base.css?v=2.7.0"') !== -1);
-  assert(pwaHtml.indexOf('href="styles.css?v=2.7.0"') !== -1);
-  assert(pwaHtml.indexOf('href="styles-base.css?v=2.7.0"') < pwaHtml.indexOf('href="styles.css?v=2.7.0"'), 'PWA debe cargar styles-base.css antes de styles.css');
-  assert(pwaHtml.indexOf('src="app-core.js?v=2.7.0"') !== -1);
-  assert(pwaHtml.indexOf('src="app.js?v=2.7.0"') !== -1);
-  assert(pwaHtml.indexOf('src="app-core.js?v=2.7.0"') < pwaHtml.indexOf('src="app.js?v=2.7.0"'), 'PWA debe cargar app-core.js antes de app.js');
+  assert(pwaHtml.indexOf('href="styles-base.css?v=2.8.0"') !== -1);
+  assert(pwaHtml.indexOf('href="styles.css?v=2.8.0"') !== -1);
+  assert(pwaHtml.indexOf('href="styles-base.css?v=2.8.0"') < pwaHtml.indexOf('href="styles.css?v=2.8.0"'), 'PWA debe cargar styles-base.css antes de styles.css');
+  assert(pwaHtml.indexOf('src="app-core.js?v=2.8.0"') !== -1);
+  assert(pwaHtml.indexOf('src="app.js?v=2.8.0"') !== -1);
+  assert(pwaHtml.indexOf('src="app-core.js?v=2.8.0"') < pwaHtml.indexOf('src="app.js?v=2.8.0"'), 'PWA debe cargar app-core.js antes de app.js');
 
   const sw = read('web/app/sw.js');
-  for (const asset of ['./styles-base.css?v=2.7.0', './styles.css?v=2.7.0', './app-core.js?v=2.7.0', './app.js?v=2.7.0']) {
+  for (const asset of ['./styles-base.css?v=2.8.0', './styles.css?v=2.8.0', './app-core.js?v=2.8.0', './app.js?v=2.8.0']) {
     assert(sw.includes(`'${asset}'`), `sw.js debe precachear ${asset}`);
   }
 });

@@ -401,16 +401,16 @@ async function runTests() {
     assert(toasts[0].msg.includes('Almacenamiento lleno'), 'Debe mostrar toast claro cuando hay error de cuota');
   }
 
-  // 9. index.html y sw.js referencian pastoral-idb-store.js?v=2.7.0
+  // 9. index.html y sw.js referencian pastoral-idb-store.js?v=2.8.0
   {
     const indexHtml = fs.readFileSync(path.join(ROOT, 'web/app/index.html'), 'utf8');
-    const idbPos = indexHtml.indexOf('<script src="pastoral-idb-store.js?v=2.7.0"></script>');
-    const adapterPos = indexHtml.indexOf('<script src="pastoral-pwa-adapter.js?v=2.7.0"></script>');
-    assert(idbPos !== -1, 'web/app/index.html debe incluir pastoral-idb-store.js?v=2.7.0');
+    const idbPos = indexHtml.indexOf('<script src="pastoral-idb-store.js?v=2.8.0"></script>');
+    const adapterPos = indexHtml.indexOf('<script src="pastoral-pwa-adapter.js?v=2.8.0"></script>');
+    assert(idbPos !== -1, 'web/app/index.html debe incluir pastoral-idb-store.js?v=2.8.0');
     assert(idbPos < adapterPos, 'pastoral-idb-store.js debe cargarse antes de pastoral-pwa-adapter.js');
 
     const swSrc = fs.readFileSync(path.join(ROOT, 'web/app/sw.js'), 'utf8');
-    assert(swSrc.includes("'./pastoral-idb-store.js?v=2.7.0'"), 'web/app/sw.js debe precachear ./pastoral-idb-store.js?v=2.7.0');
+    assert(swSrc.includes("'./pastoral-idb-store.js?v=2.8.0'"), 'web/app/sw.js debe precachear ./pastoral-idb-store.js?v=2.8.0');
   }
 
   console.log('prod-storage.test.js: todas las aserciones pasaron.');

@@ -346,8 +346,8 @@ Señor Jesús, quédate con nosotros hoy y siempre. Amén.
   assert(!/\(\?<[=!]/.test(docxSrc), 'pastoral-docx.js no debe usar regex lookbehind (Safari iOS)');
   assert(!/\(\?<[=!]/.test(extractSrc), 'pastoral-chat-extract.js no debe usar regex lookbehind (Safari iOS)');
 
-  assert(indexHtml.includes('.docx') && indexHtml.includes('pastoral-docx.js?v=2.7.0') && indexHtml.includes('pastoral-chat-extract.js?v=2.7.0'), 'index.html debe aceptar .docx y cargar los scripts nuevos');
-  assert(swJs.includes('./pastoral-docx.js?v=2.7.0') && swJs.includes('./pastoral-chat-extract.js?v=2.7.0'), 'sw.js debe precachear los scripts nuevos');
+  assert(indexHtml.includes('.docx') && indexHtml.includes('pastoral-docx.js?v=2.8.0') && indexHtml.includes('pastoral-chat-extract.js?v=2.8.0'), 'index.html debe aceptar .docx y cargar los scripts nuevos');
+  assert(swJs.includes('./pastoral-docx.js?v=2.8.0') && swJs.includes('./pastoral-chat-extract.js?v=2.8.0'), 'sw.js debe precachear los scripts nuevos');
 
   // Fix ERR-LOG-19: el flujo OCR debe guardar { url: img.dataUrl } y NO { dataUrl: img.dataUrl }
   assert(!/currentChatImages\.push\(\{[\s\S]{0,160}\bdataUrl\s*:\s*img\.dataUrl/.test(appJs), 'OCR no debe usar propiedad dataUrl (bug ERR-LOG-19)');

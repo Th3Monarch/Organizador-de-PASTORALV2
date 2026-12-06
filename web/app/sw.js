@@ -2,7 +2,7 @@
  * sw.js - Service Worker para Organizador de Pastoral 2.0 (PWA en iOS y Web)
  */
 
-const CACHE_NAME = 'pastoral-pwa-v2.7.0';
+const CACHE_NAME = 'pastoral-pwa-v2.8.0';
 const FIREBASE_SDK_CACHE = 'pastoral-firebase-sdk-v10.12.0';
 const VALID_CACHES = new Set([CACHE_NAME, FIREBASE_SDK_CACHE]);
 const MAX_APP_CACHE_ENTRIES = 64;
@@ -16,26 +16,26 @@ const FIREBASE_SDK_URLS = [
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
-  './styles-base.css?v=2.7.0',
-  './styles.css?v=2.7.0',
-  './app-core.js?v=2.7.0',
-  './app.js?v=2.7.0',
-  './pastoral-firebase.js?v=2.7.0',
-  './pastoral-undo.js?v=2.7.0',
-  './pastoral-projector.js?v=2.7.0',
-  './pastoral-batch-import.js?v=2.7.0',
-  './pastoral-docx.js?v=2.7.0',
-  './pastoral-chat-extract.js?v=2.7.0',
-  './pastoral-exports.js?v=2.7.0',
-  './pastoral-idb-store.js?v=2.7.0',
-  './pastoral-pwa-adapter.js?v=2.7.0',
-  './markdown.js?v=2.7.0',
-  './pastoral-logger.js?v=2.7.0',
-  './liturgical.js?v=2.7.0',
-  './song-data.js?v=2.7.0',
-  './liturgical-templates.js?v=2.7.0',
-  './pdf.min.js?v=2.7.0',
-  './pdf.worker.min.js?v=2.7.0',
+  './styles-base.css?v=2.8.0',
+  './styles.css?v=2.8.0',
+  './app-core.js?v=2.8.0',
+  './app.js?v=2.8.0',
+  './pastoral-firebase.js?v=2.8.0',
+  './pastoral-undo.js?v=2.8.0',
+  './pastoral-projector.js?v=2.8.0',
+  './pastoral-batch-import.js?v=2.8.0',
+  './pastoral-docx.js?v=2.8.0',
+  './pastoral-chat-extract.js?v=2.8.0',
+  './pastoral-exports.js?v=2.8.0',
+  './pastoral-idb-store.js?v=2.8.0',
+  './pastoral-pwa-adapter.js?v=2.8.0',
+  './markdown.js?v=2.8.0',
+  './pastoral-logger.js?v=2.8.0',
+  './liturgical.js?v=2.8.0',
+  './song-data.js?v=2.8.0',
+  './liturgical-templates.js?v=2.8.0',
+  './pdf.min.js?v=2.8.0',
+  './pdf.worker.min.js?v=2.8.0',
   './manifest.webmanifest',
   './icons/icon-192.png',
   './icons/icon-512.png',

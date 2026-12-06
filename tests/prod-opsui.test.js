@@ -120,10 +120,10 @@ async function run() {
     assert(!/\(\?<[!=]/.test(loggerSrc), 'pastoral-logger.js no debe usar lookbehind en regex (Safari iOS)');
 
     const swSrc = fs.readFileSync(path.join(ROOT, 'web/app/sw.js'), 'utf8');
-    assert(swSrc.includes('./pastoral-logger.js?v=2.7.0'), 'sw.js debe precachear pastoral-logger.js?v=2.7.0');
+    assert(swSrc.includes('./pastoral-logger.js?v=2.8.0'), 'sw.js debe precachear pastoral-logger.js?v=2.8.0');
 
     const htmlSrc = fs.readFileSync(path.join(ROOT, 'web/app/index.html'), 'utf8');
-    assert(htmlSrc.includes('src="pastoral-logger.js?v=2.7.0"'), 'index.html debe cargar pastoral-logger.js?v=2.7.0');
+    assert(htmlSrc.includes('src="pastoral-logger.js?v=2.8.0"'), 'index.html debe cargar pastoral-logger.js?v=2.8.0');
     assert(htmlSrc.includes('id="btn-export-diagnostics"'), 'index.html debe incluir botón Exportar diagnóstico');
   }
 
