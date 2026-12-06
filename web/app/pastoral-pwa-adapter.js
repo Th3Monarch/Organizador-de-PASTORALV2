@@ -66,6 +66,155 @@
     data.deletedIds[id] = Date.now();
   }
 
+  function toEpochMs(val) {
+    if (val === null || val === undefined || val === '') return 0;
+    if (typeof val === 'number') return Number.isFinite(val) && val > 0 ? val : 0;
+    if (val instanceof Date) {
+      const t = val.getTime();
+      return Number.isFinite(t) && t > 0 ? t : 0;
+    }
+    const parsed = Date.parse(String(val));
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+  }
+
+  function scoreItemFields(item) {
+    if (!item || typeof item !== 'object') return 0;
+    let score = 0;
+    for (const [k, v] of Object.entries(item)) {
+      if (k === 'id' || k === 'updatedAt' || k === 'createdAt') continue;
+      if (v === null || v === undefined) continue;
+      if (typeof v === 'string') {
+        if (v.trim().length > 0) score += 1;
+      } else if (Array.isArray(v)) {
+        if (v.length > 0) score += 1;
+      } else if (typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v))) {
+        score += 1;
+      } else if (typeof v === 'object') {
+        if (scoreItemFields(v) > 0) score += 1;
+      }
+    }
+    return score;
+  }
+
+  function mergeBackupCollectionsById(currentArr, importedArr) {
+    const map = new Map();
+    const unkeyed = [];
+    const seenUnkeyed = new Set();
+
+    (Array.isArray(currentArr) ? currentArr : []).forEach((item) => {
+      if (!item || typeof item !== 'object') return;
+      if (item.id !== undefined && item.id !== null && String(item.id) !== '') {
+        map.set(String(item.id), item);
+      } else {
+        const sig = JSON.stringify(item);
+        if (!seenUnkeyed.has(sig)) {
+          seenUnkeyed.add(sig);
+          unkeyed.push(item);
+        }
+      }
+    });
+
+    (Array.isArray(importedArr) ? importedArr : []).forEach((impItem) => {
+      if (!impItem || typeof impItem !== 'object') return;
+      if (impItem.id === undefined || impItem.id === null || String(impItem.id) === '') {
+        const sig = JSON.stringify(impItem);
+        if (!seenUnkeyed.has(sig)) {
+          seenUnkeyed.add(sig);
+          unkeyed.push(impItem);
+        }
+        return;
+      }
+      const key = String(impItem.id);
+      const curItem = map.get(key);
+      if (!curItem) {
+        map.set(key, impItem);
+        return;
+      }
+      const curTs = toEpochMs(curItem.updatedAt) || toEpochMs(curItem.createdAt);
+      const impTs = toEpochMs(impItem.updatedAt) || toEpochMs(impItem.createdAt);
+      if (impTs > curTs) {
+        map.set(key, impItem);
+      } else if (impTs === curTs && scoreItemFields(impItem) > scoreItemFields(curItem)) {
+        map.set(key, impItem);
+      }
+    });
+
+    return [...Array.from(map.values()), ...unkeyed];
+  }
+
+  function mergeBackupData(currentData, importedRaw) {
+    if (!importedRaw || typeof importedRaw !== 'object' || Array.isArray(importedRaw)) {
+      throw new Error('Estructura de archivo de respaldo inválida.');
+    }
+
+    const current = normalizePwaData(currentData || {});
+    const imported = normalizePwaData(importedRaw);
+    const merged = cloneDeep(current);
+
+    const colSpecs = [
+      ['notes', Array.isArray(importedRaw.notes)],
+      ['events', Array.isArray(importedRaw.events)],
+      ['tasks', Array.isArray(importedRaw.tasks)],
+      ['groups', Array.isArray(importedRaw.groups)],
+      ['persons', Array.isArray(importedRaw.persons) || Array.isArray(importedRaw.people)],
+      ['songs', Array.isArray(importedRaw.songs)],
+      ['liturgicalScripts', Array.isArray(importedRaw.liturgicalScripts)],
+      ['customSongs', Array.isArray(importedRaw.customSongs)],
+      ['customTemplates', Array.isArray(importedRaw.customTemplates)],
+      ['chat', Array.isArray(importedRaw.chat)]
+    ];
+
+    const activeIds = new Set();
+    for (const [col, hasInImport] of colSpecs) {
+      if (hasInImport) {
+        merged[col] = mergeBackupCollectionsById(current[col], imported[col]);
+      } else if (!Array.isArray(merged[col])) {
+        merged[col] = [];
+      }
+      for (const item of merged[col]) {
+        if (item && item.id !== undefined && item.id !== null) {
+          activeIds.add(String(item.id));
+        }
+      }
+    }
+
+    const combinedDeleted = {};
+    for (const src of [imported.deletedIds, current.deletedIds]) {
+      if (src && typeof src === 'object' && !Array.isArray(src)) {
+        for (const [id, ts] of Object.entries(src)) {
+          if (activeIds.has(String(id))) continue;
+          const num = Number(ts);
+          if (Number.isFinite(num) && num > 0) {
+            combinedDeleted[id] = Math.max(combinedDeleted[id] || 0, num);
+          }
+        }
+      }
+    }
+    merged.deletedIds = pruneDeletedIds(combinedDeleted);
+
+    if (importedRaw.settings && typeof importedRaw.settings === 'object') {
+      const curSettings = (current.settings && typeof current.settings === 'object') ? current.settings : {};
+      const impSettings = (imported.settings && typeof imported.settings === 'object') ? imported.settings : {};
+      const curCloud = (curSettings.cloud && typeof curSettings.cloud === 'object') ? curSettings.cloud : {};
+      const impCloud = (impSettings.cloud && typeof impSettings.cloud === 'object') ? impSettings.cloud : {};
+      const nextSettings = { ...curSettings };
+      for (const k of Object.keys(importedRaw.settings)) {
+        if (k === 'cloud') continue;
+        if (impSettings[k] !== undefined) {
+          nextSettings[k] = impSettings[k];
+        }
+      }
+      nextSettings.cloud = {
+        ...curCloud,
+        ...(importedRaw.settings.cloud ? impCloud : {}),
+        apiKey: impCloud.apiKey || curCloud.apiKey || ''
+      };
+      merged.settings = nextSettings;
+    }
+
+    return merged;
+  }
+
   function normalizeGeminiModel(model) {
     if (!model || typeof model !== 'string') return 'gemini-2.5-flash';
     const clean = model.trim().replace(/^models\//, '');
@@ -2236,34 +2385,66 @@ ${personsList.length ? personsList.map(p => `  * [ID: ${p.id}] "${p.name}" (${p.
     },
 
     async openExternal(url) {
-      if (!url) return false;
+      if (!url || typeof url !== 'string') return false;
+      const cleanUrl = url.trim();
+      if (!/^https?:\/\//i.test(cleanUrl)) return false;
       try {
-        const win = global.open(url, '_blank', 'noopener,noreferrer');
-        if (!win && typeof document !== 'undefined') {
+        if (typeof URL === 'function') {
+          const parsed = new URL(cleanUrl);
+          if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+            return false;
+          }
+        }
+      } catch (_) {
+        return false;
+      }
+
+      try {
+        const win = typeof global.open === 'function'
+          ? global.open(cleanUrl, '_blank', 'noopener,noreferrer')
+          : null;
+        if (win) return true;
+        if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
           const link = document.createElement('a');
-          link.href = url;
+          link.href = cleanUrl;
           link.target = '_blank';
           link.rel = 'noopener noreferrer';
-          document.body.appendChild(link);
-          link.click();
-          link.remove();
+          if (document.body && typeof document.body.appendChild === 'function') {
+            document.body.appendChild(link);
+          }
+          if (typeof link.click === 'function') link.click();
+          if (typeof link.remove === 'function') link.remove();
+          return true;
         }
-        return true;
+        return false;
       } catch (_) {
-        if (global.location) global.location.href = url;
-        return true;
+        return false;
       }
     },
 
     async notify(payload) {
+      const opts = (payload && typeof payload === 'object') ? payload : {};
+      const title = String(opts.title || 'Organizador Pastoral');
+      const body = String(opts.body || '');
+
       if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
         try {
-          new Notification(payload.title || 'Pastoral', {
-            body: payload.body || '',
+          new Notification(title, {
+            body,
             icon: 'icons/icon-192.png'
           });
           return true;
-        } catch (_) {}
+        } catch (_) {
+          try {
+            if (typeof navigator !== 'undefined' && navigator.serviceWorker && typeof navigator.serviceWorker.getRegistration === 'function') {
+              const reg = await navigator.serviceWorker.getRegistration();
+              if (reg && typeof reg.showNotification === 'function') {
+                await reg.showNotification(title, { body, icon: 'icons/icon-192.png' });
+                return true;
+              }
+            }
+          } catch (__) {}
+        }
       }
       return false;
     },
@@ -2413,73 +2594,103 @@ ${personsList.length ? personsList.map(p => `  * [ID: ${p.id}] "${p.name}" (${p.
 
       async import() {
         return new Promise((resolve) => {
+          if (typeof document === 'undefined' || typeof document.createElement !== 'function') {
+            return resolve({ success: false, error: 'Selector de archivos no disponible en este entorno.' });
+          }
           const input = document.createElement('input');
           input.type = 'file';
           input.accept = '.json,application/json';
+          let settled = false;
+          const finish = (res) => {
+            if (settled) return;
+            settled = true;
+            resolve(res);
+          };
+          input.oncancel = () => finish({ success: false, canceled: true });
           input.onchange = (e) => {
-            const file = e.target.files?.[0];
-            if (!file) return resolve({ canceled: true });
+            const file = e && e.target && e.target.files ? e.target.files[0] : null;
+            if (!file) return finish({ success: false, canceled: true });
             const reader = new FileReader();
+            reader.onerror = () => finish({ success: false, error: 'Error al leer el archivo de respaldo.' });
             reader.onload = async (event) => {
               try {
                 const parsed = JSON.parse(event.target.result);
-                const normalized = normalizePwaData(parsed);
-                const saveRes = await PastoralWebAdapter.saveData(normalized, true);
-                if (!saveRes.success) return resolve(saveRes);
-                resolve({ success: true, data: normalized });
+                const currentData = await PastoralWebAdapter.getData();
+                const merged = mergeBackupData(currentData, parsed);
+                const saveRes = await PastoralWebAdapter.saveData(merged, true);
+                if (!saveRes.success) return finish(saveRes);
+                finish({ success: true, data: merged });
               } catch (err) {
-                resolve({ success: false, error: 'Archivo JSON inválido: ' + err.message });
+                finish({ success: false, error: 'Archivo JSON inválido: ' + err.message });
               }
             };
             reader.readAsText(file);
           };
-          input.click();
+          if (typeof input.click === 'function') {
+            input.click();
+          }
         });
       }
     },
 
     saints: {
       async getSaintOfTheDay(options = {}) {
-        const d = options.date ? new Date(options.date) : new Date();
-        const y = d.getFullYear();
-        const m = String(d.getMonth() + 1).padStart(2, '0');
-        const day = String(d.getDate()).padStart(2, '0');
-        const key = `${m}-${day}`;
-        const dateKey = `${y}-${m}-${day}`;
-
-        if (!options.force && options.currentCache && options.currentCache.dateKey === dateKey) {
-          return { success: true, saint: options.currentCache, cached: true };
-        }
-
-        const monthNames = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
-        const dateFormatted = `${d.getDate()} de ${monthNames[d.getMonth()]}`;
-
-        let saint = LOCAL_SAINTS[key]
-          ? { ...LOCAL_SAINTS[key], dateKey, feastDate: dateFormatted, timestamp: Date.now() }
-          : null;
-
-        // En HTTPS, intentar primero el proxy serverless /api/liturgy antes de consultar directo
-        let triedProxyForDate = false;
-        if (!saint && isHttpsProtocol()) {
-          triedProxyForDate = true;
-          const proxyRes = await fetchLiturgyProxy({ type: 'saint', date: dateKey });
-          if (proxyRes && proxyRes.saint && proxyRes.saint.name && (proxyRes.saint.history || proxyRes.saint.martirology)) {
-            saint = {
-              ...proxyRes.saint,
-              feastDate: proxyRes.saint.feastDate || dateFormatted,
-              dateKey,
-              timestamp: Date.now()
-            };
+        try {
+          const opts = (options && typeof options === 'object') ? options : {};
+          const rawDate = opts.targetDate || opts.date;
+          const d = rawDate ? (rawDate instanceof Date ? rawDate : new Date(rawDate)) : new Date();
+          if (isNaN(d.getTime())) {
+            return { success: false, error: 'Fecha inválida para consultar el santoral.' };
           }
-        }
+          const y = d.getFullYear();
+          const m = String(d.getMonth() + 1).padStart(2, '0');
+          const day = String(d.getDate()).padStart(2, '0');
+          const key = `${m}-${day}`;
+          const dateKey = `${y}-${m}-${day}`;
 
-        // Intentar enriquecer con IA si hay clave configurada y no estaba en diccionario local ni proxy
-        if (!saint) {
           const savedData = await PastoralWebAdapter.getData().catch(() => null);
-          const cloudSettings = options.cloudSettings || savedData?.settings?.cloud;
-          if (cloudSettings && cloudSettings.apiKey) {
-            try {
-              const prompt = `Hoy es ${dateFormatted} en el calendario litúrgico católico.
+          const effectiveCache = opts.currentCache || (savedData && savedData.saintOfTheDay) || null;
+          const ONE_DAY_MS = 24 * 60 * 60 * 1000;
+          const cacheAge = effectiveCache && effectiveCache.timestamp ? (Date.now() - Number(effectiveCache.timestamp)) : 0;
+          const isCacheValid = Boolean(
+            effectiveCache &&
+            effectiveCache.dateKey === dateKey &&
+            effectiveCache.history &&
+            (effectiveCache.timestamp ? (cacheAge >= 0 && cacheAge < ONE_DAY_MS) : Boolean(opts.currentCache))
+          );
+
+          if (!opts.force && isCacheValid) {
+            return { success: true, saint: effectiveCache, cached: true };
+          }
+
+          const monthNames = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+          const dateFormatted = `${d.getDate()} de ${monthNames[d.getMonth()]}`;
+
+          let saint = LOCAL_SAINTS[key]
+            ? { ...LOCAL_SAINTS[key], dateKey, feastDate: dateFormatted, timestamp: Date.now() }
+            : null;
+
+          // En HTTPS, intentar primero el proxy serverless /api/liturgy antes de consultar directo
+          let triedProxyForDate = false;
+          if (!saint && isHttpsProtocol()) {
+            triedProxyForDate = true;
+            const proxyRes = await fetchLiturgyProxy({ type: 'saint', date: dateKey });
+            if (proxyRes && proxyRes.saint && proxyRes.saint.name && (proxyRes.saint.history || proxyRes.saint.martirology)) {
+              saint = {
+                ...proxyRes.saint,
+                feastDate: proxyRes.saint.feastDate || dateFormatted,
+                dateKey,
+                timestamp: Date.now()
+              };
+            }
+          }
+
+          // Intentar enriquecer con IA si hay clave configurada y no estaba en diccionario local ni proxy
+          if (!saint) {
+            const cloudSettings = opts.cloudSettings || savedData?.settings?.cloud;
+            if (cloudSettings && cloudSettings.apiKey) {
+              try {
+                const prompt = `Hoy es ${dateFormatted} en el calendario litúrgico católico.
 Indica el Santo o Festividad principal del día de hoy según el Martirologio Romano.
 Responde ÚNICAMENTE con un objeto JSON válido:
 {
@@ -2489,148 +2700,189 @@ Responde ÚNICAMENTE con un objeto JSON válido:
   "history": "Reseña biográfica pastoral de 2 párrafos",
   "quote": "Frase célebre representativa"
 }`;
-              const rawAi = await callDirectTextAI({
-                provider: cloudSettings.provider || 'gemini',
-                apiKey: cloudSettings.apiKey,
-                model: cloudSettings.model || 'gemini-2.5-flash',
-                temperature: 0.5,
-                prompt
-              });
-              const parsed = parseStrictJsonObject(rawAi);
-              if (parsed && parsed.name && parsed.history) {
-                saint = {
-                  ...parsed,
-                  imageUrl: '',
-                  feastDate: dateFormatted,
-                  dateKey,
-                  timestamp: Date.now(),
-                  source: 'ai'
-                };
-              }
+                const rawAi = await callDirectTextAI({
+                  provider: cloudSettings.provider || 'gemini',
+                  apiKey: cloudSettings.apiKey,
+                  model: cloudSettings.model || 'gemini-2.5-flash',
+                  temperature: 0.5,
+                  prompt
+                });
+                const parsed = parseStrictJsonObject(rawAi);
+                if (parsed && parsed.name && parsed.history) {
+                  saint = {
+                    ...parsed,
+                    imageUrl: '',
+                    feastDate: dateFormatted,
+                    dateKey,
+                    timestamp: Date.now(),
+                    source: 'ai'
+                  };
+                }
+              } catch (_) {}
+            }
+          }
+
+          if (!saint) {
+            saint = {
+              name: `Santos del ${dateFormatted}`,
+              title: 'Testigos de la Fe',
+              feastDate: dateFormatted,
+              martirology: `Conmemoración de los santos, beatos y justos que en este día de ${dateFormatted} rindieron testimonio del Evangelio.`,
+              history: `La Iglesia celebra hoy la memoria de los testigos de Jesucristo que vivieron el Evangelio en santidad, oración y servicio fraterno.`,
+              quote: 'Donde hay amor y sabiduría, no hay temor ni ignorancia.',
+              imageUrl: '',
+              dateKey,
+              timestamp: Date.now()
+            };
+          }
+
+          if (!saint.imageUrl && saint.name) {
+            try {
+              const fetchedImg = await fetchSaintImageOnline(saint.name, triedProxyForDate && saint.source === 'evangelizo' ? '' : dateKey);
+              if (fetchedImg) saint.imageUrl = fetchedImg;
             } catch (_) {}
           }
-        }
 
-        if (!saint) {
-          saint = {
-            name: `Santos del ${dateFormatted}`,
-            title: 'Testigos de la Fe',
-            feastDate: dateFormatted,
-            martirology: `Conmemoración de los santos, beatos y justos que en este día de ${dateFormatted} rindieron testimonio del Evangelio.`,
-            history: `La Iglesia celebra hoy la memoria de los testigos de Jesucristo que vivieron el Evangelio en santidad, oración y servicio fraterno.`,
-            quote: 'Donde hay amor y sabiduría, no hay temor ni ignorancia.',
-            imageUrl: '',
-            dateKey,
-            timestamp: Date.now()
-          };
-        }
+          if (savedData && typeof savedData === 'object') {
+            savedData.saintOfTheDay = saint;
+            await PastoralWebAdapter.saveData(savedData, false).catch(() => {});
+          }
 
-        if (!saint.imageUrl && saint.name) {
-          try {
-            const fetchedImg = await fetchSaintImageOnline(saint.name, triedProxyForDate && saint.source === 'evangelizo' ? '' : dateKey);
-            if (fetchedImg) saint.imageUrl = fetchedImg;
-          } catch (_) {}
+          return { success: true, saint, cached: false };
+        } catch (err) {
+          return { success: false, error: err && err.message ? err.message : String(err) };
         }
-
-        return { success: true, saint, cached: false };
       }
     },
 
     readings: {
       async getDailyReadings(options = {}) {
-        const d = options.date ? new Date(options.date) : new Date();
-        const y = d.getFullYear();
-        const m = String(d.getMonth() + 1).padStart(2, '0');
-        const day = String(d.getDate()).padStart(2, '0');
-        const dateStr = `${y}${m}${day}`;
-        const dateKey = `${y}-${m}-${day}`;
+        try {
+          const opts = (options && typeof options === 'object') ? options : {};
+          const rawDate = opts.targetDate || opts.date;
+          const d = rawDate ? (rawDate instanceof Date ? rawDate : new Date(rawDate)) : new Date();
+          if (isNaN(d.getTime())) {
+            return { success: false, error: 'Fecha inválida para consultar lecturas.' };
+          }
+          const y = d.getFullYear();
+          const m = String(d.getMonth() + 1).padStart(2, '0');
+          const day = String(d.getDate()).padStart(2, '0');
+          const dateStr = `${y}${m}${day}`;
+          const dateKey = `${y}-${m}-${day}`;
 
-        if (!options.force && options.currentCache && options.currentCache.dateKey === dateKey) {
-          return { success: true, readings: options.currentCache, cached: true };
-        }
+          const savedData = await PastoralWebAdapter.getData().catch(() => null);
+          const effectiveCache = opts.currentCache || (savedData && savedData.dailyReadings) || null;
+          const ONE_DAY_MS = 24 * 60 * 60 * 1000;
+          const cacheAge = effectiveCache && effectiveCache.timestamp ? (Date.now() - Number(effectiveCache.timestamp)) : 0;
+          const isCacheValid = Boolean(
+            effectiveCache &&
+            effectiveCache.dateKey === dateKey &&
+            effectiveCache.gospel &&
+            effectiveCache.gospel.text &&
+            (effectiveCache.timestamp ? (cacheAge >= 0 && cacheAge < ONE_DAY_MS) : Boolean(opts.currentCache))
+          );
 
-        if (isHttpsProtocol()) {
-          const proxyRes = await fetchLiturgyProxy({ type: 'readings', date: dateKey });
-          if (proxyRes && proxyRes.readings && proxyRes.readings.gospel && proxyRes.readings.gospel.text) {
-            return {
-              success: true,
-              readings: {
+          if (!opts.force && isCacheValid) {
+            return { success: true, readings: effectiveCache, cached: true };
+          }
+
+          if (isHttpsProtocol()) {
+            const proxyRes = await fetchLiturgyProxy({ type: 'readings', date: dateKey });
+            if (proxyRes && proxyRes.readings && proxyRes.readings.gospel && proxyRes.readings.gospel.text) {
+              const readings = {
                 ...proxyRes.readings,
                 dateKey,
                 timestamp: Date.now()
-              },
-              cached: false
-            };
+              };
+              if (savedData && typeof savedData === 'object') {
+                savedData.dailyReadings = readings;
+                await PastoralWebAdapter.saveData(savedData, false).catch(() => {});
+              }
+              return {
+                success: true,
+                readings,
+                cached: false
+              };
+            }
           }
+
+          let liturgicTitle = '';
+          let firstTitle = '';
+          let firstText = '';
+          let psalmTitle = '';
+          let psalmText = '';
+          let gospelTitle = '';
+          let gospelText = '';
+
+          try {
+            const [litT, frT, frC, psT, psC, gspT, gspC] = await Promise.all([
+              fetchEvangelizoParam(dateStr, 'liturgic_t'),
+              fetchEvangelizoParam(dateStr, 'reading_lt', 'FR'),
+              fetchEvangelizoParam(dateStr, 'reading', 'FR'),
+              fetchEvangelizoParam(dateStr, 'reading_lt', 'PS'),
+              fetchEvangelizoParam(dateStr, 'reading', 'PS'),
+              fetchEvangelizoParam(dateStr, 'reading_lt', 'GSP'),
+              fetchEvangelizoParam(dateStr, 'reading', 'GSP')
+            ]);
+
+            if (litT) liturgicTitle = litT;
+            if (frT) firstTitle = frT;
+            if (frC) firstText = frC;
+            if (psT) psalmTitle = psT;
+            if (psC) psalmText = psC;
+            if (gspT) gospelTitle = gspT;
+            if (gspC) gospelText = gspC;
+          } catch (_) {}
+
+          if (!gospelText) {
+            gospelTitle = 'Evangelio según San Lucas 12, 8-12';
+            gospelText = 'En aquel tiempo, Jesús dijo a sus discípulos:\n«Les aseguro que aquel que me reconozca abiertamente delante de los hombres, el Hijo del hombre lo reconocerá ante los ángeles de Dios.\nCuando los lleven ante las sinagogas, ante los magistrados y las autoridades, no se preocupen de cómo se van a defender o qué van a decir, porque el Espíritu Santo les enseñará en ese momento lo que deban decir».';
+          }
+          if (!firstText) {
+            firstTitle = firstTitle || 'Carta de San Pablo a los Efesios 1, 15-23';
+            firstText = 'Hermanos: Habiéndome enterado de la fe que ustedes tienen en el Señor Jesús y del amor que demuestran por todos los hermanos, doy gracias sin cesar por ustedes recordándolos siempre en mis oraciones.';
+          }
+          if (!psalmText) {
+            psalmTitle = psalmTitle || 'Salmo 8, 2-3a.4-5.6-7';
+            psalmText = '¡Señor, nuestro Dios, qué admirable es tu Nombre en toda la tierra!\nAl ver el cielo, obra de tus manos, la luna y las estrellas que has creado:\n¿Qué es el hombre para que pienses en él, el ser humano para que lo cuides?';
+          }
+
+          const sentences = gospelText.split(/[.\n]+/).map(s => s.trim()).filter(s => s.length > 25);
+          let shortText = sentences[0] || gospelText.slice(0, 160);
+          if (shortText && !shortText.endsWith('.')) shortText += '.';
+
+          const readings = {
+            dateKey,
+            timestamp: Date.now(),
+            liturgicTitle: liturgicTitle || 'Tiempo Ordinario de la Iglesia',
+            gospel: { title: gospelTitle || 'Santo Evangelio', text: gospelText, shortText },
+            firstReading: { title: firstTitle || 'Primera Lectura', text: firstText },
+            psalm: { title: psalmTitle || 'Salmo Responsorial', text: psalmText }
+          };
+
+          if (savedData && typeof savedData === 'object') {
+            savedData.dailyReadings = readings;
+            await PastoralWebAdapter.saveData(savedData, false).catch(() => {});
+          }
+
+          return { success: true, readings, cached: false };
+        } catch (err) {
+          return { success: false, error: err && err.message ? err.message : String(err) };
         }
-
-        let liturgicTitle = '';
-        let firstTitle = '';
-        let firstText = '';
-        let psalmTitle = '';
-        let psalmText = '';
-        let gospelTitle = '';
-        let gospelText = '';
-
-        try {
-          const [litT, frT, frC, psT, psC, gspT, gspC] = await Promise.all([
-            fetchEvangelizoParam(dateStr, 'liturgic_t'),
-            fetchEvangelizoParam(dateStr, 'reading_lt', 'FR'),
-            fetchEvangelizoParam(dateStr, 'reading', 'FR'),
-            fetchEvangelizoParam(dateStr, 'reading_lt', 'PS'),
-            fetchEvangelizoParam(dateStr, 'reading', 'PS'),
-            fetchEvangelizoParam(dateStr, 'reading_lt', 'GSP'),
-            fetchEvangelizoParam(dateStr, 'reading', 'GSP')
-          ]);
-
-          if (litT) liturgicTitle = litT;
-          if (frT) firstTitle = frT;
-          if (frC) firstText = frC;
-          if (psT) psalmTitle = psT;
-          if (psC) psalmText = psC;
-          if (gspT) gospelTitle = gspT;
-          if (gspC) gospelText = gspC;
-        } catch (_) {}
-
-        if (!gospelText) {
-          gospelTitle = 'Evangelio según San Lucas 12, 8-12';
-          gospelText = 'En aquel tiempo, Jesús dijo a sus discípulos:\n«Les aseguro que aquel que me reconozca abiertamente delante de los hombres, el Hijo del hombre lo reconocerá ante los ángeles de Dios.\nCuando los lleven ante las sinagogas, ante los magistrados y las autoridades, no se preocupen de cómo se van a defender o qué van a decir, porque el Espíritu Santo les enseñará en ese momento lo que deban decir».';
-        }
-        if (!firstText) {
-          firstTitle = firstTitle || 'Carta de San Pablo a los Efesios 1, 15-23';
-          firstText = 'Hermanos: Habiéndome enterado de la fe que ustedes tienen en el Señor Jesús y del amor que demuestran por todos los hermanos, doy gracias sin cesar por ustedes recordándolos siempre en mis oraciones.';
-        }
-        if (!psalmText) {
-          psalmTitle = psalmTitle || 'Salmo 8, 2-3a.4-5.6-7';
-          psalmText = '¡Señor, nuestro Dios, qué admirable es tu Nombre en toda la tierra!\nAl ver el cielo, obra de tus manos, la luna y las estrellas que has creado:\n¿Qué es el hombre para que pienses en él, el ser humano para que lo cuides?';
-        }
-
-        const sentences = gospelText.split(/[.\n]+/).map(s => s.trim()).filter(s => s.length > 25);
-        let shortText = sentences[0] || gospelText.slice(0, 160);
-        if (shortText && !shortText.endsWith('.')) shortText += '.';
-
-        const readings = {
-          dateKey,
-          timestamp: Date.now(),
-          liturgicTitle: liturgicTitle || 'Tiempo Ordinario de la Iglesia',
-          gospel: { title: gospelTitle || 'Santo Evangelio', text: gospelText, shortText },
-          firstReading: { title: firstTitle || 'Primera Lectura', text: firstText },
-          psalm: { title: psalmTitle || 'Salmo Responsorial', text: psalmText }
-        };
-
-        return { success: true, readings, cached: false };
       },
 
       async generateMorningPrayer(options = {}) {
-        const audience = options.audience || 'juvenil';
-        const gospel = options.gospel || null;
-        const savedData = await PastoralWebAdapter.getData().catch(() => null);
-        const schoolName = options.schoolName || savedData?.settings?.schoolName || 'Colegio Católico';
-        const cloudSettings = options.cloudSettings || savedData?.settings?.cloud;
+        try {
+          const opts = (options && typeof options === 'object') ? options : {};
+          const audience = opts.audience || 'juvenil';
+          const gospel = opts.gospel || null;
+          const savedData = await PastoralWebAdapter.getData().catch(() => null);
+          const schoolName = opts.schoolName || savedData?.settings?.schoolName || 'Colegio Católico';
+          const cloudSettings = opts.cloudSettings || savedData?.settings?.cloud;
 
-        if (cloudSettings && cloudSettings.apiKey && gospel && gospel.text) {
-          try {
-            const prompt = `Eres asesor pastoral de un colegio católico. Redacta una "Oración de la Mañana" escolar breve (1 a 2 minutos).
+          if (cloudSettings && cloudSettings.apiKey && gospel && gospel.text) {
+            try {
+              const prompt = `Eres asesor pastoral de un colegio católico. Redacta una "Oración de la Mañana" escolar breve (1 a 2 minutos).
 - Colegio: "${schoolName}"
 - Audiencia: "${audience.toUpperCase()}" (infantil = sencillo y tierno; juvenil = cercano y profundo; docentes = vocacional; familias = hogar y gratitud).
 - Evangelio: "${gospel.title || 'Palabra de Dios'}"
@@ -2646,43 +2898,67 @@ Responde EXCLUSIVAMENTE con JSON válido:
   "closing": "Invocación final y Amén",
   "source": "Generada con IA Asistente Pastoral"
 }`;
-            const rawAi = await callDirectTextAI({
-              provider: cloudSettings.provider || 'gemini',
-              apiKey: cloudSettings.apiKey,
-              model: cloudSettings.model || 'gemini-2.5-flash',
-              temperature: 0.7,
-              prompt
-            });
-            const parsed = parseStrictJsonObject(rawAi);
-            if (parsed && parsed.title && parsed.reflection) {
-              return { success: true, prayer: parsed };
+              const rawAi = await callDirectTextAI({
+                provider: cloudSettings.provider || 'gemini',
+                apiKey: cloudSettings.apiKey,
+                model: cloudSettings.model || 'gemini-2.5-flash',
+                temperature: 0.7,
+                prompt
+              });
+              const parsed = parseStrictJsonObject(rawAi);
+              if (parsed && parsed.title && parsed.reflection) {
+                return { success: true, prayer: parsed };
+              }
+            } catch (err) {
+              console.warn('[PWA Adapter] Error generando oración con IA, usando plantilla:', err.message);
             }
-          } catch (err) {
-            console.warn('[PWA Adapter] Error generando oración con IA, usando plantilla:', err.message);
           }
-        }
 
-        const prayer = getOfflineMorningPrayer({ audience, gospel, schoolName });
-        return { success: true, prayer };
+          const prayer = getOfflineMorningPrayer({ audience, gospel, schoolName });
+          return { success: true, prayer };
+        } catch (err) {
+          return { success: false, error: err && err.message ? err.message : String(err) };
+        }
       }
     },
 
     songs: {
       async transposeChords(options = {}) {
-        if (global.PastoralSongData && global.PastoralSongData.transposeText) {
-          const transposed = global.PastoralSongData.transposeText(options.text || '', options.semitones || 0);
-          const stripped = global.PastoralSongData.stripChords ? global.PastoralSongData.stripChords(transposed) : transposed;
-          return { success: true, text: transposed, transposed, stripped };
+        try {
+          const opts = (options && typeof options === 'object') ? options : {};
+          if (global.PastoralSongData && global.PastoralSongData.transposeText) {
+            const transposed = global.PastoralSongData.transposeText(opts.text || '', opts.semitones || 0);
+            const stripped = global.PastoralSongData.stripChords ? global.PastoralSongData.stripChords(transposed) : transposed;
+            return { success: true, text: transposed, transposed, stripped };
+          }
+          return { success: true, text: opts.text || '', transposed: opts.text || '', stripped: opts.text || '' };
+        } catch (err) {
+          return { success: false, error: err && err.message ? err.message : String(err) };
         }
-        return { success: true, text: options.text || '', transposed: options.text || '', stripped: options.text || '' };
       },
 
       async parseLyrics(options = {}) {
-        if (global.PastoralSongData && global.PastoralSongData.parseChordLyrics) {
-          const res = global.PastoralSongData.parseChordLyrics(options.lyrics || '');
-          return { success: true, lines: res };
+        try {
+          const opts = (options && typeof options === 'object') ? options : {};
+          const rawText = typeof opts.text === 'string'
+            ? opts.text
+            : (typeof opts.lyrics === 'string' ? opts.lyrics : '');
+          const semitones = Number.isFinite(Number(opts.semitones)) ? Number(opts.semitones) : 0;
+          const notation = opts.notation || 'latin';
+          if (global.PastoralSongData && typeof global.PastoralSongData.parseChordLyrics === 'function') {
+            const parsed = global.PastoralSongData.parseChordLyrics(rawText, semitones, notation);
+            const transposed = typeof global.PastoralSongData.transposeText === 'function'
+              ? global.PastoralSongData.transposeText(rawText, semitones)
+              : rawText;
+            const stripped = typeof global.PastoralSongData.stripChords === 'function'
+              ? global.PastoralSongData.stripChords(transposed)
+              : transposed;
+            return { success: true, ...parsed, stripped };
+          }
+          return { success: true, sections: [], chordsUsed: [], stripped: rawText };
+        } catch (err) {
+          return { success: false, error: err && err.message ? err.message : String(err) };
         }
-        return { success: true, lines: [] };
       },
 
       async resetDefaults() {
@@ -3318,6 +3594,7 @@ Firma como "${pastorName} - Equipo Pastoral ${schoolName}". Responde solo con el
       formatLocalDateYMD,
       normalizeYmdDate,
       normalizePwaData,
+      mergeBackupData,
       parseToolArguments,
       normalizeToolName,
       PWA_TOOLS,
