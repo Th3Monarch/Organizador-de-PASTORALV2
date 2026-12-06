@@ -21,12 +21,59 @@ let currentChatAbortController = null;
 let localServer = null;
 let localServerPort = null;
 
+// Mutex async en memoria para serializar operaciones read-modify-write en disco
+let dataLockQueue = Promise.resolve();
+
+function withDataLock(fn) {
+  const run = dataLockQueue.then(() => fn());
+  dataLockQueue = run.catch(() => {});
+  return run;
+}
+
+const PREFERRED_LOCAL_PORTS = [45873, 45874, 45875, 45876, 45877, 45878, 45879, 45880];
+
+function listenOnPreferredPorts(server, host = '127.0.0.1', preferredPorts = PREFERRED_LOCAL_PORTS) {
+  const candidates = [...preferredPorts, 0];
+  return new Promise((resolve, reject) => {
+    let idx = 0;
+
+    const tryNext = () => {
+      if (idx >= candidates.length) {
+        reject(new Error('No se pudo iniciar el servidor local en ningún puerto disponible.'));
+        return;
+      }
+      const port = candidates[idx++];
+
+      const onError = (err) => {
+        server.removeListener('listening', onListening);
+        if ((err.code === 'EADDRINUSE' || err.code === 'EACCES') && idx < candidates.length) {
+          tryNext();
+        } else {
+          reject(err);
+        }
+      };
+
+      const onListening = () => {
+        server.removeListener('error', onError);
+        const addr = server.address();
+        resolve(addr && typeof addr === 'object' ? addr.port : port);
+      };
+
+      server.once('error', onError);
+      server.once('listening', onListening);
+      server.listen(port, host);
+    };
+
+    tryNext();
+  });
+}
+
 /**
  * Servidor HTTP loopback ultraligero para que Firebase Auth opere bajo http://localhost
  * en vez de file:// (lo que resuelve auth/operation-not-supported-in-this-environment).
  */
-function startLocalServer() {
-  if (localServerPort) return Promise.resolve(localServerPort);
+async function startLocalServer() {
+  if (localServerPort) return localServerPort;
 
   const mimeTypes = {
     '.html': 'text/html; charset=utf-8',
@@ -41,8 +88,7 @@ function startLocalServer() {
   };
 
   const rendererRoot = path.resolve(__dirname, 'renderer');
-  return new Promise((resolve) => {
-    localServer = http.createServer((req, res) => {
+  localServer = http.createServer((req, res) => {
       let cleanUrl = (req.url || '/').split('?')[0];
       try {
         cleanUrl = decodeURIComponent(cleanUrl);
@@ -86,25 +132,9 @@ function startLocalServer() {
       });
     });
 
-    const PREFERRED_PORT = 49173;
-    let resolved = false;
-
-    localServer.on('error', (err) => {
-      if (!resolved && err.code === 'EADDRINUSE') {
-        localServer.listen(0, '127.0.0.1', () => {
-          resolved = true;
-          localServerPort = localServer.address().port;
-          resolve(localServerPort);
-        });
-      }
-    });
-
-    localServer.listen(PREFERRED_PORT, '127.0.0.1', () => {
-      resolved = true;
-      localServerPort = localServer.address().port;
-      resolve(localServerPort);
-    });
-  });
+  const port = await listenOnPreferredPorts(localServer, '127.0.0.1', PREFERRED_LOCAL_PORTS);
+  localServerPort = port;
+  return port;
 }
 
 // Rutas de almacenamiento
@@ -151,6 +181,8 @@ const DEFAULT_DATA = {
 
 const DELETED_ID_TTL_MS = 90 * 24 * 60 * 60 * 1000;
 
+let unrecoveredEncryptedApiKey = null;
+
 function encryptSecret(plain) {
   if (!plain || typeof plain !== 'string') return '';
   if (plain.startsWith('enc:')) return plain;
@@ -158,23 +190,34 @@ function encryptSecret(plain) {
     if (safeStorage && typeof safeStorage.isEncryptionAvailable === 'function' && safeStorage.isEncryptionAvailable()) {
       return 'enc:' + safeStorage.encryptString(plain).toString('base64');
     }
+    console.warn('[main] safeStorage no disponible; no se guardará el secreto en texto plano.');
   } catch (err) {
-    console.warn('[main] safeStorage.encryptString fallback:', err.message);
+    console.warn('[main] safeStorage.encryptString falló; se omite guardado en texto plano:', err.message);
   }
-  return plain;
+  return '';
 }
 
-function decryptSecret(stored) {
-  if (!stored || typeof stored !== 'string') return '';
-  if (!stored.startsWith('enc:')) return stored;
+function decryptSecretWithStatus(stored) {
+  if (!stored || typeof stored !== 'string') {
+    return { ok: true, value: '', wasEncrypted: false, rawEncrypted: null };
+  }
+  if (!stored.startsWith('enc:')) {
+    return { ok: true, value: stored, wasEncrypted: false, rawEncrypted: null };
+  }
   try {
     if (safeStorage && typeof safeStorage.isEncryptionAvailable === 'function' && safeStorage.isEncryptionAvailable()) {
-      return safeStorage.decryptString(Buffer.from(stored.slice(4), 'base64'));
+      const value = safeStorage.decryptString(Buffer.from(stored.slice(4), 'base64'));
+      return { ok: true, value, wasEncrypted: true, rawEncrypted: stored };
     }
+    console.warn('[main] safeStorage no disponible para descifrar secreto; se preserva valor cifrado.');
   } catch (err) {
     console.warn('[main] No se pudo descifrar secreto guardado:', err.message);
   }
-  return '';
+  return { ok: false, value: '', wasEncrypted: true, rawEncrypted: stored };
+}
+
+function decryptSecret(stored) {
+  return decryptSecretWithStatus(stored).value;
 }
 
 function pruneDeletedIds(deletedIds, now = Date.now()) {
@@ -386,9 +429,14 @@ function shallowMerge(defaults, target) {
   }
   merged.deletedIds = pruneDeletedIds(merged.deletedIds);
   // Descifrar clave API en memoria y normalizar configuración IA
+  let unrecoveredEncrypted = null;
   if (merged.settings && merged.settings.cloud) {
     const c = merged.settings.cloud;
-    c.apiKey = decryptSecret(c.apiKey);
+    const dec = decryptSecretWithStatus(c.apiKey);
+    c.apiKey = dec.value;
+    if (!dec.ok && dec.rawEncrypted) {
+      unrecoveredEncrypted = dec.rawEncrypted;
+    }
     // Si tiene clave de Gemini (AQ. o AIza) pero el proveedor no estaba en gemini, ajustarlo
     if (c.apiKey && (c.apiKey.startsWith('AQ.') || c.apiKey.startsWith('AIza'))) {
       c.provider = 'gemini';
@@ -404,18 +452,21 @@ function shallowMerge(defaults, target) {
     if (!Array.isArray(merged[key])) merged[key] = [];
   });
   if (!Array.isArray(merged.songs) || merged.songs.length === 0) {
-    merged.songs = [...songData.DEFAULT_SONGS];
+    merged.songs = cloneDeep(songData.DEFAULT_SONGS);
   } else {
-    // Si las canciones por defecto existentes tienen el formato antiguo sin secciones, actualizarlas
+    // Sincronización segura de cantos semilla: completar metadatos faltantes sin pisar cantos editados por el usuario
     const defaultMap = new Map(songData.DEFAULT_SONGS.map(s => [s.id, s]));
-    merged.songs = merged.songs.map(s => {
-      if (defaultMap.has(s.id)) {
+    merged.songs = merged.songs.filter(Boolean).map(s => {
+      if (s && defaultMap.has(s.id)) {
         const def = defaultMap.get(s.id);
-        const hasSections = (s.lyricsWithChords || '').includes('[CORO]') || (s.lyricsWithChords || '').includes('[ESTROFA');
-        const hasEmbedded = /([a-záéíóúñA-ZÁÉÍÓÚÑ]+)\[([A-G][b#]?[^\]]*)\]([a-záéíóúñA-ZÁÉÍÓÚÑ]+)/.test(s.lyricsWithChords || '');
-        if (!hasSections || hasEmbedded) {
-          return { ...def, ...s, lyricsWithChords: def.lyricsWithChords, key: s.key || def.key, tempo: s.tempo || def.tempo, timeSignature: def.timeSignature, season: def.season };
-        }
+        const hasLyrics = Boolean(s.lyricsWithChords && String(s.lyricsWithChords).trim());
+        return {
+          ...def,
+          ...s,
+          lyricsWithChords: hasLyrics ? s.lyricsWithChords : def.lyricsWithChords,
+          key: s.key || def.key,
+          tempo: s.tempo !== undefined ? s.tempo : def.tempo
+        };
       }
       return s;
     });
@@ -426,24 +477,92 @@ function shallowMerge(defaults, target) {
     // Las plantillas son un catálogo independiente y NO son misas registradas: filtrarlas si quedaron de versiones previas
     merged.liturgicalScripts = merged.liturgicalScripts.filter(s => s && s.id && !s.id.startsWith('template-'));
   }
+  if (unrecoveredEncrypted && merged.settings?.cloud) {
+    Object.defineProperty(merged.settings.cloud, '__unrecoveredEncryptedApiKey', {
+      value: unrecoveredEncrypted,
+      enumerable: false,
+      configurable: true
+    });
+  }
   return merged;
 }
 
 /**
- * Carga los datos de pastoral-data.json. Si no existe, lo crea con los valores por defecto.
+ * Respalda un archivo pastoral-data.json corrupto e intenta recuperar el backup válido más reciente.
+ */
+function backupCorruptDataFile() {
+  if (!fs.existsSync(dataFilePath)) return null;
+  let ts = Date.now();
+  let corruptPath = path.join(userDataPath, `pastoral-data.corrupt-${ts}.json`);
+  while (fs.existsSync(corruptPath)) {
+    ts += 1;
+    corruptPath = path.join(userDataPath, `pastoral-data.corrupt-${ts}.json`);
+  }
+  try {
+    fs.copyFileSync(dataFilePath, corruptPath);
+    return corruptPath;
+  } catch (copyErr) {
+    console.error('No se pudo respaldar archivo corrupto:', copyErr);
+    return null;
+  }
+}
+
+function recoverFromLatestValidBackup() {
+  if (!fs.existsSync(backupsDir)) return null;
+  const candidates = fs.readdirSync(backupsDir)
+    .filter(f => f.startsWith('pastoral-') && f.endsWith('.json'))
+    .map(f => {
+      const full = path.join(backupsDir, f);
+      return { name: f, path: full, time: fs.statSync(full).mtime.getTime() };
+    })
+    .sort((a, b) => (b.time - a.time) || b.name.localeCompare(a.name));
+
+  for (const candidate of candidates) {
+    try {
+      const raw = fs.readFileSync(candidate.path, 'utf-8');
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        continue;
+      }
+      const recovered = shallowMerge(DEFAULT_DATA, parsed);
+      unrecoveredEncryptedApiKey = recovered?.settings?.cloud?.__unrecoveredEncryptedApiKey || null;
+      saveDataAtomic(recovered);
+      console.warn('[main] Recuperado pastoral-data.json desde respaldo válido:', candidate.name);
+      return recovered;
+    } catch (_) {
+      // Continuar con el siguiente respaldo más reciente
+    }
+  }
+  return null;
+}
+
+/**
+ * Carga los datos de pastoral-data.json. Si está corrupto, respalda el archivo dañado
+ * e intenta recuperar el backup válido más reciente antes de usar DEFAULT_DATA.
  */
 function loadData() {
   ensureDirectories();
-  try {
-    if (fs.existsSync(dataFilePath)) {
+  if (fs.existsSync(dataFilePath)) {
+    try {
       const raw = fs.readFileSync(dataFilePath, 'utf-8');
       const parsed = JSON.parse(raw);
-      return shallowMerge(DEFAULT_DATA, parsed);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error('Estructura JSON raíz inválida en pastoral-data.json');
+      }
+      const merged = shallowMerge(DEFAULT_DATA, parsed);
+      unrecoveredEncryptedApiKey = merged?.settings?.cloud?.__unrecoveredEncryptedApiKey || null;
+      return merged;
+    } catch (err) {
+      console.error('Error al cargar pastoral-data.json:', err);
+      backupCorruptDataFile();
+      const recovered = recoverFromLatestValidBackup();
+      if (recovered) {
+        return recovered;
+      }
     }
-  } catch (err) {
-    console.error('Error al cargar pastoral-data.json:', err);
   }
   const initialData = cloneDeep(DEFAULT_DATA);
+  unrecoveredEncryptedApiKey = null;
   saveDataAtomic(initialData);
   return initialData;
 }
@@ -457,7 +576,21 @@ function saveDataAtomic(data) {
   const payload = cloneDeep(data || DEFAULT_DATA);
   payload.deletedIds = pruneDeletedIds(payload.deletedIds);
   if (payload.settings && payload.settings.cloud && typeof payload.settings.cloud.apiKey === 'string') {
-    payload.settings.cloud.apiKey = encryptSecret(payload.settings.cloud.apiKey);
+    const rawKey = payload.settings.cloud.apiKey;
+    if (rawKey === '') {
+      if (unrecoveredEncryptedApiKey) {
+        payload.settings.cloud.apiKey = unrecoveredEncryptedApiKey;
+      }
+    } else {
+      const encrypted = encryptSecret(rawKey);
+      if (encrypted) {
+        payload.settings.cloud.apiKey = encrypted;
+        unrecoveredEncryptedApiKey = null;
+      } else {
+        // Nunca escribir la clave en texto plano si safeStorage falla
+        payload.settings.cloud.apiKey = unrecoveredEncryptedApiKey || '';
+      }
+    }
   }
   const tmpPath = `${dataFilePath}.tmp`;
   const jsonContent = JSON.stringify(payload, null, 2);
@@ -472,6 +605,113 @@ function saveDataAtomic(data) {
     }
     throw err;
   }
+}
+
+/**
+ * Fusión no destructiva por ID para importación de respaldos (conserva registros existentes).
+ */
+function mergeBackupData(existingLocal, importedRaw) {
+  if (!importedRaw || typeof importedRaw !== 'object' || Array.isArray(importedRaw)) {
+    throw new Error('El archivo de respaldo no contiene un objeto JSON válido.');
+  }
+  const baseLocal = existingLocal && typeof existingLocal === 'object' ? cloneDeep(existingLocal) : cloneDeep(DEFAULT_DATA);
+  const incoming = cloneDeep(importedRaw);
+
+  const mergeCollectionById = (existingArr, importedArr) => {
+    const result = [];
+    const seenIds = new Set();
+    for (const item of (Array.isArray(existingArr) ? existingArr : [])) {
+      if (!item || typeof item !== 'object') continue;
+      if (item.id !== undefined && item.id !== null) {
+        const idKey = String(item.id);
+        if (seenIds.has(idKey)) continue;
+        seenIds.add(idKey);
+      }
+      result.push(cloneDeep(item));
+    }
+    for (const item of (Array.isArray(importedArr) ? importedArr : [])) {
+      if (!item || typeof item !== 'object') continue;
+      if (item.id !== undefined && item.id !== null) {
+        const idKey = String(item.id);
+        if (seenIds.has(idKey)) continue;
+        seenIds.add(idKey);
+      }
+      result.push(cloneDeep(item));
+    }
+    return result;
+  };
+
+  const mergeChat = (existingChat, importedChat) => {
+    const result = [];
+    const seen = new Set();
+    const pushItem = (msg) => {
+      if (!msg || typeof msg !== 'object') return;
+      const key = msg.id !== undefined && msg.id !== null ? `id:${msg.id}` : `raw:${JSON.stringify(msg)}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      result.push(cloneDeep(msg));
+    };
+    (Array.isArray(existingChat) ? existingChat : []).forEach(pushItem);
+    (Array.isArray(importedChat) ? importedChat : []).forEach(pushItem);
+    return result;
+  };
+
+  const merged = {
+    ...baseLocal,
+    notes: mergeCollectionById(baseLocal.notes, incoming.notes),
+    events: mergeCollectionById(baseLocal.events, incoming.events),
+    tasks: mergeCollectionById(baseLocal.tasks, incoming.tasks),
+    groups: mergeCollectionById(baseLocal.groups, incoming.groups),
+    persons: mergeCollectionById(baseLocal.persons || baseLocal.people, incoming.persons || incoming.people),
+    songs: Array.isArray(incoming.songs) && incoming.songs.length > 0
+      ? mergeCollectionById(baseLocal.songs, incoming.songs)
+      : (Array.isArray(baseLocal.songs) ? baseLocal.songs : cloneDeep(songData.DEFAULT_SONGS)),
+    liturgicalScripts: mergeCollectionById(baseLocal.liturgicalScripts, incoming.liturgicalScripts)
+      .filter(s => s && s.id && !String(s.id).startsWith('template-')),
+    chat: mergeChat(baseLocal.chat, incoming.chat),
+    saintOfTheDay: baseLocal.saintOfTheDay || incoming.saintOfTheDay || null,
+    dailyReadings: baseLocal.dailyReadings || incoming.dailyReadings || null
+  };
+
+  const mergedDeleted = pruneDeletedIds({
+    ...(incoming.deletedIds && typeof incoming.deletedIds === 'object' ? incoming.deletedIds : {}),
+    ...(baseLocal.deletedIds && typeof baseLocal.deletedIds === 'object' ? baseLocal.deletedIds : {})
+  });
+  ['notes', 'events', 'tasks', 'groups', 'persons', 'songs', 'liturgicalScripts'].forEach(col => {
+    (merged[col] || []).forEach(item => {
+      if (item && item.id) delete mergedDeleted[String(item.id)];
+    });
+  });
+  merged.deletedIds = mergedDeleted;
+
+  const localSettings = (baseLocal.settings && typeof baseLocal.settings === 'object') ? baseLocal.settings : {};
+  const incomingSettings = (incoming.settings && typeof incoming.settings === 'object') ? incoming.settings : {};
+  const decryptedIncomingKey = decryptSecret(incomingSettings?.cloud?.apiKey || '');
+  const preservedApiKey = (localSettings.cloud && localSettings.cloud.apiKey) ? localSettings.cloud.apiKey : decryptedIncomingKey;
+
+  merged.settings = {
+    ...incomingSettings,
+    ...localSettings,
+    workspace: {
+      ...(incomingSettings.workspace || {}),
+      ...(localSettings.workspace || {})
+    },
+    cloud: {
+      ...(incomingSettings.cloud || {}),
+      ...(localSettings.cloud || {}),
+      apiKey: preservedApiKey
+    }
+  };
+
+  const normalized = shallowMerge(DEFAULT_DATA, merged);
+  if (unrecoveredEncryptedApiKey && normalized.settings?.cloud && !normalized.settings.cloud.apiKey) {
+    Object.defineProperty(normalized.settings.cloud, '__unrecoveredEncryptedApiKey', {
+      value: unrecoveredEncryptedApiKey,
+      enumerable: false,
+      configurable: true
+    });
+  }
+  return normalized;
 }
 
 /**
@@ -516,6 +756,62 @@ function cleanOldBackups() {
   }
 }
 
+function isSafeHttpUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string') return false;
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch (_) {
+    return false;
+  }
+}
+
+function isAllowedAuthPopupUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string') return false;
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:') return false;
+    const host = (parsed.hostname || '').toLowerCase();
+    return host === 'accounts.google.com' ||
+      host === 'firebaseapp.com' ||
+      host.endsWith('.firebaseapp.com');
+  } catch (_) {
+    return false;
+  }
+}
+
+function isAllowedLocalNavigation(rawUrl, localPort) {
+  if (!rawUrl || typeof rawUrl !== 'string' || !localPort) return false;
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.protocol === 'http:' &&
+      (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1') &&
+      parsed.port === String(localPort);
+  } catch (_) {
+    return false;
+  }
+}
+
+function evaluateWindowOpen(url, openExternalFn) {
+  if (isAllowedAuthPopupUrl(url)) {
+    return {
+      action: 'allow',
+      overrideBrowserWindowOptions: {
+        userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
+        webPreferences: {
+          nodeIntegration: false,
+          contextIsolation: true,
+          sandbox: true
+        }
+      }
+    };
+  }
+  if (isSafeHttpUrl(url) && typeof openExternalFn === 'function') {
+    Promise.resolve(openExternalFn(url)).catch(() => {});
+  }
+  return { action: 'deny' };
+}
+
 /**
  * Crea la ventana principal de la aplicación.
  */
@@ -535,29 +831,24 @@ async function createWindow() {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false
+      sandbox: true
     }
   });
 
   mainWindow.loadURL(`http://localhost:${port}/index.html`);
 
-  // Permitir ventana emergente de autenticación de Google y Firebase con User-Agent estándar
+  // Permitir ventana emergente de autenticación de Google y Firebase; validar http/https para enlaces externos
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.includes('accounts.google.com') || url.includes('firebaseapp.com')) {
-      return {
-        action: 'allow',
-        overrideBrowserWindowOptions: {
-          userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
-          webPreferences: {
-            nodeIntegration: false,
-            contextIsolation: true,
-            sandbox: false
-          }
-        }
-      };
+    return evaluateWindowOpen(url, (safeUrl) => shell.openExternal(safeUrl));
+  });
+
+  // Bloquear navegación de la ventana principal fuera del origen local
+  mainWindow.webContents.on('will-navigate', (event, url) => {
+    if (!isAllowedLocalNavigation(url, port)) {
+      if (event && typeof event.preventDefault === 'function') {
+        event.preventDefault();
+      }
     }
-    shell.openExternal(url);
-    return { action: 'deny' };
   });
 
   // Menú contextual nativo para copiar/cortar/pegar en selecciones y campos editables
@@ -625,13 +916,18 @@ app.on('will-quit', () => {
 // ========================================================
 
 ipcMain.handle('pastoral:get-data', async () => {
-  return loadData();
+  return withDataLock(() => loadData());
 });
 
-ipcMain.handle('pastoral:save-data', async (event, newData) => {
+ipcMain.handle('pastoral:save-data', async (_event, newData = {}) => {
+  if (!newData || typeof newData !== 'object' || Array.isArray(newData)) {
+    return { success: false, error: 'Datos inválidos para guardar.' };
+  }
   try {
-    saveDataAtomic(newData);
-    return { success: true };
+    return await withDataLock(() => {
+      saveDataAtomic(newData);
+      return { success: true };
+    });
   } catch (err) {
     return { success: false, error: err.message };
   }
@@ -646,8 +942,8 @@ ipcMain.handle('pastoral:open-data-folder', async () => {
   }
 });
 
-ipcMain.handle('pastoral:open-external', async (event, url) => {
-  if (url && (url.startsWith('https://') || url.startsWith('http://'))) {
+ipcMain.handle('pastoral:open-external', async (_event, url = '') => {
+  if (isSafeHttpUrl(url)) {
     await shell.openExternal(url);
     return true;
   }
@@ -681,73 +977,79 @@ ipcMain.handle('pastoral:backup-list', async () => {
 });
 
 ipcMain.handle('pastoral:backup-create', async () => {
-  ensureDirectories();
-  try {
-    const now = new Date();
-    const datePart = formatLocalDateYMD(now);
-    const timePart = `${now.getHours().toString().padStart(2, '0')}-${now.getMinutes().toString().padStart(2, '0')}-${now.getSeconds().toString().padStart(2, '0')}`;
-    const filename = `pastoral-${datePart}_${timePart}.json`;
-    const targetPath = path.join(backupsDir, filename);
+  return withDataLock(() => {
+    ensureDirectories();
+    try {
+      const now = new Date();
+      const datePart = formatLocalDateYMD(now);
+      const timePart = `${now.getHours().toString().padStart(2, '0')}-${now.getMinutes().toString().padStart(2, '0')}-${now.getSeconds().toString().padStart(2, '0')}`;
+      const filename = `pastoral-${datePart}_${timePart}.json`;
+      const targetPath = path.join(backupsDir, filename);
 
-    if (fs.existsSync(dataFilePath)) {
-      fs.copyFileSync(dataFilePath, targetPath);
+      if (fs.existsSync(dataFilePath)) {
+        fs.copyFileSync(dataFilePath, targetPath);
+        cleanOldBackups();
+        return { success: true, filename };
+      } else {
+        return { success: false, error: 'No existe archivo de datos para respaldar.' };
+      }
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  });
+});
+
+ipcMain.handle('pastoral:backup-restore', async (_event, filename = '') => {
+  return withDataLock(() => {
+    ensureDirectories();
+    const sourcePath = resolveSafeChildPath(backupsDir, filename);
+    if (!sourcePath) {
+      return { success: false, error: 'Nombre de archivo de respaldo inválido.' };
+    }
+    if (!fs.existsSync(sourcePath)) {
+      return { success: false, error: 'El archivo de copia de seguridad no existe.' };
+    }
+
+    try {
+      const preRestoreDate = new Date().toISOString().replace(/[:.]/g, '-');
+      const preRestorePath = path.join(backupsDir, `pastoral-pre-restore-${preRestoreDate}.json`);
+      const existingLocal = loadData();
+      if (fs.existsSync(dataFilePath)) {
+        fs.copyFileSync(dataFilePath, preRestorePath);
+      }
+
+      const content = fs.readFileSync(sourcePath, 'utf-8');
+      const parsed = JSON.parse(content);
+      const merged = shallowMerge(DEFAULT_DATA, parsed);
+      if (!merged.settings.cloud.apiKey && existingLocal?.settings?.cloud?.apiKey) {
+        merged.settings.cloud.apiKey = existingLocal.settings.cloud.apiKey;
+      }
+      saveDataAtomic(merged);
       cleanOldBackups();
-      return { success: true, filename };
-    } else {
-      return { success: false, error: 'No existe archivo de datos para respaldar.' };
-    }
-  } catch (err) {
-    return { success: false, error: err.message };
-  }
-});
-
-ipcMain.handle('pastoral:backup-restore', async (event, filename) => {
-  ensureDirectories();
-  const sourcePath = resolveSafeChildPath(backupsDir, filename);
-  if (!sourcePath) {
-    return { success: false, error: 'Nombre de archivo de respaldo inválido.' };
-  }
-  if (!fs.existsSync(sourcePath)) {
-    return { success: false, error: 'El archivo de copia de seguridad no existe.' };
-  }
-
-  try {
-    const preRestoreDate = new Date().toISOString().replace(/[:.]/g, '-');
-    const preRestorePath = path.join(backupsDir, `pastoral-pre-restore-${preRestoreDate}.json`);
-    const existingLocal = loadData();
-    if (fs.existsSync(dataFilePath)) {
-      fs.copyFileSync(dataFilePath, preRestorePath);
-    }
-
-    const content = fs.readFileSync(sourcePath, 'utf-8');
-    const parsed = JSON.parse(content);
-    const merged = shallowMerge(DEFAULT_DATA, parsed);
-    if (!merged.settings.cloud.apiKey && existingLocal?.settings?.cloud?.apiKey) {
-      merged.settings.cloud.apiKey = existingLocal.settings.cloud.apiKey;
-    }
-    saveDataAtomic(merged);
-    cleanOldBackups();
-    return { success: true };
-  } catch (err) {
-    return { success: false, error: err.message };
-  }
-});
-
-ipcMain.handle('pastoral:backup-delete', async (event, filename) => {
-  ensureDirectories();
-  const targetPath = resolveSafeChildPath(backupsDir, filename);
-  if (!targetPath) {
-    return { success: false, error: 'Nombre de archivo inválido.' };
-  }
-  try {
-    if (fs.existsSync(targetPath)) {
-      fs.unlinkSync(targetPath);
       return { success: true };
+    } catch (err) {
+      return { success: false, error: err.message };
     }
-    return { success: false, error: 'Archivo no encontrado' };
-  } catch (err) {
-    return { success: false, error: err.message };
-  }
+  });
+});
+
+ipcMain.handle('pastoral:backup-delete', async (_event, filename = '') => {
+  return withDataLock(() => {
+    ensureDirectories();
+    const targetPath = resolveSafeChildPath(backupsDir, filename);
+    if (!targetPath) {
+      return { success: false, error: 'Nombre de archivo inválido.' };
+    }
+    try {
+      if (fs.existsSync(targetPath)) {
+        fs.unlinkSync(targetPath);
+        return { success: true };
+      }
+      return { success: false, error: 'Archivo no encontrado' };
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  });
 });
 
 ipcMain.handle('pastoral:backup-export', async () => {
@@ -761,7 +1063,7 @@ ipcMain.handle('pastoral:backup-export', async () => {
   if (canceled || !filePath) return { success: false, canceled: true };
 
   try {
-    const currentData = loadData();
+    const currentData = await withDataLock(() => loadData());
     // Redactar apiKey privada antes de exportar JSON para evitar filtración accidental al compartir
     const safeExport = cloneDeep(currentData);
     if (safeExport.settings && safeExport.settings.cloud) {
@@ -785,15 +1087,14 @@ ipcMain.handle('pastoral:backup-import', async () => {
   if (canceled || !filePaths || filePaths.length === 0) return { success: false, canceled: true };
 
   try {
-    const existingLocal = loadData();
     const content = fs.readFileSync(filePaths[0], 'utf-8');
     const parsed = JSON.parse(content);
-    const merged = shallowMerge(DEFAULT_DATA, parsed);
-    if (!merged.settings.cloud.apiKey && existingLocal?.settings?.cloud?.apiKey) {
-      merged.settings.cloud.apiKey = existingLocal.settings.cloud.apiKey;
-    }
-    saveDataAtomic(merged);
-    return { success: true, data: merged };
+    return await withDataLock(() => {
+      const existingLocal = loadData();
+      const merged = mergeBackupData(existingLocal, parsed);
+      saveDataAtomic(merged);
+      return { success: true, data: merged };
+    });
   } catch (err) {
     return { success: false, error: 'Archivo de respaldo inválido o corrupto: ' + err.message };
   }
@@ -803,7 +1104,8 @@ ipcMain.handle('pastoral:backup-import', async () => {
 // IPC Handlers: Notificaciones Nativas
 // ========================================================
 
-ipcMain.handle('pastoral:notify', async (event, { title, body }) => {
+ipcMain.handle('pastoral:notify', async (_event, payload = {}) => {
+  const { title, body } = (payload && typeof payload === 'object') ? payload : {};
   if (Notification.isSupported()) {
     new Notification({
       title: title || 'Organizador Pastoral',
@@ -854,11 +1156,12 @@ ipcMain.handle('pastoral:print-to-pdf', async (event, defaultName = 'reporte-pas
 // IPC Handler: Santoral y Santo del Día (Estilo ePrex - 24 horas)
 // ========================================================
 
-ipcMain.handle('pastoral:get-saint-of-the-day', async (event, { force = false, targetDate } = {}) => {
+ipcMain.handle('pastoral:get-saint-of-the-day', async (_event, options = {}) => {
   try {
-    const data = loadData();
-    const cloudSettings = data.settings?.cloud;
-    const currentCache = data.saintOfTheDay;
+    const { force = false, targetDate } = (options && typeof options === 'object') ? options : {};
+    const snapshot = await withDataLock(() => loadData());
+    const cloudSettings = snapshot.settings?.cloud;
+    const currentCache = snapshot.saintOfTheDay;
 
     const res = await saintManager.getSaintOfTheDay({
       force,
@@ -868,10 +1171,13 @@ ipcMain.handle('pastoral:get-saint-of-the-day', async (event, { force = false, t
       targetDate: targetDate ? new Date(targetDate) : new Date()
     });
 
-    // Si no provino de la caché local, persistir la actualización en disco de inmediato
+    // Si no provino de la caché local, persistir la actualización en disco bajo el mutex
     if (!res.cached && res.saint) {
-      data.saintOfTheDay = res.saint;
-      saveDataAtomic(data);
+      await withDataLock(() => {
+        const latest = loadData();
+        latest.saintOfTheDay = res.saint;
+        saveDataAtomic(latest);
+      });
     }
 
     return { success: true, saint: res.saint, cached: res.cached };
@@ -885,10 +1191,11 @@ ipcMain.handle('pastoral:get-saint-of-the-day', async (event, { force = false, t
 // IPC Handler: Lecturas y Evangelio del Día (24 horas)
 // ========================================================
 
-ipcMain.handle('pastoral:get-daily-readings', async (event, { force = false, targetDate } = {}) => {
+ipcMain.handle('pastoral:get-daily-readings', async (_event, options = {}) => {
   try {
-    const data = loadData();
-    const currentCache = data.dailyReadings;
+    const { force = false, targetDate } = (options && typeof options === 'object') ? options : {};
+    const snapshot = await withDataLock(() => loadData());
+    const currentCache = snapshot.dailyReadings;
 
     const res = await readingManager.getDailyReadings({
       targetDate: targetDate ? new Date(targetDate) : new Date(),
@@ -897,8 +1204,11 @@ ipcMain.handle('pastoral:get-daily-readings', async (event, { force = false, tar
     });
 
     if (!res.cached && res.readings) {
-      data.dailyReadings = res.readings;
-      saveDataAtomic(data);
+      await withDataLock(() => {
+        const latest = loadData();
+        latest.dailyReadings = res.readings;
+        saveDataAtomic(latest);
+      });
     }
 
     return { success: true, readings: res.readings, cached: res.cached };
@@ -912,9 +1222,10 @@ ipcMain.handle('pastoral:get-daily-readings', async (event, { force = false, tar
 // IPC Handler: Generar Oración de la Mañana Escolar
 // ========================================================
 
-ipcMain.handle('pastoral:generate-morning-prayer', async (event, { audience = 'juvenil', gospel, targetDate } = {}) => {
+ipcMain.handle('pastoral:generate-morning-prayer', async (_event, options = {}) => {
   try {
-    const data = loadData();
+    const { audience = 'juvenil', gospel } = (options && typeof options === 'object') ? options : {};
+    const data = await withDataLock(() => loadData());
     const cloudSettings = data.settings?.cloud;
     const schoolName = data.settings?.schoolName || 'Colegio Católico';
     const pastorName = data.settings?.pastorName || 'Agente Pastoral';
@@ -939,9 +1250,12 @@ ipcMain.handle('pastoral:generate-morning-prayer', async (event, { audience = 'j
 // IPC Handler: Generar Convocatoria / Circular Escolar con IA
 // ========================================================
 
-ipcMain.handle('pastoral:generate-event-announcement', async (event, { eventData = {}, target = 'apoderados' } = {}) => {
+ipcMain.handle('pastoral:generate-event-announcement', async (_event, options = {}) => {
   try {
-    const data = loadData();
+    const safeOpts = (options && typeof options === 'object') ? options : {};
+    const eventData = (safeOpts.eventData && typeof safeOpts.eventData === 'object') ? safeOpts.eventData : {};
+    const target = safeOpts.target || 'apoderados';
+    const data = await withDataLock(() => loadData());
     const cloudSettings = data.settings?.cloud;
     const schoolName = data.settings?.schoolName || 'Colegio Católico';
     const pastorName = data.settings?.pastorName || 'Equipo Pastoral';
@@ -1072,8 +1386,9 @@ Equipo Pastoral - ${schoolName}`;
 // IPC Handler: Transponer acordes de cantos
 // ========================================================
 
-ipcMain.handle('pastoral:transpose-chords', async (event, { text, semitones = 0 }) => {
+ipcMain.handle('pastoral:transpose-chords', async (_event, options = {}) => {
   try {
+    const { text = '', semitones = 0 } = (options && typeof options === 'object') ? options : {};
     const transposed = songData.transposeText(text, semitones);
     const stripped = songData.stripChords(transposed);
     return { success: true, transposed, stripped };
@@ -1082,8 +1397,9 @@ ipcMain.handle('pastoral:transpose-chords', async (event, { text, semitones = 0 
   }
 });
 
-ipcMain.handle('pastoral:parse-song-lyrics', async (event, { text, semitones = 0, notation = 'latin' } = {}) => {
+ipcMain.handle('pastoral:parse-song-lyrics', async (_event, options = {}) => {
   try {
+    const { text = '', semitones = 0, notation = 'latin' } = (options && typeof options === 'object') ? options : {};
     const parsed = songData.parseChordLyrics(text, semitones, notation);
     const stripped = songData.stripChords(songData.transposeText(text, semitones));
     return { success: true, ...parsed, stripped };
@@ -1094,12 +1410,14 @@ ipcMain.handle('pastoral:parse-song-lyrics', async (event, { text, semitones = 0
 
 ipcMain.handle('pastoral:reset-default-songs', async () => {
   try {
-    const data = loadData();
-    const defaultIds = new Set(songData.DEFAULT_SONGS.map(s => s.id));
-    const customSongs = (data.songs || []).filter(s => s && !defaultIds.has(s.id));
-    data.songs = [...cloneDeep(songData.DEFAULT_SONGS), ...customSongs];
-    saveDataAtomic(data);
-    return { success: true, songs: data.songs };
+    return await withDataLock(() => {
+      const data = loadData();
+      const defaultIds = new Set(songData.DEFAULT_SONGS.map(s => s.id));
+      const customSongs = (data.songs || []).filter(s => s && !defaultIds.has(s.id));
+      data.songs = [...cloneDeep(songData.DEFAULT_SONGS), ...customSongs];
+      saveDataAtomic(data);
+      return { success: true, songs: data.songs };
+    });
   } catch (err) {
     return { success: false, error: err.message };
   }
@@ -1121,8 +1439,9 @@ ipcMain.handle('pastoral:get-liturgical-templates', async () => {
 // IPC Handlers: IA (Google Gemini Oficial y OpenRouter)
 // ========================================================
 
-ipcMain.handle('pastoral:ai-test-connection', async (event, { provider, apiKey, model }) => {
+ipcMain.handle('pastoral:ai-test-connection', async (_event, params = {}) => {
   try {
+    const { provider, apiKey, model } = (params && typeof params === 'object') ? params : {};
     const res = await cloudManager.testConnection({ provider, apiKey, model });
     return res;
   } catch (err) {
@@ -1130,8 +1449,9 @@ ipcMain.handle('pastoral:ai-test-connection', async (event, { provider, apiKey, 
   }
 });
 
-ipcMain.handle('pastoral:ai-get-models', async (event, { provider, apiKey }) => {
+ipcMain.handle('pastoral:ai-get-models', async (_event, params = {}) => {
   try {
+    const { provider, apiKey } = (params && typeof params === 'object') ? params : {};
     const models = await cloudManager.getAvailableModels({ provider, apiKey });
     return { success: true, models };
   } catch (err) {
@@ -1139,8 +1459,9 @@ ipcMain.handle('pastoral:ai-get-models', async (event, { provider, apiKey }) => 
   }
 });
 
-ipcMain.handle('pastoral:ai-analyze-image', async (event, { provider, apiKey, model, imageDataUrl, instructions }) => {
+ipcMain.handle('pastoral:ai-analyze-image', async (_event, params = {}) => {
   try {
+    const { provider, apiKey, model, imageDataUrl, instructions } = (params && typeof params === 'object') ? params : {};
     const noteData = await cloudManager.analyzeImageForNote({
       provider,
       apiKey,
@@ -1154,7 +1475,8 @@ ipcMain.handle('pastoral:ai-analyze-image', async (event, { provider, apiKey, mo
   }
 });
 
-ipcMain.handle('pastoral:ai-chat-start', async (event, { provider, apiKey, model, messages, appContext }) => {
+ipcMain.handle('pastoral:ai-chat-start', async (_event, params = {}) => {
+  const { provider, apiKey, model, messages, appContext } = (params && typeof params === 'object') ? params : {};
   if (currentChatAbortController) {
     currentChatAbortController.abort();
   }
@@ -1202,8 +1524,39 @@ ipcMain.handle('pastoral:ai-chat-start', async (event, { provider, apiKey, model
         if (toolName === 'reschedule_event') toolName = 'edit_event';
         if (toolName === 'cancel_event') toolName = 'delete_event';
 
-        const currentData = loadData();
-        const id = 'id_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5);
+        // --- LECTURAS Y SANTORAL DEL DÍA (consulta de red fuera del mutex) ---
+        if (toolName === 'get_daily_gospel_and_saint') {
+          let result = '';
+          try {
+            const readingsRes = await readingManager.getDailyReadings({ force: false });
+            if (readingsRes && readingsRes.readings) {
+              const r = readingsRes.readings;
+              result += `📖 LECTURAS LITÚRGICAS DE HOY:\n`;
+              if (r.liturgicTitle) result += `Celebración: ${r.liturgicTitle}\n`;
+              if (r.firstReading) result += `1ra Lectura (${r.firstReading.title}): ${r.firstReading.text ? r.firstReading.text.substring(0, 300) : ''}...\n\n`;
+              if (r.psalm) result += `Salmo (${r.psalm.title}): ${r.psalm.text ? r.psalm.text.substring(0, 200) : ''}...\n\n`;
+              if (r.gospel) result += `Evangelio (${r.gospel.title}): ${r.gospel.text}\n\n`;
+            }
+          } catch (rErr) {
+            result += `No se pudieron cargar las lecturas de hoy: ${rErr.message}\n`;
+          }
+
+          try {
+            const saintRes = await saintManager.getSaintOfTheDay({ force: false });
+            if (saintRes && saintRes.saint) {
+              const s = saintRes.saint;
+              result += `✝️ SANTO DEL DÍA:\n${s.name} (${s.feastDate})\n${s.shortBio || s.life || ''}\n`;
+            }
+          } catch (sErr) {
+            result += `No se pudo cargar el Santo del día: ${sErr.message}\n`;
+          }
+
+          return result || 'Lecturas y santoral no disponibles en este momento.';
+        }
+
+        return withDataLock(() => {
+          const currentData = loadData();
+          const id = 'id_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5);
 
         // Helper para buscar elementos por ID o por coincidencia de texto segura
         const findEntity = (list, targetId, searchKey, query) => {
@@ -1772,36 +2125,7 @@ ipcMain.handle('pastoral:ai-chat-start', async (event, { provider, apiKey, model
           return `Guión litúrgico "${removedTitle}" eliminado del registro.`;
         }
 
-        // --- LECTURAS Y SANTORAL DEL DÍA ---
-        if (toolName === 'get_daily_gospel_and_saint') {
-          let result = '';
-          try {
-            const readingsRes = await readingManager.getDailyReadings({ force: false });
-            if (readingsRes && readingsRes.readings) {
-              const r = readingsRes.readings;
-              result += `📖 LECTURAS LITÚRGICAS DE HOY:\n`;
-              if (r.liturgicTitle) result += `Celebración: ${r.liturgicTitle}\n`;
-              if (r.firstReading) result += `1ra Lectura (${r.firstReading.title}): ${r.firstReading.text ? r.firstReading.text.substring(0, 300) : ''}...\n\n`;
-              if (r.psalm) result += `Salmo (${r.psalm.title}): ${r.psalm.text ? r.psalm.text.substring(0, 200) : ''}...\n\n`;
-              if (r.gospel) result += `Evangelio (${r.gospel.title}): ${r.gospel.text}\n\n`;
-            }
-          } catch (rErr) {
-            result += `No se pudieron cargar las lecturas de hoy: ${rErr.message}\n`;
-          }
-
-          try {
-            const saintRes = await saintManager.getSaintOfTheDay({ force: false });
-            if (saintRes && saintRes.saint) {
-              const s = saintRes.saint;
-              result += `✝️ SANTO DEL DÍA:\n${s.name} (${s.feastDate})\n${s.shortBio || s.life || ''}\n`;
-            }
-          } catch (sErr) {
-            result += `No se pudo cargar el Santo del día: ${sErr.message}\n`;
-          }
-
-          return result || 'Lecturas y santoral no disponibles en este momento.';
-        }
-
+        // --- BÚSQUEDA Y VISTA PREVIA ---
         if (toolName === 'search_records') {
           const mod = toolArgs.module || 'all';
           const q = String(toolArgs.query || '').trim().toLowerCase();
@@ -1887,6 +2211,7 @@ ipcMain.handle('pastoral:ai-chat-start', async (event, { provider, apiKey, model
 
         console.warn(`[AI Tools] Herramienta desconocida solicitada: "${rawToolName}" -> "${toolName}"`);
         return `Error: La herramienta "${rawToolName}" no está implementada en el sistema.`;
+        });
       }
     });
 
@@ -1917,6 +2242,21 @@ if (typeof module !== 'undefined' && module.exports) {
     createRotatingFileLogger,
     mainLogger,
     logsDir,
-    redactLogText
+    redactLogText,
+    withDataLock,
+    loadData,
+    saveDataAtomic,
+    shallowMerge,
+    mergeBackupData,
+    encryptSecret,
+    decryptSecret,
+    PREFERRED_LOCAL_PORTS,
+    listenOnPreferredPorts,
+    startLocalServer,
+    isSafeHttpUrl,
+    isAllowedAuthPopupUrl,
+    isAllowedLocalNavigation,
+    evaluateWindowOpen,
+    createWindow
   };
 }
