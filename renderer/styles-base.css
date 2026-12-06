@@ -20,6 +20,11 @@
   --liturgical-white: #eab308;
   --liturgical-red: #dc2626;
   --liturgical-rose: #db2777;
+
+  /* Variables base compartidas (ERR-UI-04) */
+  --bg-secondary: #f1f5f9;
+  --bg-hover: #e2e8f0;
+  --primary-dark: #b45309;
 }
 
 /* Tema Claro */
@@ -33,7 +38,9 @@ body.theme-light {
 
   --bg-surface: #ffffff;
   --bg-surface-alt: #f1f5f9;
+  --bg-secondary: #f1f5f9;
   --bg-surface-elevated: #ffffff;
+  --bg-hover: #e2e8f0;
   --border-color: #e2e8f0;
   --border-light: #f1f5f9;
 
@@ -43,6 +50,7 @@ body.theme-light {
 
   --primary: #d97706; /* Ámbar / Oro dominicano */
   --primary-hover: #b45309;
+  --primary-dark: #b45309;
   --primary-light: #fef3c7;
   --primary-text: #ffffff;
 
@@ -69,7 +77,9 @@ body.theme-dark {
 
   --bg-surface: #0f172a;
   --bg-surface-alt: #1e293b;
+  --bg-secondary: #1e293b;
   --bg-surface-elevated: #1e293b;
+  --bg-hover: #334155;
   --border-color: #334155;
   --border-light: #1e293b;
 
@@ -79,6 +89,7 @@ body.theme-dark {
 
   --primary: #f59e0b;
   --primary-hover: #d97706;
+  --primary-dark: #d97706;
   --primary-light: rgba(245, 158, 11, 0.15);
   --primary-text: #0f172a;
 
@@ -342,6 +353,17 @@ body {
 .btn-google-login:hover {
   background: #f8f9fa;
   box-shadow: 0 1px 3px rgba(60,64,67,0.3);
+}
+
+body.theme-dark .btn-google-login {
+  background: #262626;
+  color: #f3f4f6;
+  border-color: #404040;
+}
+
+body.theme-dark .btn-google-login:hover {
+  background: #333333;
+  border-color: #525252;
 }
 
 .google-user-profile-row {
@@ -669,7 +691,7 @@ body {
   border-radius: var(--radius-full);
 }
 
-[data-theme="dark"] .saint-tag {
+body.theme-dark .saint-tag {
   background: rgba(245, 158, 11, 0.22);
   color: #fbbf24;
 }
@@ -754,7 +776,7 @@ body {
   box-shadow: 0 2px 6px rgba(245, 158, 11, 0.2);
 }
 
-[data-theme="dark"] .saint-avatar-icon {
+body.theme-dark .saint-avatar-icon {
   background: linear-gradient(135deg, #78350f, #92400e);
   color: #fef3c7;
 }
@@ -777,7 +799,7 @@ body {
   color: #b45309;
 }
 
-[data-theme="dark"] .saint-title-rank {
+body.theme-dark .saint-title-rank {
   color: #fbbf24;
 }
 
@@ -1734,18 +1756,20 @@ body.theme-dark .cal-categories-legend .legend-chip:hover {
 
 .cat-misa { background: #fef2f2; color: #dc2626; border: 1px solid #fecaca; }
 .cat-retiro { background: #faf5ff; color: #7e22ce; border: 1px solid #f3e8ff; }
-.cat-reunion { background: #eff6ff; color: #2563eb; border: 1px solid #dbeafe; }
-.cat-campana { background: #f0fdf4; color: #16a34a; border: 1px solid #dcfce7; }
-.cat-formacion { background: #fefce8; color: #ca8a04; border: 1px solid #fef08a; }
+.cat-reunion, .cat-reunión { background: #eff6ff; color: #2563eb; border: 1px solid #dbeafe; }
+.cat-campana, .cat-campaña { background: #f0fdf4; color: #16a34a; border: 1px solid #dcfce7; }
+.cat-formacion, .cat-formación { background: #fefce8; color: #ca8a04; border: 1px solid #fef08a; }
 .cat-convivencia { background: #fff7ed; color: #ea580c; border: 1px solid #ffedd5; }
+.cat-adoracion, .cat-adoración { background: #eef2ff; color: #4338ca; border: 1px solid #c7d2fe; }
 .cat-otro { background: #f1f5f9; color: #475569; border: 1px solid #e2e8f0; }
 
 body.theme-dark .cat-misa { background: rgba(220, 38, 38, 0.2); color: #f87171; border-color: rgba(220, 38, 38, 0.4); }
 body.theme-dark .cat-retiro { background: rgba(126, 34, 206, 0.2); color: #c084fc; border-color: rgba(126, 34, 206, 0.4); }
-body.theme-dark .cat-reunion { background: rgba(37, 99, 235, 0.2); color: #60a5fa; border-color: rgba(37, 99, 235, 0.4); }
-body.theme-dark .cat-campana { background: rgba(22, 163, 74, 0.2); color: #4ade80; border-color: rgba(22, 163, 74, 0.4); }
-body.theme-dark .cat-formacion { background: rgba(202, 138, 4, 0.2); color: #facc15; border-color: rgba(202, 138, 4, 0.4); }
+body.theme-dark .cat-reunion, body.theme-dark .cat-reunión { background: rgba(37, 99, 235, 0.2); color: #60a5fa; border-color: rgba(37, 99, 235, 0.4); }
+body.theme-dark .cat-campana, body.theme-dark .cat-campaña { background: rgba(22, 163, 74, 0.2); color: #4ade80; border-color: rgba(22, 163, 74, 0.4); }
+body.theme-dark .cat-formacion, body.theme-dark .cat-formación { background: rgba(202, 138, 4, 0.2); color: #facc15; border-color: rgba(202, 138, 4, 0.4); }
 body.theme-dark .cat-convivencia { background: rgba(234, 88, 12, 0.2); color: #fb923c; border-color: rgba(234, 88, 12, 0.4); }
+body.theme-dark .cat-adoracion, body.theme-dark .cat-adoración { background: rgba(99, 102, 241, 0.22); color: #a5b4fc; border-color: rgba(99, 102, 241, 0.42); }
 body.theme-dark .cat-otro { background: rgba(71, 85, 105, 0.2); color: #94a3b8; border-color: rgba(71, 85, 105, 0.4); }
 
 .calendar-container {
@@ -2948,11 +2972,22 @@ body.theme-light .form-group select {
   margin-bottom: 16px;
 }
 
-.form-row-2 {
+.form-row-2,
+.form-grid-2 {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px;
 }
+
+.form-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.mt-2 { margin-top: 8px; }
+.mt-3 { margin-top: 14px; }
+.mb-3 { margin-bottom: 14px; }
 
 .checkbox-row {
   margin-bottom: 12px;
@@ -3083,6 +3118,10 @@ body.theme-light .form-group select {
   z-index: 1000 !important;
 }
 
+#omnisearch-modal {
+  z-index: 2100 !important;
+}
+
 .modal-window {
   background: var(--bg-surface);
   border: 1px solid var(--border-color);
@@ -3098,6 +3137,10 @@ body.theme-light .form-group select {
 
 .modal-lg {
   max-width: 780px;
+}
+
+.modal-xl {
+  max-width: 1020px;
 }
 
 .modal-header {
@@ -3343,7 +3386,7 @@ body.theme-light .form-group select {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  z-index: 1000;
+  z-index: 2500;
   pointer-events: none;
 }
 
@@ -3370,6 +3413,8 @@ body.theme-light .form-group select {
 
 .toast-success { border-left: 4px solid var(--success); }
 .toast-error { border-left: 4px solid var(--danger); }
+.toast-danger { border-left: 4px solid var(--danger); }
+.toast-warning { border-left: 4px solid var(--warning); }
 .toast-info { border-left: 4px solid var(--primary); }
 
 /* Modelos List Scroll */
@@ -3794,7 +3839,6 @@ body.theme-light .form-group select {
 }
 
 .song-card-item.active {
-  border-left-color: #f59e0b;
   border-color: #f59e0b;
   background: rgba(245, 158, 11, 0.08);
   box-shadow: 0 2px 8px rgba(245, 158, 11, 0.2);
@@ -3841,6 +3885,7 @@ body.theme-light .form-group select {
 .moment-badge.badge-salida { background: #ecfdf5; color: #047857; }
 .moment-badge.badge-mariano { background: #e0e7ff; color: #4338ca; }
 .moment-badge.badge-alabanza { background: #fae8ff; color: #a21caf; }
+.moment-badge.badge-adoracion { background: #fef9c3; color: #854d0e; }
 
 .theme-dark .moment-badge.badge-entrada { background: rgba(34, 197, 94, 0.2); color: #86efac; }
 .theme-dark .moment-badge.badge-piedad { background: rgba(168, 85, 247, 0.2); color: #d8b4fe; }
@@ -3853,6 +3898,7 @@ body.theme-light .form-group select {
 .theme-dark .moment-badge.badge-salida { background: rgba(16, 185, 129, 0.2); color: #6ee7b7; }
 .theme-dark .moment-badge.badge-mariano { background: rgba(99, 102, 241, 0.2); color: #a5b4fc; }
 .theme-dark .moment-badge.badge-alabanza { background: rgba(217, 70, 239, 0.2); color: #f0abfc; }
+.theme-dark .moment-badge.badge-adoracion { background: rgba(234, 179, 8, 0.22); color: #fde047; }
 
 .key-pill {
   font-size: 0.72rem;
@@ -4361,10 +4407,11 @@ body.theme-light .form-group select {
 
 .agenda-event-card.cat-misa { border-left-color: #dc2626; }
 .agenda-event-card.cat-retiro { border-left-color: #7e22ce; }
-.agenda-event-card.cat-reunion { border-left-color: #2563eb; }
-.agenda-event-card.cat-campana { border-left-color: #16a34a; }
-.agenda-event-card.cat-formacion { border-left-color: #ca8a04; }
+.agenda-event-card.cat-reunion, .agenda-event-card.cat-reunión { border-left-color: #2563eb; }
+.agenda-event-card.cat-campana, .agenda-event-card.cat-campaña { border-left-color: #16a34a; }
+.agenda-event-card.cat-formacion, .agenda-event-card.cat-formación { border-left-color: #ca8a04; }
 .agenda-event-card.cat-convivencia { border-left-color: #ea580c; }
+.agenda-event-card.cat-adoracion, .agenda-event-card.cat-adoración { border-left-color: #4338ca; }
 .agenda-event-card.cat-otro { border-left-color: #64748b; }
 
 .agenda-event-header {
@@ -5073,6 +5120,7 @@ body.theme-dark .pill-vibrant {
   .mobile-top-bar,
   .ios-mobile-bottom-nav,
   .cal-detail-drawer,
+  .cal-day-detail-drawer,
   .cal-drawer-backdrop,
   .projector-overlay,
   .view-header-actions,
@@ -5445,7 +5493,21 @@ body.theme-dark .pill-vibrant {
     display: flex;
     justify-content: space-between;
     align-items: flex-end;
+    flex-wrap: wrap;
     gap: 12pt;
+    max-width: 100%;
+  }
+
+  .print-song-header > div {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .print-song-sheet-body {
+    width: 100%;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    word-break: break-word;
   }
 
   .print-song-badge {
@@ -5456,12 +5518,13 @@ body.theme-dark .pill-vibrant {
     border-radius: 4pt;
     font-weight: 700;
     color: #b45309;
-    white-space: nowrap;
+    white-space: normal;
   }
 
   .print-song-section {
     margin-bottom: 12pt;
     padding-left: 4pt;
+    max-width: 100%;
   }
 
   .print-song-section.is-chorus {
@@ -5488,6 +5551,7 @@ body.theme-dark .pill-vibrant {
     display: flex;
     flex-wrap: wrap;
     align-items: flex-end;
+    max-width: 100%;
     margin-bottom: 2pt;
     line-height: 1;
     break-inside: avoid;
@@ -5498,7 +5562,8 @@ body.theme-dark .pill-vibrant {
     display: inline-flex;
     flex-direction: column;
     vertical-align: bottom;
-    min-width: max-content;
+    min-width: 0;
+    max-width: 100%;
   }
 
   .print-song-chord {
@@ -5508,14 +5573,18 @@ body.theme-dark .pill-vibrant {
     color: #b45309;
     line-height: 1.2;
     min-height: 1.2em;
-    white-space: pre;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    word-break: break-word;
   }
 
   .print-song-lyric {
     font-size: 10.5pt;
     line-height: 1.38;
     color: #111111;
-    white-space: pre;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    word-break: break-word;
   }
 
   .print-song-clean-line {
@@ -5523,6 +5592,9 @@ body.theme-dark .pill-vibrant {
     line-height: 1.5;
     color: #111111;
     margin-bottom: 2pt;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    word-break: break-word;
   }
 
   .print-song-clean-line.is-chorus {
@@ -5534,6 +5606,8 @@ body.theme-dark .pill-vibrant {
     font-size: 10pt;
     line-height: 1.5;
     white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    word-break: break-word;
     margin: 0;
   }
 
@@ -5541,6 +5615,7 @@ body.theme-dark .pill-vibrant {
     margin-bottom: 16pt;
     break-inside: avoid;
     page-break-inside: avoid;
+    max-width: 100%;
   }
 
   .print-repertoire-banner {
@@ -5552,10 +5627,15 @@ body.theme-dark .pill-vibrant {
     color: #0f172a;
     break-after: avoid;
     page-break-after: avoid;
+    overflow-wrap: anywhere;
+    word-break: break-word;
   }
 
   .print-repertoire-lyrics {
     padding-left: 10pt;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    word-break: break-word;
   }
 }
 
@@ -5741,16 +5821,12 @@ body.theme-dark .pill-vibrant {
   border-color: #9ca3af;
 }
 
-.dark-theme .btn-google-login,
-[data-theme="dark"] .btn-google-login,
 body.theme-dark .btn-google-login {
   background: #262626;
   color: #f3f4f6;
   border-color: #404040;
 }
 
-.dark-theme .btn-google-login:hover,
-[data-theme="dark"] .btn-google-login:hover,
 body.theme-dark .btn-google-login:hover {
   background: #333333;
   border-color: #525252;
@@ -5796,18 +5872,6 @@ body.theme-dark .btn-google-login:hover {
   border: 1px solid rgba(239, 68, 68, 0.3);
 }
 
-
-.cal-drawer-backdrop {
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background: rgba(0, 0, 0, 0.45);
-  backdrop-filter: blur(2px);
-  -webkit-backdrop-filter: blur(2px);
-  z-index: 1040;
-}
 
 /* ========================================================
    v2.6.0 MODULOS NUEVOS: UNDO, PROYECTOR/ATRIL, LIBRO CELEBRANTE,
@@ -6405,13 +6469,18 @@ body.theme-dark .btn-google-login:hover {
     max-width: 100%;
     margin: 0;
     padding: 0;
-    line-height: 1.75;
-    font-size: 13.5pt;
+    line-height: 1.7;
+    font-size: 13pt;
+    box-sizing: border-box;
+    overflow-wrap: anywhere;
+    word-break: break-word;
   }
   .celeb-cover-header {
     border-bottom: 3px solid #92400e;
     padding-bottom: 14px;
     margin-bottom: 20px;
+    break-after: avoid;
+    page-break-after: avoid;
   }
   .celeb-school {
     font-size: 10pt;
@@ -6423,13 +6492,24 @@ body.theme-dark .btn-google-login:hover {
   .celeb-title {
     margin: 6px 0 8px;
     font-size: 20pt;
+    line-height: 1.25;
+    color: #0f172a;
   }
   .celeb-meta-row {
     display: flex;
     flex-wrap: wrap;
-    gap: 14px;
+    gap: 10px 16px;
     font-size: 11pt;
     color: #334155;
+  }
+  .celeb-theme {
+    margin: 10px 0 0;
+    font-size: 11.5pt;
+    color: #78350f;
+    font-style: italic;
+  }
+  .celeb-section {
+    margin-bottom: 18px;
   }
   .celeb-section-title {
     margin: 20px 0 12px;
@@ -6437,12 +6517,16 @@ body.theme-dark .btn-google-login:hover {
     color: #92400e;
     border-bottom: 1px solid #cbd5e1;
     padding-bottom: 4px;
+    break-after: avoid;
+    page-break-after: avoid;
   }
   .celeb-page-break {
     page-break-before: always;
+    break-before: page;
   }
   .celeb-block {
     margin-bottom: 16px;
+    break-inside: avoid;
     page-break-inside: avoid;
   }
   .celeb-role-badge {
@@ -6451,26 +6535,54 @@ body.theme-dark .btn-google-login:hover {
     font-weight: bold;
     letter-spacing: 0.05em;
     color: #78350f;
-    background: #fef3c7;
+    background: #fef3c7 !important;
     display: inline-block;
     padding: 2px 8px;
     border-radius: 4px;
     margin-bottom: 6px;
   }
+  .celeb-text {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    color: #111111;
+  }
+  .celeb-petitions,
+  .celeb-offerings {
+    margin: 6px 0 4px;
+    padding-left: 20px;
+  }
+  .celeb-petitions li,
+  .celeb-offerings li {
+    margin-bottom: 8px;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  .celeb-song-name {
+    margin: 8px 0 12px;
+    color: #78350f;
+    font-size: 11.5pt;
+  }
   .celeb-song-box {
     border-left: 3px solid #92400e;
     padding: 8px 14px;
     margin: 12px 0;
-    background: #f8fafc;
+    background: #f8fafc !important;
+    break-inside: avoid;
     page-break-inside: avoid;
   }
   .celeb-song-header {
     font-weight: bold;
     margin-bottom: 4px;
+    color: #0f172a;
   }
   .celeb-song-lyrics {
     font-size: 11.5pt;
     line-height: 1.55;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    color: #111111;
   }
   .celeb-response {
     color: #78350f;
@@ -6920,16 +7032,20 @@ body.theme-light .liturgical-season-badge {
   color: #b91c1c;
 }
 
-.cat-campana {
+.cat-campana, .cat-campaña {
   color: #15803d;
 }
 
-.cat-formacion {
+.cat-formacion, .cat-formación {
   color: #854d0e;
 }
 
 .cat-convivencia {
   color: #c2410c;
+}
+
+.cat-adoracion, .cat-adoración {
+  color: #3730a3;
 }
 
 .cal-day-cell.other-month {

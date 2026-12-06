@@ -13,8 +13,7 @@
 }
 
 body {
-  padding-top: var(--sat);
-  padding-bottom: var(--sab);
+  padding: 0;
   -webkit-tap-highlight-color: transparent;
 }
 
@@ -376,19 +375,8 @@ body {
   }
 
   /* Grillas de otras vistas a 1 columna en móvil */
-  .notes-grid {
-    grid-template-columns: 1fr !important;
-    gap: 12px !important;
-    width: 100% !important;
-  }
-
-  .community-grid {
-    grid-template-columns: 1fr !important;
-    gap: 12px !important;
-    width: 100% !important;
-  }
-
-  .scripts-grid {
+  .notes-grid,
+  .cards-grid {
     grid-template-columns: 1fr !important;
     gap: 12px !important;
     width: 100% !important;
@@ -522,6 +510,12 @@ body {
     width: 100% !important;
   }
 
+  .form-grid-2,
+  .form-grid-3 {
+    grid-template-columns: 1fr !important;
+    gap: 12px !important;
+  }
+
   .form-row-2 .form-group {
     width: 100% !important;
     margin-bottom: 16px !important;
@@ -533,15 +527,18 @@ body {
   }
 
   /* --- ASISTENTE IA EN MÓVILES (iOS / PWA) --- */
-  #view-ai {
+  #view-ai-chat.active {
     height: 100% !important;
+    min-height: 0 !important;
     display: flex !important;
     flex-direction: column !important;
   }
 
   .ai-chat-interface {
-    height: calc(100dvh - 54px - 58px - env(safe-area-inset-bottom, 0px) - 24px) !important;
-    max-height: calc(100dvh - 54px - 58px - env(safe-area-inset-bottom, 0px) - 24px) !important;
+    flex: 1 1 auto !important;
+    min-height: 0 !important;
+    height: 100% !important;
+    max-height: calc(100dvh - 56px - 60px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 24px) !important;
     border-radius: var(--radius-md) !important;
     display: flex !important;
     flex-direction: column !important;
@@ -893,6 +890,24 @@ body {
     overflow-y: auto !important;
     -webkit-overflow-scrolling: touch !important;
   }
+
+  .toast-container {
+    bottom: calc(72px + env(safe-area-inset-bottom, 0px)) !important;
+    left: 14px !important;
+    right: 14px !important;
+    z-index: 2500 !important;
+  }
+
+  .toast {
+    min-width: 0 !important;
+    width: 100% !important;
+  }
+}
+
+/* Safe-area para Proyector / Atril en iOS PWA */
+#pastoral-projector-overlay {
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+  box-sizing: border-box;
 }
 
 /* Botón e insignia de sincronización en barra superior móvil */
@@ -904,6 +919,10 @@ body {
   gap: 5px;
 }
 
+:where(.cloud-sync-dot) {
+  background: #94a3b8;
+}
+
 .cloud-sync-dot {
   position: absolute;
   top: 4px;
@@ -912,7 +931,6 @@ body {
   height: 8px;
   border-radius: 50%;
   border: 1.5px solid var(--bg-surface);
-  background: #94a3b8;
 }
 
 .mobile-cloud-sync-badge {

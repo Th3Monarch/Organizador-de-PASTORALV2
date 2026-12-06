@@ -22,6 +22,7 @@
   const LOCAL_ENHARMONIC = { Cb: 11, 'B#': 0, 'E#': 5, Fb: 4 };
 
   const sessionCapoMap = new Map();
+  let activeProjectorCleanup = null;
 
   function clampCapo(val) {
     const n = parseInt(val, 10);
@@ -390,8 +391,17 @@
 
     if (items.length === 0) return null;
 
+    if (typeof activeProjectorCleanup === 'function') {
+      activeProjectorCleanup();
+    }
     const existing = document.getElementById('pastoral-projector-overlay');
-    if (existing) existing.remove();
+    if (existing) {
+      if (typeof existing._pastoralCleanup === 'function') {
+        existing._pastoralCleanup();
+      } else if (typeof existing.remove === 'function') {
+        existing.remove();
+      }
+    }
 
     let currentIndex = Math.min(Math.max(0, Number(options.initialIndex) || 0), items.length - 1);
     let mode = options.initialMode === 'atril' ? 'atril' : 'projector'; // 'projector' | 'atril'
@@ -648,7 +658,80 @@
       }
     }
 
+    function isEditableTarget(el) {
+      if (!el) return false;
+      const tag = (el.tagName || '').toUpperCase();
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+      if (el.isContentEditable) return true;
+      if (typeof el.getAttribute === 'function') {
+        const ce = el.getAttribute('contenteditable');
+        if (ce !== null && ce !== 'false') return true;
+      }
+      if (typeof el.closest === 'function' && el.closest('[contenteditable]:not([contenteditable="false"])')) {
+        return true;
+      }
+      return false;
+    }
+
+    function parseZIndex(el, fallback) {
+      if (!el) return fallback;
+      if (typeof global.getComputedStyle === 'function') {
+        try {
+          const z = parseInt(global.getComputedStyle(el).zIndex, 10);
+          if (Number.isFinite(z)) return z;
+        } catch (_) {}
+      }
+      const inlineZ = parseInt(el.style && el.style.zIndex, 10);
+      return Number.isFinite(inlineZ) ? inlineZ : fallback;
+    }
+
+    function isDialogVisible(el) {
+      if (!el) return false;
+      if (el.hidden) return false;
+      if (el.style && el.style.display === 'none') return false;
+      if (typeof global.getComputedStyle === 'function') {
+        try {
+          const st = global.getComputedStyle(el);
+          if (st && (st.display === 'none' || st.visibility === 'hidden')) return false;
+        } catch (_) {}
+      }
+      return true;
+    }
+
+    function hasModalAboveOverlay() {
+      const activeEl = document.activeElement;
+      if (activeEl && typeof activeEl.closest === 'function') {
+        const activeDialog = activeEl.closest('.modal-backdrop, [role="dialog"][aria-modal="true"]');
+        if (activeDialog && activeDialog !== overlay && isDialogVisible(activeDialog)) {
+          return true;
+        }
+      }
+      if (typeof document.querySelectorAll !== 'function') return false;
+      const overlayZ = parseZIndex(overlay, 3000);
+      const dialogs = document.querySelectorAll('.modal-backdrop, [role="dialog"][aria-modal="true"]');
+      for (const dlg of dialogs) {
+        if (!dlg || dlg === overlay || !isDialogVisible(dlg)) continue;
+        const dlgZ = parseZIndex(dlg, 100);
+        if (dlgZ > overlayZ) return true;
+        if (
+          dlgZ === overlayZ &&
+          typeof overlay.compareDocumentPosition === 'function' &&
+          dlg.parentNode === overlay.parentNode &&
+          (overlay.compareDocumentPosition(dlg) & 4)
+        ) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    let isClosed = false;
     function cleanupAndClose() {
+      if (isClosed) return;
+      isClosed = true;
+      if (activeProjectorCleanup === cleanupAndClose) {
+        activeProjectorCleanup = null;
+      }
       stopAutoScroll();
       if (capoSaveTimer) {
         clearTimeout(capoSaveTimer);
@@ -658,10 +741,20 @@
       if (document.fullscreenElement === overlay && typeof document.exitFullscreen === 'function') {
         document.exitFullscreen().catch(() => {});
       }
-      overlay.remove();
+      if (overlay && typeof overlay.remove === 'function') {
+        overlay.remove();
+      }
     }
 
     function onKeyDown(e) {
+      if (isClosed || (document.body && typeof document.body.contains === 'function' && !document.body.contains(overlay))) {
+        cleanupAndClose();
+        return;
+      }
+      if (!e || e.defaultPrevented) return;
+      if (hasModalAboveOverlay()) return;
+      if (isEditableTarget(e.target) || isEditableTarget(document.activeElement)) return;
+
       if (e.key === 'Escape') {
         e.preventDefault();
         cleanupAndClose();
@@ -680,7 +773,7 @@
       } else if (e.key === ' ' || e.code === 'Space') {
         e.preventDefault();
         toggleAutoScroll();
-      } else if (e.key.toLowerCase() === 'm') {
+      } else if (e.key && e.key.toLowerCase() === 'm') {
         e.preventDefault();
         mode = mode === 'projector' ? 'atril' : 'projector';
         fontScale = mode === 'projector' ? 1.35 : 1.05;
@@ -688,6 +781,8 @@
       }
     }
 
+    overlay._pastoralCleanup = cleanupAndClose;
+    activeProjectorCleanup = cleanupAndClose;
     document.addEventListener('keydown', onKeyDown);
 
     overlay.querySelector('#proj-close-btn')?.addEventListener('click', cleanupAndClose);
