@@ -14,6 +14,42 @@ const pastoralAPI = {
   notify: (payload) => ipcRenderer.invoke('pastoral:notify', payload),
   printToPdf: (defaultName) => ipcRenderer.invoke('pastoral:print-to-pdf', defaultName),
   refocusWindow: () => ipcRenderer.invoke('pastoral:refocus-window'),
+  onAppAction: (callback) => {
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('pastoral:app-action', listener);
+    return () => ipcRenderer.removeListener('pastoral:app-action', listener);
+  },
+
+  // Actualizaciones automáticas (electron-updater en Desktop / SW en PWA)
+  updates: {
+    getState: () => ipcRenderer.invoke('pastoral:update-get-state'),
+    check: (options) => ipcRenderer.invoke('pastoral:update-check', options),
+    download: () => ipcRenderer.invoke('pastoral:update-download'),
+    install: () => ipcRenderer.invoke('pastoral:update-install'),
+    onStatus: (callback) => {
+      const listener = (_event, status) => callback(status);
+      ipcRenderer.on('pastoral:update-status', listener);
+      return () => ipcRenderer.removeListener('pastoral:update-status', listener);
+    }
+  },
+
+  // Proyector multipantalla (segunda pantalla en Electron / ventana sincronizada en PWA)
+  projector: {
+    getDisplays: () => ipcRenderer.invoke('pastoral:projector-get-displays'),
+    openExternal: (initialState) => ipcRenderer.invoke('pastoral:projector-open', initialState),
+    sendState: (statePayload) => ipcRenderer.invoke('pastoral:projector-send-state', statePayload),
+    closeExternal: () => ipcRenderer.invoke('pastoral:projector-close'),
+    onState: (callback) => {
+      const listener = (_event, payload) => callback(payload);
+      ipcRenderer.on('pastoral:projector-state', listener);
+      return () => ipcRenderer.removeListener('pastoral:projector-state', listener);
+    },
+    onClosed: (callback) => {
+      const listener = (_event, info) => callback(info);
+      ipcRenderer.on('pastoral:projector-closed', listener);
+      return () => ipcRenderer.removeListener('pastoral:projector-closed', listener);
+    }
+  },
 
 
   // Copias de seguridad (Backups)
@@ -54,7 +90,11 @@ const pastoralAPI = {
     testConnection: (params) => ipcRenderer.invoke('pastoral:ai-test-connection', params),
     getModels: (params) => ipcRenderer.invoke('pastoral:ai-get-models', params),
     analyzeImage: (params) => ipcRenderer.invoke('pastoral:ai-analyze-image', params),
-    startChat: (params) => ipcRenderer.invoke('pastoral:ai-chat-start', params),
+    startChat: (params) => {
+      const safeParams = params && typeof params === 'object' ? { ...params } : {};
+      delete safeParams.signal;
+      return ipcRenderer.invoke('pastoral:ai-chat-start', safeParams);
+    },
     cancelChat: () => ipcRenderer.invoke('pastoral:ai-chat-cancel'),
     generateEventAnnouncement: (params) => ipcRenderer.invoke('pastoral:generate-event-announcement', params),
 

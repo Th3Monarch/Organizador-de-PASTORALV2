@@ -23,7 +23,36 @@
   const streamChunkListeners = new Set();
   const streamStatusListeners = new Set();
   const dataUpdatedListeners = new Set();
+  const appActionListeners = new Set();
+  const updateStatusListeners = new Set();
+  const projectorStateListeners = new Set();
+  const projectorClosedListeners = new Set();
+  let externalProjectorPopup = null;
+  let projectorPopupPoll = null;
+  let projectorBroadcastChannel = null;
   let currentAbortController = null;
+  let waitingServiceWorker = null;
+  let pwaUpdateState = {
+    supported: typeof navigator !== 'undefined' && 'serviceWorker' in navigator,
+    platform: 'pwa',
+    currentVersion: '2.8.0',
+    status: 'idle',
+    availableVersion: '',
+    progress: 0,
+    releaseNotes: '',
+    message: '',
+    error: '',
+    checkedAt: null
+  };
+
+  function emitPwaUpdateStatus(patch = {}) {
+    pwaUpdateState = { ...pwaUpdateState, ...patch };
+    const snapshot = { ...pwaUpdateState };
+    updateStatusListeners.forEach((cb) => {
+      try { cb(snapshot); } catch (_) {}
+    });
+    return snapshot;
+  }
 
   function cloneDeep(value) {
     return JSON.parse(JSON.stringify(value));
@@ -165,6 +194,8 @@
       ['persons', Array.isArray(importedRaw.persons) || Array.isArray(importedRaw.people)],
       ['songs', Array.isArray(importedRaw.songs)],
       ['liturgicalScripts', Array.isArray(importedRaw.liturgicalScripts)],
+      ['attendance', Array.isArray(importedRaw.attendance)],
+      ['finance', Array.isArray(importedRaw.finance)],
       ['customSongs', Array.isArray(importedRaw.customSongs)],
       ['customTemplates', Array.isArray(importedRaw.customTemplates)],
       ['chat', Array.isArray(importedRaw.chat)]
@@ -368,6 +399,8 @@
       chat: [],
       songs: getDefaultSongsCopy(),
       liturgicalScripts: [],
+      attendance: [],
+      finance: [],
       saintOfTheDay: null,
       dailyReadings: null,
       settings: {
@@ -478,6 +511,8 @@
     merged.liturgicalScripts = Array.isArray(raw.liturgicalScripts)
       ? raw.liturgicalScripts.filter(s => s && s.id && !s.id.startsWith('template-'))
       : [];
+    merged.attendance = Array.isArray(raw.attendance) ? raw.attendance.filter(Boolean) : [];
+    merged.finance = Array.isArray(raw.finance) ? raw.finance.filter(Boolean) : [];
 
     const defaultSongs = getDefaultSongsCopy();
     if (!Array.isArray(raw.songs) || raw.songs.length === 0) {
@@ -1118,7 +1153,7 @@
       type: 'function',
       function: {
         name: 'create_person',
-        description: 'Añade una persona al directorio pastoral.',
+        description: 'Añade una persona al directorio pastoral (incluye sacramentos, autorización de retiro y datos médicos/emergencia).',
         parameters: {
           type: 'object',
           properties: {
@@ -1126,7 +1161,12 @@
             role: { type: 'string' },
             group: { type: 'string' },
             contact: { type: 'string' },
-            notes: { type: 'string' }
+            notes: { type: 'string' },
+            sacraments: { type: 'array', items: { type: 'string' } },
+            sacramentNotes: { type: 'string' },
+            retreatAuthorization: { type: 'boolean' },
+            emergencyContact: { type: 'string' },
+            medicalNotes: { type: 'string' }
           },
           required: ['name']
         }
@@ -1146,7 +1186,12 @@
             role: { type: 'string' },
             group: { type: 'string' },
             contact: { type: 'string' },
-            notes: { type: 'string' }
+            notes: { type: 'string' },
+            sacraments: { type: 'array', items: { type: 'string' } },
+            sacramentNotes: { type: 'string' },
+            retreatAuthorization: { type: 'boolean' },
+            emergencyContact: { type: 'string' },
+            medicalNotes: { type: 'string' }
           }
         }
       }
@@ -1166,7 +1211,7 @@
       type: 'function',
       function: {
         name: 'create_song',
-        description: 'Añade un nuevo canto al cancionero pastoral con acordes entre corchetes.',
+        description: 'Añade un nuevo canto al cancionero pastoral con acordes entre corchetes, capo y enlaces opcionales de audio o partitura.',
         parameters: {
           type: 'object',
           properties: {
@@ -1174,8 +1219,11 @@
             author: { type: 'string' },
             category: { type: 'string' },
             key: { type: 'string' },
+            capo: { type: 'integer' },
             tempo: { type: 'string' },
-            lyrics: { type: 'string' }
+            lyrics: { type: 'string' },
+            audioUrl: { type: 'string' },
+            sheetUrl: { type: 'string' }
           },
           required: ['title', 'lyrics']
         }
@@ -1195,8 +1243,11 @@
             author: { type: 'string' },
             category: { type: 'string' },
             key: { type: 'string' },
+            capo: { type: 'integer' },
             tempo: { type: 'string' },
-            lyrics: { type: 'string' }
+            lyrics: { type: 'string' },
+            audioUrl: { type: 'string' },
+            sheetUrl: { type: 'string' }
           }
         }
       }
@@ -1352,11 +1403,11 @@
       type: 'function',
       function: {
         name: 'search_records',
-        description: 'Busca registros en cualquier módulo (incluyendo eventos, notas, personas y sacramentos, tareas, grupos, cantos y guiones).',
+        description: 'Busca registros en cualquier módulo (incluyendo eventos, notas, personas y sacramentos, asistencia, finanzas/colectas, tareas, grupos, cantos y guiones).',
         parameters: {
           type: 'object',
           properties: {
-            module: { type: 'string', enum: ['all', 'notes', 'events', 'tasks', 'groups', 'persons', 'songs', 'liturgicalScripts'] },
+            module: { type: 'string', enum: ['all', 'notes', 'events', 'tasks', 'groups', 'persons', 'attendance', 'finance', 'songs', 'liturgicalScripts'] },
             query: { type: 'string' },
             dateFrom: { type: 'string' },
             dateTo: { type: 'string' },
@@ -1391,6 +1442,95 @@
             }
           },
           required: ['events']
+        }
+      }
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'create_attendance_session',
+        description: 'Registra una sesión de control de asistencia para un grupo pastoral o encuentro con estado de cada participante (present, late, absent, excused).',
+        parameters: {
+          type: 'object',
+          properties: {
+            title: { type: 'string' },
+            groupName: { type: 'string' },
+            date: { type: 'string' },
+            notes: { type: 'string' },
+            records: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  name: { type: 'string' },
+                  status: { type: 'string', enum: ['present', 'late', 'absent', 'excused'] }
+                },
+                required: ['name']
+              }
+            }
+          },
+          required: ['title']
+        }
+      }
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'delete_attendance_session',
+        description: 'Elimina una sesión de asistencia registrada por ID o título.',
+        parameters: {
+          type: 'object',
+          properties: { id: { type: 'string' }, search_title: { type: 'string' } }
+        }
+      }
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'create_finance_entry',
+        description: 'Registra un ingreso (colecta/donación) o egreso (gasto) en Finanzas y Colectas Pastorales.',
+        parameters: {
+          type: 'object',
+          properties: {
+            type: { type: 'string', enum: ['income', 'expense'] },
+            amount: { type: 'number' },
+            category: { type: 'string' },
+            activity: { type: 'string' },
+            description: { type: 'string' },
+            date: { type: 'string' },
+            responsible: { type: 'string' }
+          },
+          required: ['type', 'amount']
+        }
+      }
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'delete_finance_entry',
+        description: 'Elimina un movimiento financiero por ID o texto de actividad/descripción.',
+        parameters: {
+          type: 'object',
+          properties: { id: { type: 'string' }, search_query: { type: 'string' } }
+        }
+      }
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'update_app_settings',
+        description: 'Actualiza preferencias seguras de la aplicación (colegio, encargado, tema oscuro/claro, paleta, recordatorios o notificaciones). Nunca modifica claves API ni credenciales.',
+        parameters: {
+          type: 'object',
+          properties: {
+            schoolName: { type: 'string' },
+            pastorName: { type: 'string' },
+            theme: { type: 'string', enum: ['dark', 'light'] },
+            colorPalette: { type: 'string', enum: ['amber', 'emerald', 'sky', 'purple', 'rose', 'orange', 'cyan'] },
+            reminderDaysBefore: { type: 'integer' },
+            notifications: { type: 'boolean' },
+            minimizeToTray: { type: 'boolean' }
+          }
         }
       }
     }
@@ -1472,6 +1612,8 @@
       tasksList = [],
       groupsList = [],
       personsList = [],
+      attendanceList = [],
+      financeList = [],
       scriptsList = [],
       songsList = [],
       todayGospel = '',
@@ -1485,10 +1627,10 @@ REGLAS DE IDENTIDAD Y ESTILO:
 1. Eres un ASISTENTE INTELIGENTE de software, NO una persona física humana. Nunca adoptes el nombre del usuario (${pastorName}).
 2. Comunícate en español con tono cálido, fraterno, pastoral y práctico, usando Markdown enriquecido.
 3. REGLA ESPECIAL DE ORACIONES: Si el usuario solicita una oración, bendición o guión espiritual, escríbela completa de inmediato sin hacer preguntas previas innecesarias.
-4. GESTIÓN INTEGRAL DE DATOS (CREAR, EDITAR Y ELIMINAR CON TOOLS):
-   Tienes acceso y autorización completa para usar todas las herramientas (\`create_*\`, \`edit_*\`, \`delete_*\`, \`batch_create_events\`, \`toggle_event_checklist_item\`, \`generate_event_announcement\`, \`get_daily_gospel_and_saint\`).
-   Cuando el usuario pida agregar eventos, tareas, notas, cantos, guiones, grupos o personas a partir de texto o archivos adjuntos:
-   * Ejecuta INMEDIATAMENTE la herramienta correspondiente sin pedir confirmación retórica.
+4. AUTONOMÍA COMPLETA EN TODA LA APP (32 TOOLS):
+   Tienes autorización TOTAL y AUTÓNOMA para CREAR, EDITAR, ELIMINAR, BUSCAR y CONFIGURAR en todos los módulos: notas, eventos/calendario, tareas, grupos, personas (incl. sacramentos, retiro y datos médicos), sesiones de asistencia (\`create_attendance_session\`, \`delete_attendance_session\`), finanzas/colectas (\`create_finance_entry\`, \`delete_finance_entry\`), cancionero (con acordes, capo y enlaces de audio/partitura), guiones litúrgicos, lecturas/santoral y preferencias seguras (\`update_app_settings\`).
+   * Puedes encadenar MÚLTIPLES herramientas en un mismo turno (hasta 10 pasos) para resolver pedidos complejos de principio a fin (ej: crear evento + guión litúrgico + cantos + tareas + colecta).
+   * Cuando el usuario pida crear, organizar, registrar, actualizar, eliminar o configurar cualquier elemento, EJECUTA INMEDIATAMENTE las herramientas correspondientes sin pedir permiso retórico ni limitarte a sugerencias de texto.
    * Si el usuario solicita revisar antes de guardar un cronograma, usa \`preview_batch_events\`; para buscar entre todos los registros usa \`search_records\`.
    * En cronogramas de múltiples fechas usa \`batch_create_events\` (en lotes de máx. 25 eventos si es muy extenso).
    * En un año escolar (ej: 2026-2027), Septiembre a Diciembre van en 2026 y Enero en adelante en 2027.
@@ -1501,7 +1643,7 @@ CONTEXTO ACTUAL DE LA APLICACIÓN:
 - Santo de hoy: ${todaySaint || 'Consultar con get_daily_gospel_and_saint'}
 - Evangelio del día: ${todayGospel || 'Consultar con get_daily_gospel_and_saint'}
 - Colegio: ${schoolName} | Encargado: ${pastorName}
-- Estadísticas: Notas (${stats.notesCount || 0}), Eventos (${stats.eventsCount || 0}), Tareas pendientes (${stats.pendingTasksCount || 0}), Grupos (${stats.groupsCount || 0}), Personas (${stats.personsCount || 0}), Cantos (${stats.songsCount || 0}), Guiones (${stats.scriptsCount || 0})
+- Estadísticas: Notas (${stats.notesCount || 0}), Eventos (${stats.eventsCount || 0}), Tareas pendientes (${stats.pendingTasksCount || 0}), Grupos (${stats.groupsCount || 0}), Personas (${stats.personsCount || 0}), Asistencia (${stats.attendanceCount || 0}), Finanzas (${stats.financeCount || 0}${stats.financeBalance !== undefined ? `, balance: ${stats.financeBalance}` : ''}), Cantos (${stats.songsCount || 0}), Guiones (${stats.scriptsCount || 0})
 
 - PLANTILLAS ESCOLARES:
 ${schoolTemplates.length ? schoolTemplates.map(st => `  * ${st}`).join('\n') : '  * Misa Inicio de Año, Primer Viernes, Vía Crucis, Mes de María, Retiro, Graduación, Campaña Solidaria.'}
@@ -1525,7 +1667,13 @@ ${notesList.length ? notesList.map(n => `  * [ID: ${n.id}] "${n.title}" (${(n.ta
 ${groupsList.length ? groupsList.map(g => `  * [ID: ${g.id}] "${g.name}" (Coord: ${g.leader || 'Sin asignar'})`).join('\n') : '  * Sin grupos.'}
 
 - PERSONAS:
-${personsList.length ? personsList.map(p => `  * [ID: ${p.id}] "${p.name}" (${p.role || 'Sin rol'})`).join('\n') : '  * Sin personas.'}`;
+${personsList.length ? personsList.map(p => `  * [ID: ${p.id}] "${p.name}" (${p.role || 'Sin rol'})`).join('\n') : '  * Sin personas.'}
+
+- ASISTENCIA RECIENTE:
+${attendanceList.length ? attendanceList.map(a => `  * [ID: ${a.id}] [${a.date || 'Sin fecha'}] "${a.title}" (${a.groupName || 'General'}, ${a.recordsCount || 0} registros)`).join('\n') : '  * Sin sesiones de asistencia.'}
+
+- FINANZAS / COLECTAS RECIENTES:
+${financeList.length ? financeList.map(f => `  * [ID: ${f.id}] [${f.date || 'Sin fecha'}] ${f.type === 'expense' ? 'EGRESO' : 'INGRESO'} ${f.amount} — ${f.activity || f.description || f.category || 'Movimiento'}`).join('\n') : '  * Sin movimientos financieros.'}`;
   }
 
   function formatCircularFallback(ev, target, schoolName, pastorName) {
@@ -2050,7 +2198,12 @@ ${personsList.length ? personsList.map(p => `  * [ID: ${p.id}] "${p.name}" (${p.
         role: toolArgs.role || '',
         group: toolArgs.group || '',
         contact: toolArgs.contact || '',
-        notes: toolArgs.notes || ''
+        notes: toolArgs.notes || '',
+        sacraments: Array.isArray(toolArgs.sacraments) ? toolArgs.sacraments.map(s => String(s || '').trim()).filter(Boolean) : [],
+        sacramentNotes: toolArgs.sacramentNotes ? String(toolArgs.sacramentNotes) : '',
+        retreatAuthorization: Boolean(toolArgs.retreatAuthorization),
+        emergencyContact: toolArgs.emergencyContact ? String(toolArgs.emergencyContact) : '',
+        medicalNotes: toolArgs.medicalNotes ? String(toolArgs.medicalNotes) : ''
       };
       data.persons.push(newPerson);
       await PastoralWebAdapter.saveData(data);
@@ -2066,6 +2219,11 @@ ${personsList.length ? personsList.map(p => `  * [ID: ${p.id}] "${p.name}" (${p.
       if (toolArgs.group !== undefined) item.group = toolArgs.group;
       if (toolArgs.contact !== undefined) item.contact = toolArgs.contact;
       if (toolArgs.notes !== undefined) item.notes = toolArgs.notes;
+      if (Array.isArray(toolArgs.sacraments)) item.sacraments = toolArgs.sacraments.map(s => String(s || '').trim()).filter(Boolean);
+      if (toolArgs.sacramentNotes !== undefined) item.sacramentNotes = String(toolArgs.sacramentNotes || '');
+      if (toolArgs.retreatAuthorization !== undefined) item.retreatAuthorization = Boolean(toolArgs.retreatAuthorization);
+      if (toolArgs.emergencyContact !== undefined) item.emergencyContact = String(toolArgs.emergencyContact || '');
+      if (toolArgs.medicalNotes !== undefined) item.medicalNotes = String(toolArgs.medicalNotes || '');
       await PastoralWebAdapter.saveData(data);
       emitDataUpdated({ type: 'person', action: 'updated', item });
       return `Ficha de "${item.name}" actualizada.`;
@@ -2083,15 +2241,31 @@ ${personsList.length ? personsList.map(p => `  * [ID: ${p.id}] "${p.name}" (${p.
     }
 
     // --- CANTOS ---
+    const sanitizeSafeHttpUrl = (raw) => {
+      const s = String(raw || '').trim();
+      if (!s) return '';
+      try {
+        const parsed = new URL(s);
+        return (parsed.protocol === 'https:' || parsed.protocol === 'http:') ? s : '';
+      } catch (_) {
+        return '';
+      }
+    };
+
     if (toolName === 'create_song') {
       if (!Array.isArray(data.songs)) data.songs = [];
+      const rawCapo = parseInt(toolArgs.capo, 10);
+      const safeCapo = Number.isFinite(rawCapo) ? Math.min(7, Math.max(0, rawCapo)) : 0;
       const newSong = {
         id,
         title: toolArgs.title || 'Nuevo Canto',
         author: toolArgs.author || '',
         category: toolArgs.category || 'Entrada',
         key: toolArgs.key || 'C',
+        capo: safeCapo,
         tempo: toolArgs.tempo || '',
+        audioUrl: sanitizeSafeHttpUrl(toolArgs.audioUrl),
+        sheetUrl: sanitizeSafeHttpUrl(toolArgs.sheetUrl),
         lyricsWithChords: toolArgs.lyrics ?? toolArgs.lyricsWithChords ?? ''
       };
       data.songs.unshift(newSong);
@@ -2107,7 +2281,13 @@ ${personsList.length ? personsList.map(p => `  * [ID: ${p.id}] "${p.name}" (${p.
       if (toolArgs.author !== undefined) item.author = toolArgs.author;
       if (toolArgs.category !== undefined) item.category = toolArgs.category;
       if (toolArgs.key !== undefined) item.key = toolArgs.key;
+      if (toolArgs.capo !== undefined) {
+        const c = parseInt(toolArgs.capo, 10);
+        if (Number.isFinite(c)) item.capo = Math.min(7, Math.max(0, c));
+      }
       if (toolArgs.tempo !== undefined) item.tempo = toolArgs.tempo;
+      if (toolArgs.audioUrl !== undefined) item.audioUrl = sanitizeSafeHttpUrl(toolArgs.audioUrl);
+      if (toolArgs.sheetUrl !== undefined) item.sheetUrl = sanitizeSafeHttpUrl(toolArgs.sheetUrl);
       const nextLyrics = toolArgs.lyrics !== undefined ? toolArgs.lyrics : toolArgs.lyricsWithChords;
       if (nextLyrics !== undefined) item.lyricsWithChords = nextLyrics;
       await PastoralWebAdapter.saveData(data);
@@ -2219,7 +2399,7 @@ ${personsList.length ? personsList.map(p => `  * [ID: ${p.id}] "${p.name}" (${p.
       const dateTo = normalizeYmdDate(toolArgs.dateTo || '');
       const limit = Math.min(50, Math.max(1, parseInt(toolArgs.limit, 10) || 25));
       const targetMods = mod === 'all'
-        ? ['events', 'notes', 'tasks', 'groups', 'persons', 'songs', 'liturgicalScripts']
+        ? ['events', 'notes', 'tasks', 'groups', 'persons', 'attendance', 'finance', 'songs', 'liturgicalScripts']
         : [mod];
 
       const matches = [];
@@ -2234,9 +2414,10 @@ ${personsList.length ? personsList.map(p => `  * [ID: ${p.id}] "${p.name}" (${p.
           matches.push({
             module: m,
             id: rec.id,
-            title: rec.title || rec.name || 'Sin título',
+            title: rec.title || rec.name || rec.activity || rec.description || 'Sin título',
             date: recDate || undefined,
-            category: rec.category || rec.type || rec.role || undefined,
+            category: rec.category || rec.type || rec.role || rec.groupName || undefined,
+            amount: typeof rec.amount === 'number' ? rec.amount : undefined,
             sacraments: Array.isArray(rec.sacraments) ? rec.sacraments : undefined
           });
           if (matches.length >= limit) break;
@@ -2278,6 +2459,156 @@ ${personsList.length ? personsList.map(p => `  * [ID: ${p.id}] "${p.name}" (${p.
         events: previewEvents
       });
       return `Vista previa abierta con ${previewEvents.length} evento(s). Esperando confirmación del usuario en pantalla.`;
+    }
+
+    // --- ASISTENCIA PASTORAL ---
+    if (toolName === 'create_attendance_session') {
+      if (!Array.isArray(data.attendance)) data.attendance = [];
+      const nowIso = new Date().toISOString();
+      const validStatuses = new Set(['present', 'late', 'absent', 'excused']);
+      const persons = Array.isArray(data.persons) ? data.persons : [];
+      const rawGroupName = String(toolArgs.groupName || 'General').trim();
+      const matchedGroup = (data.groups || []).find(g =>
+        g && normalizeSearchText(g.name) === normalizeSearchText(rawGroupName)
+      );
+      const records = Array.isArray(toolArgs.records)
+        ? toolArgs.records
+            .filter(r => r && r.name)
+            .map(r => {
+              const cleanName = String(r.name).trim().slice(0, 140);
+              const matchedPerson = persons.find(p =>
+                p && normalizeSearchText(p.name) === normalizeSearchText(cleanName)
+              );
+              const rawStatus = String(r.status || 'present').trim().toLowerCase();
+              return {
+                personId: matchedPerson ? String(matchedPerson.id || '') : '',
+                name: cleanName,
+                status: validStatuses.has(rawStatus) ? rawStatus : 'present'
+              };
+            })
+        : [];
+      const newSession = {
+        id: `att_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        date: normalizeYmdDate(toolArgs.date || '') || nowIso.slice(0, 10),
+        groupId: matchedGroup ? String(matchedGroup.id || '') : '',
+        groupName: rawGroupName.slice(0, 140),
+        title: String(toolArgs.title || 'Encuentro Pastoral').trim().slice(0, 180),
+        notes: String(toolArgs.notes || '').trim().slice(0, 1000),
+        records,
+        createdAt: nowIso,
+        updatedAt: nowIso
+      };
+      data.attendance.unshift(newSession);
+      await PastoralWebAdapter.saveData(data);
+      emitDataUpdated({ type: 'attendance', action: 'created', item: newSession });
+      return `Sesión de asistencia "${newSession.title}" (${newSession.groupName}, ${newSession.date}) registrada con ${records.length} participante(s).`;
+    }
+
+    if (toolName === 'delete_attendance_session') {
+      const { item, index } = findEntity(data.attendance, toolArgs.id, 'title', toolArgs.search_title || toolArgs.title);
+      if (!item) return `No se encontró la sesión de asistencia "${toolArgs.search_title || toolArgs.id}".`;
+      const removedTitle = item.title;
+      recordDeletedId(data, item.id);
+      data.attendance.splice(index, 1);
+      await PastoralWebAdapter.saveData(data);
+      emitDataUpdated({ type: 'attendance', action: 'deleted', id: item.id });
+      return `Sesión de asistencia "${removedTitle}" eliminada.`;
+    }
+
+    // --- FINANZAS Y COLECTAS ---
+    if (toolName === 'create_finance_entry') {
+      if (!Array.isArray(data.finance)) data.finance = [];
+      const nowIso = new Date().toISOString();
+      const type = String(toolArgs.type || '').trim().toLowerCase() === 'expense' ? 'expense' : 'income';
+      const numAmount = Number(typeof toolArgs.amount === 'string' ? toolArgs.amount.replace(/,/g, '.').trim() : toolArgs.amount);
+      if (!Number.isFinite(numAmount) || numAmount < 0) {
+        return 'Error: el monto del movimiento financiero debe ser un número válido mayor o igual a 0.';
+      }
+      const amount = Math.round(numAmount * 100) / 100;
+      const newEntry = {
+        id: `fin_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        date: normalizeYmdDate(toolArgs.date || '') || nowIso.slice(0, 10),
+        type,
+        category: String(toolArgs.category || 'Otro').trim().slice(0, 60) || 'Otro',
+        activity: String(toolArgs.activity || '').trim().slice(0, 140),
+        description: String(toolArgs.description || '').trim().slice(0, 300),
+        amount,
+        responsible: String(toolArgs.responsible || '').trim().slice(0, 120),
+        createdAt: nowIso,
+        updatedAt: nowIso
+      };
+      data.finance.unshift(newEntry);
+      await PastoralWebAdapter.saveData(data);
+      emitDataUpdated({ type: 'finance', action: 'created', item: newEntry });
+      return `${type === 'expense' ? 'Egreso' : 'Ingreso'} de ${amount} registrado en Finanzas (${newEntry.activity || newEntry.category}, ${newEntry.date}).`;
+    }
+
+    if (toolName === 'delete_finance_entry') {
+      const list = Array.isArray(data.finance) ? data.finance : [];
+      let found = findEntity(list, toolArgs.id, 'activity', toolArgs.search_query || toolArgs.activity);
+      if (!found.item && toolArgs.search_query) {
+        found = findEntity(list, null, 'description', toolArgs.search_query);
+      }
+      if (!found.item) return `No se encontró el movimiento financiero "${toolArgs.search_query || toolArgs.id}".`;
+      const removedLabel = found.item.activity || found.item.description || found.item.category || found.item.id;
+      recordDeletedId(data, found.item.id);
+      data.finance.splice(found.index, 1);
+      await PastoralWebAdapter.saveData(data);
+      emitDataUpdated({ type: 'finance', action: 'deleted', id: found.item.id });
+      return `Movimiento financiero "${removedLabel}" eliminado.`;
+    }
+
+    // --- PREFERENCIAS SEGURAS ---
+    if (toolName === 'update_app_settings') {
+      if (!data.settings || typeof data.settings !== 'object') data.settings = {};
+      const ALLOWED_PALETTES = new Set(['amber', 'emerald', 'sky', 'purple', 'rose', 'orange', 'cyan']);
+      const updatedKeys = [];
+      if (typeof toolArgs.schoolName === 'string' && toolArgs.schoolName.trim()) {
+        data.settings.schoolName = toolArgs.schoolName.trim().slice(0, 120);
+        updatedKeys.push('schoolName');
+      }
+      if (typeof toolArgs.pastorName === 'string' && toolArgs.pastorName.trim()) {
+        data.settings.pastorName = toolArgs.pastorName.trim().slice(0, 120);
+        updatedKeys.push('pastorName');
+      }
+      if (toolArgs.theme === 'dark' || toolArgs.theme === 'light') {
+        data.settings.theme = toolArgs.theme;
+        updatedKeys.push('theme');
+      }
+      if (typeof toolArgs.colorPalette === 'string' && ALLOWED_PALETTES.has(toolArgs.colorPalette)) {
+        data.settings.colorPalette = toolArgs.colorPalette;
+        updatedKeys.push('colorPalette');
+      }
+      if (toolArgs.reminderDaysBefore !== undefined) {
+        const days = parseInt(toolArgs.reminderDaysBefore, 10);
+        if (Number.isFinite(days)) {
+          data.settings.reminderDaysBefore = Math.min(14, Math.max(0, days));
+          updatedKeys.push('reminderDaysBefore');
+        }
+      }
+      if (typeof toolArgs.notifications === 'boolean') {
+        data.settings.notifications = toolArgs.notifications;
+        updatedKeys.push('notifications');
+      }
+      if (typeof toolArgs.minimizeToTray === 'boolean') {
+        data.settings.minimizeToTray = toolArgs.minimizeToTray;
+        updatedKeys.push('minimizeToTray');
+      }
+      if (updatedKeys.length === 0) {
+        return 'No se aplicaron cambios porque no se recibieron preferencias seguras válidas (las claves API y credenciales no pueden modificarse por chat).';
+      }
+      await PastoralWebAdapter.saveData(data);
+      const safeSettingsSnapshot = {
+        schoolName: data.settings.schoolName,
+        pastorName: data.settings.pastorName,
+        theme: data.settings.theme,
+        colorPalette: data.settings.colorPalette,
+        reminderDaysBefore: data.settings.reminderDaysBefore,
+        notifications: data.settings.notifications,
+        minimizeToTray: data.settings.minimizeToTray
+      };
+      emitDataUpdated({ type: 'settings', action: 'updated', item: safeSettingsSnapshot });
+      return `Preferencias actualizadas correctamente (${updatedKeys.join(', ')}).`;
     }
 
     return `Error: La herramienta "${rawToolName}" no está implementada.`;
@@ -2681,6 +3012,204 @@ ${personsList.length ? personsList.map(p => `  * [ID: ${p.id}] "${p.name}" (${p.
 
     async refocusWindow() {
       return { success: true };
+    },
+
+    onAppAction(callback) {
+      if (typeof callback === 'function') appActionListeners.add(callback);
+      return () => appActionListeners.delete(callback);
+    },
+
+    updates: {
+      async getState() {
+        return {
+          ...pwaUpdateState,
+          supported: typeof navigator !== 'undefined' && 'serviceWorker' in navigator
+        };
+      },
+
+      async check() {
+        if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) {
+          return emitPwaUpdateStatus({
+            supported: false,
+            status: 'unsupported',
+            message: 'Este navegador no soporta actualizaciones automáticas PWA.',
+            checkedAt: new Date().toISOString()
+          });
+        }
+        emitPwaUpdateStatus({
+          supported: true,
+          status: 'checking',
+          message: 'Comprobando actualización de la WebApp...',
+          error: '',
+          checkedAt: new Date().toISOString()
+        });
+        try {
+          const reg = await navigator.serviceWorker.getRegistration();
+          if (!reg) {
+            return emitPwaUpdateStatus({
+              supported: true,
+              status: 'not-available',
+              message: `WebApp actualizada (v${pwaUpdateState.currentVersion}).`,
+              checkedAt: new Date().toISOString()
+            });
+          }
+          await reg.update();
+          if (reg.waiting) {
+            waitingServiceWorker = reg.waiting;
+            return emitPwaUpdateStatus({
+              supported: true,
+              status: 'downloaded',
+              progress: 100,
+              message: 'Hay una nueva versión de la WebApp lista para aplicar.',
+              checkedAt: new Date().toISOString()
+            });
+          }
+          if (reg.installing) {
+            return emitPwaUpdateStatus({
+              supported: true,
+              status: 'downloading',
+              progress: 50,
+              message: 'Descargando nueva versión de la WebApp...',
+              checkedAt: new Date().toISOString()
+            });
+          }
+          return emitPwaUpdateStatus({
+            supported: true,
+            status: 'not-available',
+            message: `Tienes la última versión disponible (v${pwaUpdateState.currentVersion}).`,
+            checkedAt: new Date().toISOString()
+          });
+        } catch (err) {
+          return emitPwaUpdateStatus({
+            supported: true,
+            status: 'error',
+            message: 'No se pudo comprobar si hay actualizaciones.',
+            error: err?.message || String(err)
+          });
+        }
+      },
+
+      async download() {
+        return PastoralWebAdapter.updates.check();
+      },
+
+      async install() {
+        try {
+          if (waitingServiceWorker && typeof waitingServiceWorker.postMessage === 'function') {
+            waitingServiceWorker.postMessage({ action: 'applyUpdate', userConfirmed: true });
+            return { success: true };
+          }
+          if (typeof navigator !== 'undefined' && navigator.serviceWorker && typeof navigator.serviceWorker.getRegistration === 'function') {
+            const reg = await navigator.serviceWorker.getRegistration();
+            if (reg && reg.waiting && typeof reg.waiting.postMessage === 'function') {
+              reg.waiting.postMessage({ action: 'applyUpdate', userConfirmed: true });
+              return { success: true };
+            }
+          }
+          if (typeof window !== 'undefined' && window.location && typeof window.location.reload === 'function') {
+            window.location.reload();
+            return { success: true };
+          }
+          return { success: false, message: 'No hay actualización pendiente por aplicar.' };
+        } catch (err) {
+          return { success: false, message: err?.message || String(err) };
+        }
+      },
+
+      onStatus(callback) {
+        if (typeof callback === 'function') updateStatusListeners.add(callback);
+        return () => updateStatusListeners.delete(callback);
+      }
+    },
+
+    projector: {
+      async getDisplays() {
+        return {
+          count: 1,
+          hasExternal: false,
+          externalDisplay: null,
+          displays: [{ id: 'primary', index: 0, isPrimary: true, label: 'Pantalla del navegador' }]
+        };
+      },
+
+      async openExternal(initialState = null) {
+        try {
+          if (typeof global.open !== 'function') {
+            return { success: false, error: 'Ventanas emergentes no soportadas en este entorno.' };
+          }
+          if (!externalProjectorPopup || externalProjectorPopup.closed) {
+            externalProjectorPopup = global.open(
+              'projector.html',
+              'pastoral-projector-screen',
+              'width=1100,height=680,menubar=no,toolbar=no,location=no,status=no'
+            );
+          } else if (typeof externalProjectorPopup.focus === 'function') {
+            externalProjectorPopup.focus();
+          }
+          if (!externalProjectorPopup) {
+            return { success: false, error: 'El navegador bloqueó la ventana del proyector. Permite ventanas emergentes para este sitio.' };
+          }
+          if (!projectorPopupPoll) {
+            projectorPopupPoll = setInterval(() => {
+              if (!externalProjectorPopup || externalProjectorPopup.closed) {
+                clearInterval(projectorPopupPoll);
+                projectorPopupPoll = null;
+                externalProjectorPopup = null;
+                projectorClosedListeners.forEach((cb) => {
+                  try { cb({ at: Date.now() }); } catch (_) {}
+                });
+              }
+            }, 900);
+          }
+          if (initialState) {
+            await PastoralWebAdapter.projector.sendState(initialState);
+          }
+          return { success: true, hasExternal: false, displayCount: 1 };
+        } catch (err) {
+          return { success: false, error: err?.message || String(err) };
+        }
+      },
+
+      async sendState(statePayload = null) {
+        if (statePayload && typeof statePayload === 'object') {
+          if (!projectorBroadcastChannel && typeof global.BroadcastChannel === 'function') {
+            try {
+              projectorBroadcastChannel = new global.BroadcastChannel('pastoral-projector-v1');
+            } catch (_) {}
+          }
+          try {
+            projectorBroadcastChannel?.postMessage(statePayload);
+          } catch (_) {}
+          projectorStateListeners.forEach((cb) => {
+            try { cb(statePayload); } catch (_) {}
+          });
+        }
+        return { success: true, open: Boolean(externalProjectorPopup && !externalProjectorPopup.closed) };
+      },
+
+      async closeExternal() {
+        try {
+          if (externalProjectorPopup && !externalProjectorPopup.closed) {
+            externalProjectorPopup.close();
+          }
+        } catch (_) {}
+        externalProjectorPopup = null;
+        if (projectorPopupPoll) {
+          clearInterval(projectorPopupPoll);
+          projectorPopupPoll = null;
+        }
+        return { success: true };
+      },
+
+      onState(callback) {
+        if (typeof callback === 'function') projectorStateListeners.add(callback);
+        return () => projectorStateListeners.delete(callback);
+      },
+
+      onClosed(callback) {
+        if (typeof callback === 'function') projectorClosedListeners.add(callback);
+        return () => projectorClosedListeners.delete(callback);
+      }
     },
 
     backups: {
@@ -3305,8 +3834,7 @@ Responde EXCLUSIVAMENTE con JSON válido:
 
         if (!cleanKey) {
           emitStatus('error', 'Falta la API Key en Ajustes');
-          emitChunk('⚠️ Por favor ingresa tu API Key en Ajustes para activar el Asistente de IA.');
-          return { success: false, error: 'Falta API Key' };
+          return { success: false, error: 'Falta tu clave de API en Ajustes para usar el Asistente de IA.' };
         }
 
         emitStatus('connecting', 'Conectando con la IA...');
@@ -3315,11 +3843,11 @@ Responde EXCLUSIVAMENTE con JSON válido:
         try {
           if (provider === 'gemini') {
             const targetModel = normalizeGeminiModel(model);
-            const endpoint = `${GEMINI_BASE_URL}/models/${encodeURIComponent(targetModel)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(cleanKey)}`;
+            const endpoint = `${GEMINI_BASE_URL}/models/${encodeURIComponent(targetModel)}:streamGenerateContent?alt=sse`;
 
             const contents = [];
             for (const m of messages) {
-              if (m.role === 'system') continue;
+              if (!m || m.role === 'system' || m.isError) continue;
               const role = m.role === 'assistant' ? 'model' : 'user';
               const parts = [];
 
@@ -3355,7 +3883,7 @@ Responde EXCLUSIVAMENTE con JSON válido:
 
             if (contents.length === 0) throw new Error('No hay mensajes válidos para enviar.');
 
-            const MAX_TOOL_STEPS = 6;
+            const MAX_TOOL_STEPS = 10;
             let stepCount = 0;
             let lastAccumulatedText = '';
 
@@ -3396,6 +3924,42 @@ Responde EXCLUSIVAMENTE con JSON válido:
               const toolCalls = [];
               const rawModelParts = [];
 
+              const processGeminiSseLine = (line) => {
+                const trimmed = line.trim();
+                if (!trimmed || !trimmed.startsWith('data: ')) return;
+                let parsed;
+                try {
+                  parsed = JSON.parse(trimmed.slice(6));
+                } catch (_) {
+                  return;
+                }
+                if (parsed.error) {
+                  throw new Error(extractAiErrorMessage(parsed, 500));
+                }
+                const parts = parsed.candidates?.[0]?.content?.parts;
+                if (Array.isArray(parts)) {
+                  for (const p of parts) {
+                    rawModelParts.push(p);
+                    if (p.thought === true) {
+                      continue;
+                    }
+                    if (p.text) {
+                      if (!stepSpacingAdded && stepCount > 1 && lastAccumulatedText && !lastAccumulatedText.endsWith('\n')) {
+                        emitChunk('\n\n');
+                        lastAccumulatedText += '\n\n';
+                      }
+                      stepSpacingAdded = true;
+                      accumulatedText += p.text;
+                      lastAccumulatedText += p.text;
+                      emitChunk(p.text);
+                    }
+                    if (p.functionCall) {
+                      toolCalls.push(p.functionCall);
+                    }
+                  }
+                }
+              };
+
               while (true) {
                 const { done, value } = await reader.read();
                 if (done) break;
@@ -3405,36 +3969,14 @@ Responde EXCLUSIVAMENTE con JSON válido:
                 buffer = lines.pop() || '';
 
                 for (const line of lines) {
-                  const trimmed = line.trim();
-                  if (!trimmed || !trimmed.startsWith('data: ')) continue;
-                  let parsed;
-                  try {
-                    parsed = JSON.parse(trimmed.slice(6));
-                  } catch (_) {
-                    continue;
-                  }
-                  if (parsed.error) {
-                    throw new Error(extractAiErrorMessage(parsed, 500));
-                  }
-                  const parts = parsed.candidates?.[0]?.content?.parts;
-                  if (Array.isArray(parts)) {
-                    for (const p of parts) {
-                      rawModelParts.push(p);
-                      if (p.text) {
-                        if (!stepSpacingAdded && stepCount > 1 && lastAccumulatedText && !lastAccumulatedText.endsWith('\n')) {
-                          emitChunk('\n\n');
-                          lastAccumulatedText += '\n\n';
-                        }
-                        stepSpacingAdded = true;
-                        accumulatedText += p.text;
-                        lastAccumulatedText += p.text;
-                        emitChunk(p.text);
-                      }
-                      if (p.functionCall) {
-                        toolCalls.push(p.functionCall);
-                      }
-                    }
-                  }
+                  processGeminiSseLine(line);
+                }
+              }
+
+              const tail = (buffer + decoder.decode()).trim();
+              if (tail) {
+                for (const line of tail.split('\n')) {
+                  processGeminiSseLine(line);
                 }
               }
 
@@ -3449,6 +3991,7 @@ Responde EXCLUSIVAMENTE con JSON válido:
                 parts: rawModelParts.length > 0 ? rawModelParts : toolCalls.map(tc => ({ functionCall: tc }))
               });
 
+              const functionResponseParts = [];
               for (const tc of toolCalls) {
                 const rawFnName = tc.name;
                 const fnName = normalizeToolName(rawFnName);
@@ -3463,14 +4006,18 @@ Responde EXCLUSIVAMENTE con JSON válido:
                   resultData = { error: execErr.message };
                 }
 
+                functionResponseParts.push({
+                  functionResponse: {
+                    name: rawFnName || fnName,
+                    response: resultData
+                  }
+                });
+              }
+
+              if (functionResponseParts.length > 0) {
                 contents.push({
                   role: 'function',
-                  parts: [{
-                    functionResponse: {
-                      name: rawFnName || fnName,
-                      response: resultData
-                    }
-                  }]
+                  parts: functionResponseParts
                 });
               }
             }
@@ -3518,7 +4065,7 @@ Responde EXCLUSIVAMENTE con JSON válido:
             ...openRouterMessages
           ];
 
-          const MAX_STEPS = 6;
+          const MAX_STEPS = 10;
           let step = 0;
           let lastAccumulatedText = '';
 
@@ -3563,6 +4110,61 @@ Responde EXCLUSIVAMENTE con JSON válido:
             let stepSpacingAdded = false;
             const toolCallsMap = new Map();
 
+            const processOpenRouterSseLine = (line) => {
+              const trimmed = line.trim();
+              if (!trimmed || !trimmed.startsWith('data:')) return;
+              const dataStr = trimmed.slice(5).trim();
+              if (!dataStr || dataStr === '[DONE]') return;
+              let parsed;
+              try {
+                parsed = JSON.parse(dataStr);
+              } catch (_) {
+                return;
+              }
+              if (parsed.error) {
+                throw new Error(`Error OpenRouter: ${extractAiErrorMessage(parsed, 500)}`);
+              }
+              const delta = parsed.choices?.[0]?.delta;
+              if (!delta) return;
+
+              if (delta.content) {
+                if (!stepSpacingAdded && step > 1 && lastAccumulatedText && !lastAccumulatedText.endsWith('\n')) {
+                  emitChunk('\n\n');
+                  lastAccumulatedText += '\n\n';
+                }
+                stepSpacingAdded = true;
+                accumulatedText += delta.content;
+                lastAccumulatedText += delta.content;
+                emitChunk(delta.content);
+              }
+
+              if (delta.tool_calls && Array.isArray(delta.tool_calls)) {
+                for (const tc of delta.tool_calls) {
+                  const idx = tc.index ?? 0;
+                  if (!toolCallsMap.has(idx)) {
+                    toolCallsMap.set(idx, {
+                      id: tc.id || `call_${Date.now()}_${idx}`,
+                      name: tc.function?.name || '',
+                      arguments: tc.function?.arguments || ''
+                    });
+                  } else {
+                    const existing = toolCallsMap.get(idx);
+                    if (tc.id) existing.id = tc.id;
+                    if (tc.function?.name) {
+                      if (!existing.name) {
+                        existing.name = tc.function.name;
+                      } else if (existing.name !== tc.function.name && !existing.name.endsWith(tc.function.name)) {
+                        existing.name += tc.function.name;
+                      }
+                    }
+                    if (tc.function?.arguments) {
+                      existing.arguments += tc.function.arguments;
+                    }
+                  }
+                }
+              }
+            };
+
             while (true) {
               const { done, value } = await reader.read();
               if (done) break;
@@ -3572,56 +4174,14 @@ Responde EXCLUSIVAMENTE con JSON válido:
               buffer = lines.pop() || '';
 
               for (const line of lines) {
-                const trimmed = line.trim();
-                if (!trimmed || trimmed === 'data: [DONE]' || !trimmed.startsWith('data: ')) continue;
-                let parsed;
-                try {
-                  parsed = JSON.parse(trimmed.slice(6));
-                } catch (_) {
-                  continue;
-                }
-                if (parsed.error) {
-                  throw new Error(`Error OpenRouter: ${extractAiErrorMessage(parsed, 500)}`);
-                }
-                const delta = parsed.choices?.[0]?.delta;
-                if (!delta) continue;
+                processOpenRouterSseLine(line);
+              }
+            }
 
-                if (delta.content) {
-                  if (!stepSpacingAdded && step > 1 && lastAccumulatedText && !lastAccumulatedText.endsWith('\n')) {
-                    emitChunk('\n\n');
-                    lastAccumulatedText += '\n\n';
-                  }
-                  stepSpacingAdded = true;
-                  accumulatedText += delta.content;
-                  lastAccumulatedText += delta.content;
-                  emitChunk(delta.content);
-                }
-
-                if (delta.tool_calls && Array.isArray(delta.tool_calls)) {
-                  for (const tc of delta.tool_calls) {
-                    const idx = tc.index ?? 0;
-                    if (!toolCallsMap.has(idx)) {
-                      toolCallsMap.set(idx, {
-                        id: tc.id || `call_${Date.now()}_${idx}`,
-                        name: tc.function?.name || '',
-                        arguments: tc.function?.arguments || ''
-                      });
-                    } else {
-                      const existing = toolCallsMap.get(idx);
-                      if (tc.id) existing.id = tc.id;
-                      if (tc.function?.name) {
-                        if (!existing.name) {
-                          existing.name = tc.function.name;
-                        } else if (existing.name !== tc.function.name && !existing.name.endsWith(tc.function.name)) {
-                          existing.name += tc.function.name;
-                        }
-                      }
-                      if (tc.function?.arguments) {
-                        existing.arguments += tc.function.arguments;
-                      }
-                    }
-                  }
-                }
+            const orTail = (buffer + decoder.decode()).trim();
+            if (orTail) {
+              for (const line of orTail.split('\n')) {
+                processOpenRouterSseLine(line);
               }
             }
 
@@ -3689,7 +4249,6 @@ Responde EXCLUSIVAMENTE con JSON válido:
           }
           const errorMsg = err.message || 'Error en la conexión con la IA';
           emitStatus('error', errorMsg);
-          emitChunk(`\n\n❌ **Error en la IA:** ${errorMsg}`);
           return { success: false, error: errorMsg };
         } finally {
           currentAbortController = null;
@@ -3839,15 +4398,46 @@ Firma como "${pastorName} - Equipo Pastoral ${schoolName}". Responde solo con el
       }
     });
 
+    navigator.serviceWorker.addEventListener('message', (event) => {
+      const msg = event && event.data;
+      if (msg && msg.type === 'SW_UPDATE_READY') {
+        emitPwaUpdateStatus({
+          supported: true,
+          status: 'downloaded',
+          progress: 100,
+          message: 'Nueva versión de la WebApp lista. Pulsa "Aplicar actualización" en Ajustes o recarga cuando termines.',
+          checkedAt: new Date().toISOString()
+        });
+      }
+    });
+
     window.addEventListener('load', () => {
       navigator.serviceWorker.register('./sw.js').then((reg) => {
+        if (reg.waiting) {
+          waitingServiceWorker = reg.waiting;
+          emitPwaUpdateStatus({
+            supported: true,
+            status: 'downloaded',
+            progress: 100,
+            message: 'Nueva versión de la WebApp lista para aplicar.',
+            checkedAt: new Date().toISOString()
+          });
+        }
         reg.update();
         reg.addEventListener('updatefound', () => {
           const newWorker = reg.installing;
           if (newWorker) {
             newWorker.addEventListener('statechange', () => {
               if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
+                waitingServiceWorker = newWorker;
                 newWorker.postMessage({ action: 'skipWaiting' });
+                emitPwaUpdateStatus({
+                  supported: true,
+                  status: 'downloaded',
+                  progress: 100,
+                  message: 'Nueva versión de la WebApp lista para aplicar.',
+                  checkedAt: new Date().toISOString()
+                });
               }
             });
           }

@@ -5,21 +5,52 @@
  * Autor: Manuel Guia
  */
 
-const { app, BrowserWindow, ipcMain, dialog, shell, Notification, Menu, MenuItem, safeStorage } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Notification, Menu, MenuItem, safeStorage, Tray, nativeImage, screen } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const http = require('http');
+const pkgInfo = require('./package.json');
 const cloudManager = require('./cloud-manager');
 const saintManager = require('./saint-manager');
 const readingManager = require('./reading-manager');
 const songData = require('./song-data');
 const liturgicalTemplates = require('./liturgical-templates');
 
-// Estado de la ventana y servidor local
+// Estado de la ventana, proyector externo, bandeja, actualizaciones y servidor local
 let mainWindow = null;
+let projectorWindow = null;
+let lastProjectorState = null;
+let tray = null;
+let isQuitting = false;
+let minimizeToTrayEnabled = false;
 let currentChatAbortController = null;
 let localServer = null;
 let localServerPort = null;
+let autoUpdaterInstance = null;
+let autoUpdaterWired = false;
+
+function getCurrentAppVersion() {
+  try {
+    if (app && typeof app.getVersion === 'function') {
+      const v = app.getVersion();
+      if (v && typeof v === 'string') return v;
+    }
+  } catch (_) {}
+  return pkgInfo.version || '2.8.0';
+}
+
+let updateState = {
+  supported: false,
+  platform: 'desktop',
+  currentVersion: getCurrentAppVersion(),
+  status: 'idle', // 'idle' | 'checking' | 'available' | 'not-available' | 'downloading' | 'downloaded' | 'error' | 'unsupported'
+  availableVersion: '',
+  progress: 0,
+  releaseNotes: '',
+  message: '',
+  error: '',
+  checkedAt: null
+};
 
 // Mutex async en memoria para serializar operaciones read-modify-write en disco
 let dataLockQueue = Promise.resolve();
@@ -154,6 +185,8 @@ const DEFAULT_DATA = {
   chat: [],
   songs: songData.DEFAULT_SONGS,
   liturgicalScripts: [],
+  attendance: [],
+  finance: [],
   saintOfTheDay: null,
   dailyReadings: null,
   settings: {
@@ -165,6 +198,7 @@ const DEFAULT_DATA = {
     backgroundStyle: 'tinted', // 'tinted' | 'neutral'
     showWelcome: true,
     notifications: true,
+    minimizeToTray: false,
     reminderDaysBefore: 3,
     workspace: {
       id: '',
@@ -551,6 +585,7 @@ function loadData() {
       }
       const merged = shallowMerge(DEFAULT_DATA, parsed);
       unrecoveredEncryptedApiKey = merged?.settings?.cloud?.__unrecoveredEncryptedApiKey || null;
+      minimizeToTrayEnabled = Boolean(merged?.settings?.minimizeToTray);
       return merged;
     } catch (err) {
       console.error('Error al cargar pastoral-data.json:', err);
@@ -563,6 +598,7 @@ function loadData() {
   }
   const initialData = cloneDeep(DEFAULT_DATA);
   unrecoveredEncryptedApiKey = null;
+  minimizeToTrayEnabled = Boolean(initialData?.settings?.minimizeToTray);
   saveDataAtomic(initialData);
   return initialData;
 }
@@ -574,6 +610,7 @@ function loadData() {
 function saveDataAtomic(data) {
   ensureDirectories();
   const payload = cloneDeep(data || DEFAULT_DATA);
+  minimizeToTrayEnabled = Boolean(payload?.settings?.minimizeToTray);
   payload.deletedIds = pruneDeletedIds(payload.deletedIds);
   if (payload.settings && payload.settings.cloud && typeof payload.settings.cloud.apiKey === 'string') {
     const rawKey = payload.settings.cloud.apiKey;
@@ -668,6 +705,8 @@ function mergeBackupData(existingLocal, importedRaw) {
       : (Array.isArray(baseLocal.songs) ? baseLocal.songs : cloneDeep(songData.DEFAULT_SONGS)),
     liturgicalScripts: mergeCollectionById(baseLocal.liturgicalScripts, incoming.liturgicalScripts)
       .filter(s => s && s.id && !String(s.id).startsWith('template-')),
+    attendance: mergeCollectionById(baseLocal.attendance, incoming.attendance),
+    finance: mergeCollectionById(baseLocal.finance, incoming.finance),
     chat: mergeChat(baseLocal.chat, incoming.chat),
     saintOfTheDay: baseLocal.saintOfTheDay || incoming.saintOfTheDay || null,
     dailyReadings: baseLocal.dailyReadings || incoming.dailyReadings || null
@@ -677,7 +716,7 @@ function mergeBackupData(existingLocal, importedRaw) {
     ...(incoming.deletedIds && typeof incoming.deletedIds === 'object' ? incoming.deletedIds : {}),
     ...(baseLocal.deletedIds && typeof baseLocal.deletedIds === 'object' ? baseLocal.deletedIds : {})
   });
-  ['notes', 'events', 'tasks', 'groups', 'persons', 'songs', 'liturgicalScripts'].forEach(col => {
+  ['notes', 'events', 'tasks', 'groups', 'persons', 'songs', 'liturgicalScripts', 'attendance', 'finance'].forEach(col => {
     (merged[col] || []).forEach(item => {
       if (item && item.id) delete mergedDeleted[String(item.id)];
     });
@@ -872,8 +911,13 @@ async function createWindow() {
     }
   });
 
+  mainWindow.on('close', (event) => {
+    handleWindowCloseToTray(event, mainWindow);
+  });
+
   mainWindow.on('closed', () => {
     mainWindow = null;
+    closeExternalProjectorWindow();
     if (currentChatAbortController) {
       currentChatAbortController.abort();
       currentChatAbortController = null;
@@ -887,29 +931,490 @@ async function createWindow() {
   }
 }
 
+function showAndFocusMainWindow() {
+  if (!mainWindow || (typeof mainWindow.isDestroyed === 'function' && mainWindow.isDestroyed())) {
+    createWindow();
+    return;
+  }
+  try {
+    if (typeof mainWindow.isMinimized === 'function' && mainWindow.isMinimized()) {
+      mainWindow.restore();
+    }
+    if (typeof mainWindow.show === 'function') {
+      mainWindow.show();
+    }
+    if (typeof mainWindow.focus === 'function') {
+      mainWindow.focus();
+    }
+  } catch (err) {
+    mainLogger.warn('[tray] No se pudo enfocar mainWindow:', err.message);
+  }
+}
+
+function dispatchAppAction(action, payload = {}) {
+  showAndFocusMainWindow();
+  if (mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents && typeof mainWindow.webContents.send === 'function') {
+    mainWindow.webContents.send('pastoral:app-action', { action, ...payload });
+  }
+}
+
+function handleWindowCloseToTray(event, win = mainWindow) {
+  if (!isQuitting && minimizeToTrayEnabled && tray && win && (typeof win.isDestroyed !== 'function' || !win.isDestroyed())) {
+    if (event && typeof event.preventDefault === 'function') {
+      event.preventDefault();
+    }
+    if (typeof win.hide === 'function') {
+      win.hide();
+    }
+    return true;
+  }
+  return false;
+}
+
+function createTray() {
+  if (tray || typeof Tray !== 'function') return tray;
+  try {
+    const icoPath = path.join(__dirname, 'build', 'icon.ico');
+    const pngPath = path.join(__dirname, 'build', 'icon.png');
+    const chosenPath = fs.existsSync(icoPath) ? icoPath : (fs.existsSync(pngPath) ? pngPath : icoPath);
+    let trayIcon = chosenPath;
+    if (nativeImage && typeof nativeImage.createFromPath === 'function') {
+      const img = nativeImage.createFromPath(chosenPath);
+      if (img && (typeof img.isEmpty !== 'function' || !img.isEmpty())) {
+        trayIcon = img;
+      }
+    }
+    tray = new Tray(trayIcon);
+    if (typeof tray.setToolTip === 'function') {
+      tray.setToolTip('Organizador Pastoral');
+    }
+    if (Menu && typeof Menu.buildFromTemplate === 'function' && typeof tray.setContextMenu === 'function') {
+      const contextMenu = Menu.buildFromTemplate([
+        { label: 'Abrir Organizador Pastoral', click: () => showAndFocusMainWindow() },
+        { type: 'separator' },
+        { label: 'Nuevo evento', click: () => dispatchAppAction('new-event') },
+        { label: 'Nueva nota', click: () => dispatchAppAction('new-note') },
+        { type: 'separator' },
+        {
+          label: 'Comprobar actualizaciones',
+          click: () => {
+            showAndFocusMainWindow();
+            checkForAppUpdates({ manual: true }).catch(() => {});
+          }
+        },
+        { type: 'separator' },
+        {
+          label: 'Salir',
+          click: () => {
+            isQuitting = true;
+            app.quit();
+          }
+        }
+      ]);
+      tray.setContextMenu(contextMenu);
+    }
+    if (typeof tray.on === 'function') {
+      tray.on('click', () => showAndFocusMainWindow());
+      tray.on('double-click', () => showAndFocusMainWindow());
+    }
+    return tray;
+  } catch (err) {
+    mainLogger.warn('[tray] No se pudo inicializar bandeja del sistema:', err.message);
+    tray = null;
+    return null;
+  }
+}
+
+function emitUpdateStatus(patch = {}) {
+  updateState = {
+    ...updateState,
+    ...patch,
+    currentVersion: getCurrentAppVersion()
+  };
+  if (mainWindow && (typeof mainWindow.isDestroyed !== 'function' || !mainWindow.isDestroyed()) && mainWindow.webContents && typeof mainWindow.webContents.send === 'function') {
+    mainWindow.webContents.send('pastoral:update-status', { ...updateState });
+  }
+  return { ...updateState };
+}
+
+function getUpdateState() {
+  return {
+    ...updateState,
+    supported: Boolean(app && app.isPackaged && getAutoUpdater()),
+    currentVersion: getCurrentAppVersion()
+  };
+}
+
+function getAutoUpdater() {
+  if (autoUpdaterInstance) return autoUpdaterInstance;
+  try {
+    const mod = require('electron-updater');
+    if (mod && mod.autoUpdater) {
+      autoUpdaterInstance = mod.autoUpdater;
+      return autoUpdaterInstance;
+    }
+  } catch (err) {
+    mainLogger.warn('[updater] electron-updater no disponible:', err.message);
+  }
+  return null;
+}
+
+function normalizeReleaseNotes(notes) {
+  if (!notes) return '';
+  if (typeof notes === 'string') return notes.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 600);
+  if (Array.isArray(notes)) {
+    return notes.map((n) => (typeof n === 'string' ? n : (n?.note || ''))).join(' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 600);
+  }
+  return '';
+}
+
+function setupAutoUpdater(injectedUpdater = null) {
+  const updater = injectedUpdater || getAutoUpdater();
+  if (!updater) return null;
+  if (injectedUpdater) {
+    autoUpdaterInstance = injectedUpdater;
+    autoUpdaterWired = false;
+  }
+  if (autoUpdaterWired) return updater;
+
+  updater.autoDownload = false;
+  updater.autoInstallOnAppQuit = true;
+
+  if (typeof updater.on === 'function') {
+    updater.on('checking-for-update', () => {
+      emitUpdateStatus({
+        supported: true,
+        status: 'checking',
+        message: 'Buscando nuevas versiones...',
+        error: '',
+        checkedAt: new Date().toISOString()
+      });
+    });
+
+    updater.on('update-available', (info = {}) => {
+      const version = String(info.version || '').trim();
+      emitUpdateStatus({
+        supported: true,
+        status: 'available',
+        availableVersion: version,
+        progress: 0,
+        releaseNotes: normalizeReleaseNotes(info.releaseNotes),
+        message: version ? `Nueva versión v${version} disponible.` : 'Hay una nueva versión disponible.',
+        error: '',
+        checkedAt: new Date().toISOString()
+      });
+      if (Notification && typeof Notification.isSupported === 'function' && Notification.isSupported()) {
+        try {
+          new Notification({
+            title: 'Actualización disponible — Organizador Pastoral',
+            body: version ? `La versión v${version} está lista para descargarse desde Ajustes.` : 'Hay una actualización disponible.'
+          }).show();
+        } catch (_) {}
+      }
+    });
+
+    updater.on('update-not-available', () => {
+      emitUpdateStatus({
+        supported: true,
+        status: 'not-available',
+        availableVersion: '',
+        progress: 0,
+        message: `Tienes la versión más reciente (v${getCurrentAppVersion()}).`,
+        error: '',
+        checkedAt: new Date().toISOString()
+      });
+    });
+
+    updater.on('download-progress', (progressObj = {}) => {
+      const pct = Math.max(0, Math.min(100, Math.round(Number(progressObj.percent) || 0)));
+      emitUpdateStatus({
+        supported: true,
+        status: 'downloading',
+        progress: pct,
+        message: `Descargando actualización (${pct}%)...`,
+        error: ''
+      });
+    });
+
+    updater.on('update-downloaded', (info = {}) => {
+      const version = String(info.version || updateState.availableVersion || '').trim();
+      emitUpdateStatus({
+        supported: true,
+        status: 'downloaded',
+        availableVersion: version,
+        progress: 100,
+        message: version ? `Versión v${version} descargada. Reinicia para instalar.` : 'Actualización descargada. Reinicia para instalar.',
+        error: ''
+      });
+      if (Notification && typeof Notification.isSupported === 'function' && Notification.isSupported()) {
+        try {
+          new Notification({
+            title: 'Actualización lista — Organizador Pastoral',
+            body: version ? `v${version} se instaló en espera. Reinicia la app cuando gustes.` : 'Reinicia la app para aplicar la actualización.'
+          }).show();
+        } catch (_) {}
+      }
+    });
+
+    updater.on('error', (err) => {
+      const msg = err?.message ? String(err.message) : 'Error desconocido al comprobar actualizaciones.';
+      mainLogger.warn('[updater] Error:', msg);
+      emitUpdateStatus({
+        supported: Boolean(app && app.isPackaged),
+        status: 'error',
+        message: 'No se pudo completar la comprobación de actualizaciones.',
+        error: msg
+      });
+    });
+  }
+
+  autoUpdaterWired = true;
+  return updater;
+}
+
+async function checkForAppUpdates({ manual = false } = {}) {
+  const updater = setupAutoUpdater();
+  if (!app || !app.isPackaged) {
+    return emitUpdateStatus({
+      supported: false,
+      status: 'unsupported',
+      message: manual
+        ? 'Las actualizaciones automáticas solo están disponibles en el instalador oficial de Windows.'
+        : '',
+      error: '',
+      checkedAt: new Date().toISOString()
+    });
+  }
+  if (!updater || typeof updater.checkForUpdates !== 'function') {
+    return emitUpdateStatus({
+      supported: false,
+      status: 'unsupported',
+      message: 'El módulo de actualizaciones no está disponible en esta compilación.',
+      error: ''
+    });
+  }
+  try {
+    await updater.checkForUpdates();
+    return getUpdateState();
+  } catch (err) {
+    return emitUpdateStatus({
+      supported: true,
+      status: 'error',
+      message: 'No se pudo conectar con GitHub Releases.',
+      error: err?.message || String(err)
+    });
+  }
+}
+
+async function downloadAppUpdate() {
+  const updater = setupAutoUpdater();
+  if (!app || !app.isPackaged || !updater || typeof updater.downloadUpdate !== 'function') {
+    return emitUpdateStatus({
+      supported: false,
+      status: 'unsupported',
+      message: 'Descarga automática disponible solo en la versión instalada de Windows.'
+    });
+  }
+  try {
+    emitUpdateStatus({ supported: true, status: 'downloading', progress: 0, message: 'Iniciando descarga...', error: '' });
+    await updater.downloadUpdate();
+    return getUpdateState();
+  } catch (err) {
+    return emitUpdateStatus({
+      supported: true,
+      status: 'error',
+      message: 'Error al descargar la actualización.',
+      error: err?.message || String(err)
+    });
+  }
+}
+
+function installAppUpdate() {
+  const updater = setupAutoUpdater();
+  if (!app || !app.isPackaged || !updater || typeof updater.quitAndInstall !== 'function') {
+    return { success: false, message: 'Instalación automática disponible solo en la versión instalada.' };
+  }
+  isQuitting = true;
+  updater.quitAndInstall(false, true);
+  return { success: true };
+}
+
 // Inicialización de la aplicación
 app.whenReady().then(() => {
   ensureDirectories();
+  loadData();
   checkDailyBackup();
+  createTray();
   createWindow();
 
+  if (app.isPackaged) {
+    setTimeout(() => {
+      checkForAppUpdates({ manual: false }).catch(() => {});
+    }, 12000);
+  }
+
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    if (BrowserWindow.getAllWindows().length === 0) {
+      createWindow();
+    } else {
+      showAndFocusMainWindow();
+    }
   });
 });
 
+app.on('before-quit', () => {
+  isQuitting = true;
+});
+
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') {
+  if (process.platform !== 'darwin' && (!minimizeToTrayEnabled || !tray || isQuitting)) {
     app.quit();
   }
 });
 
 app.on('will-quit', () => {
+  closeExternalProjectorWindow();
+  if (tray) {
+    try { tray.destroy(); } catch (_) {}
+    tray = null;
+  }
   if (localServer) {
     try { localServer.close(); } catch (_) {}
     localServer = null;
   }
 });
+
+// ========================================================
+// Proyector Multipantalla (Segunda Pantalla en Electron)
+// ========================================================
+
+function getProjectorDisplays() {
+  try {
+    if (screen && typeof screen.getAllDisplays === 'function') {
+      const all = screen.getAllDisplays() || [];
+      const primary = typeof screen.getPrimaryDisplay === 'function' ? screen.getPrimaryDisplay() : all[0];
+      const primaryId = primary?.id;
+      const mapped = all.map((d, idx) => ({
+        id: d.id,
+        index: idx,
+        isPrimary: d.id === primaryId,
+        bounds: d.bounds || { x: 0, y: 0, width: 1280, height: 720 },
+        label: d.label || (d.id === primaryId ? 'Pantalla principal' : `Pantalla externa ${idx}`)
+      }));
+      const external = mapped.find((d) => !d.isPrimary) || null;
+      return {
+        count: mapped.length,
+        hasExternal: Boolean(external),
+        externalDisplay: external,
+        displays: mapped
+      };
+    }
+  } catch (err) {
+    mainLogger.warn('[projector] Error leyendo pantallas:', err.message);
+  }
+  return { count: 1, hasExternal: false, externalDisplay: null, displays: [] };
+}
+
+function sendProjectorState(statePayload) {
+  if (statePayload && typeof statePayload === 'object') {
+    lastProjectorState = statePayload;
+  }
+  if (projectorWindow && (typeof projectorWindow.isDestroyed !== 'function' || !projectorWindow.isDestroyed())) {
+    if (projectorWindow.webContents && typeof projectorWindow.webContents.send === 'function') {
+      projectorWindow.webContents.send('pastoral:projector-state', lastProjectorState);
+      return { success: true, open: true };
+    }
+  }
+  return { success: true, open: false };
+}
+
+function closeExternalProjectorWindow() {
+  if (projectorWindow && (typeof projectorWindow.isDestroyed !== 'function' || !projectorWindow.isDestroyed())) {
+    try {
+      projectorWindow.close();
+    } catch (_) {}
+  }
+  projectorWindow = null;
+  return { success: true };
+}
+
+async function openExternalProjectorWindow(initialState = null) {
+  if (initialState && typeof initialState === 'object') {
+    lastProjectorState = initialState;
+  }
+  const displaysInfo = getProjectorDisplays();
+
+  if (projectorWindow && (typeof projectorWindow.isDestroyed !== 'function' || !projectorWindow.isDestroyed())) {
+    if (typeof projectorWindow.show === 'function') projectorWindow.show();
+    if (typeof projectorWindow.focus === 'function') projectorWindow.focus();
+    if (lastProjectorState) sendProjectorState(lastProjectorState);
+    return {
+      success: true,
+      reused: true,
+      hasExternal: displaysInfo.hasExternal,
+      displayCount: displaysInfo.count
+    };
+  }
+
+  const port = await startLocalServer();
+  const ext = displaysInfo.externalDisplay;
+  const winOpts = {
+    title: 'Proyector Asamblea — Organizador Pastoral',
+    backgroundColor: '#05070b',
+    icon: path.join(__dirname, 'build', 'icon.ico'),
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true
+    }
+  };
+
+  if (ext && ext.bounds) {
+    winOpts.x = ext.bounds.x;
+    winOpts.y = ext.bounds.y;
+    winOpts.width = ext.bounds.width;
+    winOpts.height = ext.bounds.height;
+    winOpts.fullscreen = true;
+  } else {
+    winOpts.width = 1024;
+    winOpts.height = 640;
+  }
+
+  projectorWindow = new BrowserWindow(winOpts);
+  projectorWindow.loadURL(`http://localhost:${port}/projector.html`);
+
+  if (projectorWindow.webContents && typeof projectorWindow.webContents.setWindowOpenHandler === 'function') {
+    projectorWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  }
+  if (projectorWindow.webContents && typeof projectorWindow.webContents.on === 'function') {
+    projectorWindow.webContents.on('will-navigate', (event, url) => {
+      if (!isAllowedLocalNavigation(url, port)) {
+        if (event && typeof event.preventDefault === 'function') event.preventDefault();
+      }
+    });
+    projectorWindow.webContents.on('did-finish-load', () => {
+      if (lastProjectorState) {
+        sendProjectorState(lastProjectorState);
+      }
+    });
+  }
+
+  projectorWindow.on('closed', () => {
+    projectorWindow = null;
+    if (mainWindow && (typeof mainWindow.isDestroyed !== 'function' || !mainWindow.isDestroyed()) && mainWindow.webContents && typeof mainWindow.webContents.send === 'function') {
+      mainWindow.webContents.send('pastoral:projector-closed', { at: Date.now() });
+    }
+  });
+
+  return {
+    success: true,
+    reused: false,
+    hasExternal: displaysInfo.hasExternal,
+    displayCount: displaysInfo.count
+  };
+}
 
 // ========================================================
 // IPC Handlers: Datos y Persistencia
@@ -1139,15 +1644,52 @@ ipcMain.handle('pastoral:print-to-pdf', async (event, defaultName = 'reporte-pas
   if (canceled || !filePath) return { success: false, canceled: true };
 
   try {
+    let schoolName = 'Pastoral Escolar';
+    try {
+      const current = loadData();
+      if (current?.settings?.schoolName && String(current.settings.schoolName).trim()) {
+        schoolName = String(current.settings.schoolName).trim();
+      }
+    } catch (_) {}
+    const escFooter = (s) => String(s || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+    const todayStr = new Date().toLocaleDateString('es-ES');
+    const footerTemplate = `
+      <div style="width:100%; box-sizing:border-box; padding:0 16mm; font-family:'Segoe UI',system-ui,-apple-system,sans-serif; font-size:8.2px; color:#64748b;">
+        <div style="border-top:0.75px solid #e2e8f0; padding-top:5px; display:flex; justify-content:space-between; align-items:center; width:100%;">
+          <span>${escFooter(schoolName)} <span style="color:#c19a53; font-weight:700;">&middot;</span> Organizador Pastoral <span style="color:#c19a53; font-weight:700;">&middot;</span> ${escFooter(todayStr)}</span>
+          <span>P&aacute;gina <span class="pageNumber"></span> de <span class="totalPages"></span></span>
+        </div>
+      </div>
+    `;
+
     const pdfData = await mainWindow.webContents.printToPDF({
       printBackground: true,
       preferCSSPageSize: true,
       pageSize: 'A4',
-      margins: { top: 0.35, bottom: 0.35, left: 0.4, right: 0.4 }
+      margins: {
+        marginType: 'custom',
+        top: 0.63,
+        bottom: 0.72,
+        left: 0.63,
+        right: 0.63
+      },
+      displayHeaderFooter: true,
+      headerTemplate: '<div></div>',
+      footerTemplate
     });
     fs.writeFileSync(filePath, pdfData);
     return { success: true, filePath };
   } catch (err) {
+    if (err && (err.code === 'EBUSY' || err.code === 'EPERM')) {
+      return {
+        success: false,
+        error: 'No se pudo sobrescribir el archivo porque está abierto en otro programa. Ciérralo o guárdalo con otro nombre.'
+      };
+    }
     return { success: false, error: err.message };
   }
 });
@@ -1942,7 +2484,12 @@ ipcMain.handle('pastoral:ai-chat-start', async (_event, params = {}) => {
             role: toolArgs.role || '',
             group: toolArgs.group || '',
             contact: toolArgs.contact || '',
-            notes: toolArgs.notes || ''
+            notes: toolArgs.notes || '',
+            sacraments: Array.isArray(toolArgs.sacraments) ? toolArgs.sacraments.map(s => String(s || '').trim()).filter(Boolean) : [],
+            sacramentNotes: toolArgs.sacramentNotes ? String(toolArgs.sacramentNotes) : '',
+            retreatAuthorization: Boolean(toolArgs.retreatAuthorization),
+            emergencyContact: toolArgs.emergencyContact ? String(toolArgs.emergencyContact) : '',
+            medicalNotes: toolArgs.medicalNotes ? String(toolArgs.medicalNotes) : ''
           };
           currentData.persons.push(newPerson);
           saveDataAtomic(currentData);
@@ -1962,6 +2509,11 @@ ipcMain.handle('pastoral:ai-chat-start', async (_event, params = {}) => {
           if (toolArgs.group !== undefined) item.group = toolArgs.group;
           if (toolArgs.contact !== undefined) item.contact = toolArgs.contact;
           if (toolArgs.notes !== undefined) item.notes = toolArgs.notes;
+          if (Array.isArray(toolArgs.sacraments)) item.sacraments = toolArgs.sacraments.map(s => String(s || '').trim()).filter(Boolean);
+          if (toolArgs.sacramentNotes !== undefined) item.sacramentNotes = String(toolArgs.sacramentNotes || '');
+          if (toolArgs.retreatAuthorization !== undefined) item.retreatAuthorization = Boolean(toolArgs.retreatAuthorization);
+          if (toolArgs.emergencyContact !== undefined) item.emergencyContact = String(toolArgs.emergencyContact || '');
+          if (toolArgs.medicalNotes !== undefined) item.medicalNotes = String(toolArgs.medicalNotes || '');
           saveDataAtomic(currentData);
           if (mainWindow && !mainWindow.isDestroyed()) {
             mainWindow.webContents.send('pastoral:data-updated', { type: 'person', action: 'updated', item });
@@ -1986,13 +2538,22 @@ ipcMain.handle('pastoral:ai-chat-start', async (_event, params = {}) => {
 
         // --- CANTOS / CANCIONERO ---
         if (toolName === 'create_song') {
+          const sanitizeMediaUrl = (raw) => {
+            const s = String(raw || '').trim();
+            return s && isSafeHttpUrl(s) ? s : '';
+          };
+          const rawCapo = parseInt(toolArgs.capo, 10);
+          const safeCapo = Number.isFinite(rawCapo) ? Math.min(7, Math.max(0, rawCapo)) : 0;
           const newSong = {
             id,
             title: toolArgs.title || 'Nuevo Canto',
             author: toolArgs.author || '',
             category: toolArgs.category || 'Entrada',
             key: toolArgs.key || 'C',
+            capo: safeCapo,
             tempo: toolArgs.tempo || '',
+            audioUrl: sanitizeMediaUrl(toolArgs.audioUrl),
+            sheetUrl: sanitizeMediaUrl(toolArgs.sheetUrl),
             lyricsWithChords: toolArgs.lyrics ?? toolArgs.lyricsWithChords ?? ''
           };
           if (!Array.isArray(currentData.songs)) currentData.songs = [];
@@ -2013,7 +2574,19 @@ ipcMain.handle('pastoral:ai-chat-start', async (_event, params = {}) => {
           if (toolArgs.author !== undefined) item.author = toolArgs.author;
           if (toolArgs.category !== undefined) item.category = toolArgs.category;
           if (toolArgs.key !== undefined) item.key = toolArgs.key;
+          if (toolArgs.capo !== undefined) {
+            const c = parseInt(toolArgs.capo, 10);
+            if (Number.isFinite(c)) item.capo = Math.min(7, Math.max(0, c));
+          }
           if (toolArgs.tempo !== undefined) item.tempo = toolArgs.tempo;
+          if (toolArgs.audioUrl !== undefined) {
+            const u = String(toolArgs.audioUrl || '').trim();
+            item.audioUrl = u && isSafeHttpUrl(u) ? u : '';
+          }
+          if (toolArgs.sheetUrl !== undefined) {
+            const u = String(toolArgs.sheetUrl || '').trim();
+            item.sheetUrl = u && isSafeHttpUrl(u) ? u : '';
+          }
           const nextLyrics = toolArgs.lyrics !== undefined ? toolArgs.lyrics : toolArgs.lyricsWithChords;
           if (nextLyrics !== undefined) item.lyricsWithChords = nextLyrics;
           saveDataAtomic(currentData);
@@ -2088,7 +2661,7 @@ ipcMain.handle('pastoral:ai-chat-start', async (_event, params = {}) => {
           const limit = Math.min(50, Math.max(1, parseInt(toolArgs.limit, 10) || 25));
 
           const targetMods = mod === 'all'
-            ? ['events', 'notes', 'tasks', 'groups', 'persons', 'songs', 'liturgicalScripts']
+            ? ['events', 'notes', 'tasks', 'groups', 'persons', 'attendance', 'finance', 'songs', 'liturgicalScripts']
             : [mod];
 
           const matches = [];
@@ -2106,9 +2679,10 @@ ipcMain.handle('pastoral:ai-chat-start', async (_event, params = {}) => {
               matches.push({
                 module: m,
                 id: rec.id,
-                title: rec.title || rec.name || 'Sin título',
+                title: rec.title || rec.name || rec.activity || rec.description || 'Sin título',
                 date: recDate || undefined,
-                category: rec.category || rec.type || rec.role || undefined,
+                category: rec.category || rec.type || rec.role || rec.groupName || undefined,
+                amount: typeof rec.amount === 'number' ? rec.amount : undefined,
                 sacraments: Array.isArray(rec.sacraments) ? rec.sacraments : undefined
               });
               if (matches.length >= limit) break;
@@ -2163,6 +2737,172 @@ ipcMain.handle('pastoral:ai-chat-start', async (_event, params = {}) => {
           return `Vista previa interactiva abierta con ${previewEvents.length} evento(s) (${dupCount} duplicado(s) detectados). El usuario podrá editar fechas/títulos y confirmar el guardado desde la tabla.`;
         }
 
+        // --- ASISTENCIA PASTORAL ---
+        if (toolName === 'create_attendance_session') {
+          if (!Array.isArray(currentData.attendance)) currentData.attendance = [];
+          const nowIso = new Date().toISOString();
+          const validStatuses = new Set(['present', 'late', 'absent', 'excused']);
+          const persons = Array.isArray(currentData.persons) ? currentData.persons : [];
+          const rawGroupName = String(toolArgs.groupName || 'General').trim();
+          const matchedGroup = (currentData.groups || []).find(g =>
+            g && cloudManager.normalizeSearchText(g.name) === cloudManager.normalizeSearchText(rawGroupName)
+          );
+          const records = Array.isArray(toolArgs.records)
+            ? toolArgs.records
+                .filter(r => r && r.name)
+                .map(r => {
+                  const cleanName = String(r.name).trim().slice(0, 140);
+                  const matchedPerson = persons.find(p =>
+                    p && cloudManager.normalizeSearchText(p.name) === cloudManager.normalizeSearchText(cleanName)
+                  );
+                  const rawStatus = String(r.status || 'present').trim().toLowerCase();
+                  return {
+                    personId: matchedPerson ? String(matchedPerson.id || '') : '',
+                    name: cleanName,
+                    status: validStatuses.has(rawStatus) ? rawStatus : 'present'
+                  };
+                })
+            : [];
+          const newSession = {
+            id: `att_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            date: normalizeYmdDate(toolArgs.date || '') || nowIso.slice(0, 10),
+            groupId: matchedGroup ? String(matchedGroup.id || '') : '',
+            groupName: rawGroupName.slice(0, 140),
+            title: String(toolArgs.title || 'Encuentro Pastoral').trim().slice(0, 180),
+            notes: String(toolArgs.notes || '').trim().slice(0, 1000),
+            records,
+            createdAt: nowIso,
+            updatedAt: nowIso
+          };
+          currentData.attendance.unshift(newSession);
+          saveDataAtomic(currentData);
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send('pastoral:data-updated', { type: 'attendance', action: 'created', item: newSession });
+          }
+          return `Sesión de asistencia "${newSession.title}" (${newSession.groupName}, ${newSession.date}) registrada con ${records.length} participante(s).`;
+        }
+
+        if (toolName === 'delete_attendance_session') {
+          const { item, index } = findEntity(currentData.attendance, toolArgs.id, 'title', toolArgs.search_title || toolArgs.title);
+          if (!item) {
+            return `No se encontró la sesión de asistencia "${toolArgs.search_title || toolArgs.id}" para eliminar.`;
+          }
+          const removedTitle = item.title;
+          recordDeletedId(currentData, item.id);
+          currentData.attendance.splice(index, 1);
+          saveDataAtomic(currentData);
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send('pastoral:data-updated', { type: 'attendance', action: 'deleted', id: item.id });
+          }
+          return `Sesión de asistencia "${removedTitle}" eliminada correctamente.`;
+        }
+
+        // --- FINANZAS Y COLECTAS ---
+        if (toolName === 'create_finance_entry') {
+          if (!Array.isArray(currentData.finance)) currentData.finance = [];
+          const nowIso = new Date().toISOString();
+          const type = String(toolArgs.type || '').trim().toLowerCase() === 'expense' ? 'expense' : 'income';
+          const numAmount = Number(typeof toolArgs.amount === 'string' ? toolArgs.amount.replace(/,/g, '.').trim() : toolArgs.amount);
+          if (!Number.isFinite(numAmount) || numAmount < 0) {
+            return 'Error: el monto del movimiento financiero debe ser un número válido mayor o igual a 0.';
+          }
+          const amount = Math.round(numAmount * 100) / 100;
+          const newEntry = {
+            id: `fin_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            date: normalizeYmdDate(toolArgs.date || '') || nowIso.slice(0, 10),
+            type,
+            category: String(toolArgs.category || 'Otro').trim().slice(0, 60) || 'Otro',
+            activity: String(toolArgs.activity || '').trim().slice(0, 140),
+            description: String(toolArgs.description || '').trim().slice(0, 300),
+            amount,
+            responsible: String(toolArgs.responsible || '').trim().slice(0, 120),
+            createdAt: nowIso,
+            updatedAt: nowIso
+          };
+          currentData.finance.unshift(newEntry);
+          saveDataAtomic(currentData);
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send('pastoral:data-updated', { type: 'finance', action: 'created', item: newEntry });
+          }
+          return `${type === 'expense' ? 'Egreso' : 'Ingreso'} de ${amount} registrado en Finanzas (${newEntry.activity || newEntry.category}, ${newEntry.date}).`;
+        }
+
+        if (toolName === 'delete_finance_entry') {
+          const list = Array.isArray(currentData.finance) ? currentData.finance : [];
+          let found = findEntity(list, toolArgs.id, 'activity', toolArgs.search_query || toolArgs.activity);
+          if (!found.item && toolArgs.search_query) {
+            found = findEntity(list, null, 'description', toolArgs.search_query);
+          }
+          if (!found.item) {
+            return `No se encontró el movimiento financiero "${toolArgs.search_query || toolArgs.id}" para eliminar.`;
+          }
+          const removedLabel = found.item.activity || found.item.description || found.item.category || found.item.id;
+          recordDeletedId(currentData, found.item.id);
+          currentData.finance.splice(found.index, 1);
+          saveDataAtomic(currentData);
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send('pastoral:data-updated', { type: 'finance', action: 'deleted', id: found.item.id });
+          }
+          return `Movimiento financiero "${removedLabel}" eliminado correctamente.`;
+        }
+
+        // --- PREFERENCIAS SEGURAS DE LA APP ---
+        if (toolName === 'update_app_settings') {
+          if (!currentData.settings || typeof currentData.settings !== 'object') {
+            currentData.settings = {};
+          }
+          const ALLOWED_PALETTES = new Set(['amber', 'emerald', 'sky', 'purple', 'rose', 'orange', 'cyan']);
+          const updatedKeys = [];
+          if (typeof toolArgs.schoolName === 'string' && toolArgs.schoolName.trim()) {
+            currentData.settings.schoolName = toolArgs.schoolName.trim().slice(0, 120);
+            updatedKeys.push('schoolName');
+          }
+          if (typeof toolArgs.pastorName === 'string' && toolArgs.pastorName.trim()) {
+            currentData.settings.pastorName = toolArgs.pastorName.trim().slice(0, 120);
+            updatedKeys.push('pastorName');
+          }
+          if (toolArgs.theme === 'dark' || toolArgs.theme === 'light') {
+            currentData.settings.theme = toolArgs.theme;
+            updatedKeys.push('theme');
+          }
+          if (typeof toolArgs.colorPalette === 'string' && ALLOWED_PALETTES.has(toolArgs.colorPalette)) {
+            currentData.settings.colorPalette = toolArgs.colorPalette;
+            updatedKeys.push('colorPalette');
+          }
+          if (toolArgs.reminderDaysBefore !== undefined) {
+            const days = parseInt(toolArgs.reminderDaysBefore, 10);
+            if (Number.isFinite(days)) {
+              currentData.settings.reminderDaysBefore = Math.min(14, Math.max(0, days));
+              updatedKeys.push('reminderDaysBefore');
+            }
+          }
+          if (typeof toolArgs.notifications === 'boolean') {
+            currentData.settings.notifications = toolArgs.notifications;
+            updatedKeys.push('notifications');
+          }
+          if (typeof toolArgs.minimizeToTray === 'boolean') {
+            currentData.settings.minimizeToTray = toolArgs.minimizeToTray;
+            updatedKeys.push('minimizeToTray');
+          }
+          if (updatedKeys.length === 0) {
+            return 'No se aplicaron cambios porque no se recibieron preferencias seguras válidas (las claves API y credenciales no pueden modificarse por chat).';
+          }
+          saveDataAtomic(currentData);
+          const safeSettingsSnapshot = {
+            schoolName: currentData.settings.schoolName,
+            pastorName: currentData.settings.pastorName,
+            theme: currentData.settings.theme,
+            colorPalette: currentData.settings.colorPalette,
+            reminderDaysBefore: currentData.settings.reminderDaysBefore,
+            notifications: currentData.settings.notifications,
+            minimizeToTray: currentData.settings.minimizeToTray
+          };
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send('pastoral:data-updated', { type: 'settings', action: 'updated', item: safeSettingsSnapshot });
+          }
+          return `Preferencias actualizadas correctamente (${updatedKeys.join(', ')}).`;
+        }
+
         console.warn(`[AI Tools] Herramienta desconocida solicitada: "${rawToolName}" -> "${toolName}"`);
         return `Error: La herramienta "${rawToolName}" no está implementada en el sistema.`;
         });
@@ -2191,6 +2931,46 @@ ipcMain.handle('pastoral:ai-chat-cancel', async () => {
   return { success: false, message: 'No hay generación activa.' };
 });
 
+// ========================================================
+// IPC Handlers: Actualizaciones automáticas (electron-updater)
+// ========================================================
+
+ipcMain.handle('pastoral:update-get-state', async () => {
+  return getUpdateState();
+});
+
+ipcMain.handle('pastoral:update-check', async (_event, options = {}) => {
+  return checkForAppUpdates({ manual: options?.manual !== false });
+});
+
+ipcMain.handle('pastoral:update-download', async () => {
+  return downloadAppUpdate();
+});
+
+ipcMain.handle('pastoral:update-install', async () => {
+  return installAppUpdate();
+});
+
+// ========================================================
+// IPC Handlers: Proyector Multipantalla
+// ========================================================
+
+ipcMain.handle('pastoral:projector-get-displays', async () => {
+  return getProjectorDisplays();
+});
+
+ipcMain.handle('pastoral:projector-open', async (_event, initialState = null) => {
+  return openExternalProjectorWindow(initialState);
+});
+
+ipcMain.handle('pastoral:projector-send-state', async (_event, statePayload = null) => {
+  return sendProjectorState(statePayload);
+});
+
+ipcMain.handle('pastoral:projector-close', async () => {
+  return closeExternalProjectorWindow();
+});
+
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     createRotatingFileLogger,
@@ -2211,6 +2991,17 @@ if (typeof module !== 'undefined' && module.exports) {
     isAllowedAuthPopupUrl,
     isAllowedLocalNavigation,
     evaluateWindowOpen,
-    createWindow
+    createWindow,
+    createTray,
+    handleWindowCloseToTray,
+    setupAutoUpdater,
+    getUpdateState,
+    checkForAppUpdates,
+    downloadAppUpdate,
+    installAppUpdate,
+    getProjectorDisplays,
+    openExternalProjectorWindow,
+    sendProjectorState,
+    closeExternalProjectorWindow
   };
 }

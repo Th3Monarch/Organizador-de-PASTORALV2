@@ -54,6 +54,13 @@
     "portable": {
       "artifactName": "${productName}-Portable-${version}.${ext}"
     },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "Th3Monarch",
+        "repo": "Organizador-de-PASTORALV2"
+      }
+    ],
     "files": [
       "main.js",
       "preload.js",
@@ -65,5 +72,8 @@
       "renderer/**/*",
       "build/**/*"
     ]
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
   }
 }

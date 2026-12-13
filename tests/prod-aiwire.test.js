@@ -353,7 +353,7 @@ async function testDesktopMainAiWiring() {
 async function testPwaAdapterAiWiring() {
   const { pwa, internals } = loadPwaAdapterSandbox();
 
-  assert.strictEqual(internals.PWA_TOOLS.length, 27, 'Deben mantenerse exactamente 27 PWA_TOOLS');
+  assert.strictEqual(internals.PWA_TOOLS.length, 32, 'Deben mantenerse exactamente 32 PWA_TOOLS');
   const createDef = internals.PWA_TOOLS.find(t => t.function.name === 'create_liturgical_script');
   const editDef = internals.PWA_TOOLS.find(t => t.function.name === 'edit_liturgical_script');
   assert(createDef.function.parameters.properties.homilyNotes, 'PWA create_liturgical_script debe declarar homilyNotes');

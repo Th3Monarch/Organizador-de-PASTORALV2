@@ -120,6 +120,7 @@ async function runTests() {
         apiKey: 'AIzaTestKey123',
         model: 'gemini-2.5-flash',
         messages: [{ role: 'user', content: 'Crea 6 notas' }],
+        maxToolSteps: 6,
         onChunk: (c) => chunks.push(c),
         onStatus: (s) => statuses.push(s),
         onToolExecute: async (name, args) => `Creada ${name}: ${args.title}`
@@ -156,6 +157,7 @@ async function runTests() {
         apiKey: 'sk-or-test',
         model: 'openrouter/free',
         messages: [{ role: 'user', content: 'Crea 6 tareas' }],
+        maxToolSteps: 6,
         onChunk: (c) => chunks.push(c),
         onToolExecute: async (_n, a) => `OK ${a.title}`
       });

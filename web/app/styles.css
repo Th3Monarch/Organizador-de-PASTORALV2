@@ -120,7 +120,7 @@ body {
   display: none;
 }
 
-@media (max-width: 768px) {
+@media screen and (max-width: 768px) {
   .app-layout,
   .app-container {
     flex-direction: column !important;
@@ -1001,4 +1001,19 @@ body.theme-dark .mobile-cloud-sync-badge.is-error {
 
 .ios-nav-item {
   user-select: none;
+}
+
+/* Blindaje estricto de impresión PWA: nunca filtrar UI móvil ni modales sobre A4 */
+@media print {
+  .ios-mobile-bottom-nav,
+  .mobile-top-bar,
+  .sidebar,
+  .sidebar-backdrop,
+  .app-layout,
+  .app-container,
+  .modal-backdrop,
+  .toast-container {
+    display: none !important;
+    visibility: hidden !important;
+  }
 }

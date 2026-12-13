@@ -158,6 +158,11 @@
   async function renderPdfPagesAsImages(arrayBuffer, pdfDocInput = null, { maxPages = 6, scale = 1.4, quality = 0.78, onProgress = null, signal = null } = {}) {
     if (typeof document === 'undefined') return [];
     let pdf = pdfDocInput;
+    if (!pdf && typeof global.pdfjsLib === 'undefined' && typeof global.ensurePdfJsLoaded === 'function') {
+      try {
+        await global.ensurePdfJsLoaded();
+      } catch (_) {}
+    }
     if (!pdf && typeof global.pdfjsLib !== 'undefined') {
       pdf = await global.pdfjsLib.getDocument({ data: arrayBuffer }).promise;
     }

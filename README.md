@@ -28,7 +28,7 @@ En la versión `2.8.0`, el código compartido entre **Desktop (Electron)** y **W
 Organizador de Pastoral 2.0V/
 ├── main.js                      # Proceso principal Electron (IPC, safeStorage, OAuth loopback, backups atómicos)
 ├── preload.js                   # Puente contextBridge seguro (window.pastoral)
-├── cloud-manager.js             # Motor IA dual (Gemini 2.5 Flash / OpenRouter, 27 tools, streaming SSE)
+├── cloud-manager.js             # Motor IA dual (Gemini 2.5 Flash / OpenRouter, 32 tools, streaming SSE)
 ├── saint-manager.js             # Consulta de santoral con timeouts y control de tamaño de imágenes
 ├── reading-manager.js           # Lecturas y Evangelio del día
 ├── song-data.js                 # Catálogo base de 25 cantos y transposición armónica
@@ -70,9 +70,9 @@ Organizador de Pastoral 2.0V/
 
 ## 🌟 Funcionalidades Principales
 
-### 1. Asistente Pastoral IA Dual (27 Herramientas)
-- **Proveedores:** **Google Gemini Oficial** (`gemini-2.5-flash` por defecto, streaming SSE y soporte `thoughtSignature`) y **OpenRouter Cloud** (modelos gratuitos y avanzados).
-- **27 Herramientas (Function Calling):** creación/edición de notas, eventos, tareas, cantos, guiones litúrgicos, grupos, personas, búsquedas transversales (`search_records`), vista previa de cronogramas (`preview_batch_events`) y carga por lotes (`batch_create_events`).
+### 1. Asistente Pastoral IA Dual (32 Herramientas Autónomas)
+- **Proveedores:** **Google Gemini Oficial** (`gemini-2.5-flash` por defecto, streaming SSE y soporte `thoughtSignature`) y **OpenRouter Cloud** (modelos gratuitos y avanzados con streaming suavizado 60fps).
+- **32 Herramientas (Function Calling):** creación/edición/eliminación autónoma de notas, eventos, tareas, cantos (incl. cejilla, audio y partitura), guiones litúrgicos, grupos, personas (sacramentos, autorización de retiro y datos médicos), sesiones de asistencia, finanzas/colectas, preferencias seguras, búsquedas transversales (`search_records`), vista previa de cronogramas (`preview_batch_events`) y carga por lotes (`batch_create_events`) en cadena hasta 10 pasos.
 - **Multimodal:** lectura de documentos PDF mediante PDF.js (incluyendo respaldo OCR a imágenes) y análisis de fotografías o actas manuscritas.
 
 ### 2. Espiritualidad, Liturgia y Cantoral

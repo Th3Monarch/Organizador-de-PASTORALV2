@@ -65,6 +65,10 @@ test('web/index.html corrige logo SVG en modo claro, botones CTA y mantiene CSP 
   // Botón Web & iOS usa clase accesible sin inline style
   assert(html.includes('class="btn btn-nav-cta btn-nav-cta-web"'), 'Botón navbar Web & iOS debe usar .btn-nav-cta-web');
   assert(html.includes('aria-controls="nav-links"'), 'Botón hamburguesa debe declarar aria-controls="nav-links"');
+  assert(html.includes('v2.8.0') && html.includes('Organizador.Pastoral-2.8.0-win-x64.exe') && html.includes('Organizador.Pastoral-Portable-2.8.0.exe'),
+    'web/index.html debe apuntar a los instaladores oficiales v2.8.0');
+  assert(html.includes('download-hub-grid') && html.includes('bento-features-grid'),
+    'web/index.html debe incluir el Centro de Descargas y Bento Grid');
 
   // CSP estricta sin inline scripts ni handlers on*=
   assert(html.includes('Content-Security-Policy'), 'Debe conservar meta CSP');

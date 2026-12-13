@@ -23,11 +23,11 @@
   const LAST_SYNC_KEY = 'pastoral_last_sync_at_v1';
   const DELETED_ID_TTL_MS = 90 * 24 * 60 * 60 * 1000;
 
-  const MODULAR_COLLECTIONS = ['notes', 'events', 'tasks', 'groups', 'persons', 'songs', 'liturgicalScripts'];
+  const MODULAR_COLLECTIONS = ['notes', 'events', 'tasks', 'groups', 'persons', 'songs', 'liturgicalScripts', 'attendance', 'finance'];
   const MODULAR_DOC_IDS = ['meta', ...MODULAR_COLLECTIONS];
   const ROLE_PERMISSIONS = {
     coordinador: new Set(MODULAR_DOC_IDS),
-    catequista: new Set(['notes', 'events', 'tasks', 'groups', 'persons']),
+    catequista: new Set(['notes', 'events', 'tasks', 'groups', 'persons', 'attendance']),
     coro: new Set(['songs', 'liturgicalScripts'])
   };
 
@@ -820,7 +820,9 @@
         groups: state.groups || [],
         persons: personsList,
         songs: state.songs || [],
-        liturgicalScripts: state.liturgicalScripts || []
+        liturgicalScripts: state.liturgicalScripts || [],
+        attendance: state.attendance || [],
+        finance: state.finance || []
       };
 
       MODULAR_COLLECTIONS.forEach((colKey) => {
@@ -1219,6 +1221,8 @@
           persons: filterRemote(remoteState.persons || remoteState.people),
           songs: filterRemote(remoteState.songs),
           liturgicalScripts: filterRemote(remoteState.liturgicalScripts),
+          attendance: filterRemote(remoteState.attendance),
+          finance: filterRemote(remoteState.finance),
           customSongs: filterRemote(remoteState.customSongs),
           customTemplates: filterRemote(remoteState.customTemplates),
           settings: {
@@ -1290,6 +1294,8 @@
         persons: mergedPersons,
         songs: mergeById(localState.songs, remoteState.songs),
         liturgicalScripts: mergeById(localState.liturgicalScripts, remoteState.liturgicalScripts),
+        attendance: mergeById(localState.attendance, remoteState.attendance),
+        finance: mergeById(localState.finance, remoteState.finance),
         customSongs: mergeById(localState.customSongs, remoteState.customSongs),
         customTemplates: mergeById(localState.customTemplates, remoteState.customTemplates),
         settings: mergedSettings

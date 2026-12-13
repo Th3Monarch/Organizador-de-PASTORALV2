@@ -488,7 +488,56 @@
 
   // =========================================================================
   // 2. PLANTILLAS HTML PARA IMPRESIÓN / EXPORTACIÓN PDF (ANCHO COMPLETO A4)
+  //    Estilo Institucional Marino (#162d4c) & Dorado (#c19a53)
   // =========================================================================
+
+  const PRINT_EMBLEM_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="#e5c88c" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v18"/><path d="M6 9h12"/></svg>';
+
+  function buildPrintMasthead({ schoolName = 'Pastoral Escolar', title = '', badge = 'Registro Pastoral', meta = '', crimson = false } = {}) {
+    return `
+      <div class="print-top-bar${crimson ? ' print-top-bar--crimson' : ''}"></div>
+      <header class="print-masthead">
+        <div class="print-masthead-brand">
+          <div class="print-emblem${crimson ? ' print-emblem--crimson' : ''}" aria-hidden="true">${PRINT_EMBLEM_SVG}</div>
+          <div class="print-brand-text">
+            <div class="print-institution">${escapeHtml(schoolName)}</div>
+            <h1 class="print-doc-title${crimson ? ' print-doc-title--crimson' : ''}">${escapeHtml(title)}</h1>
+          </div>
+        </div>
+        <div class="print-masthead-meta">
+          <span class="print-doc-badge${crimson ? ' print-doc-badge--crimson' : ''}">${escapeHtml(badge)}</span>
+          ${meta ? `<div class="print-doc-meta">${meta}</div>` : ''}
+        </div>
+      </header>
+    `;
+  }
+
+  function buildPrintFooter(schoolName, docType) {
+    const today = new Date().toLocaleDateString('es-ES');
+    return `
+      <footer class="print-doc-footer">
+        <span>${escapeHtml(schoolName)}<span class="print-footer-dot">&middot;</span>${escapeHtml(docType)}<span class="print-footer-dot">&middot;</span>${escapeHtml(today)}</span>
+        <span>Organizador Pastoral</span>
+      </footer>
+    `;
+  }
+
+  function formatShortDateEs(raw) {
+    const str = String(raw || '').trim();
+    if (!str) return '';
+    const dateOnly = str.includes('T') ? str.split('T')[0] : str;
+    const m = dateOnly.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (m) return `${m[3]}/${m[2]}/${m[1]}`;
+    return dateOnly;
+  }
+
+  function stripOuterQuotes(text) {
+    return String(text || '')
+      .trim()
+      .replace(/^[«"“]+/, '')
+      .replace(/[»"”]+$/, '')
+      .trim();
+  }
 
   function buildPrayerPrintHtml(prayer, options = {}) {
     const p = prayer || {};
@@ -505,26 +554,32 @@
       .join('');
 
     const petitions = Array.isArray(p.petitions) ? p.petitions.filter(Boolean) : [];
+    const rawGospelEcho = p.gospelEcho ? String(clean(p.gospelEcho)).trim() : '';
+    const hasInnerQuotes = /[«»]/.test(rawGospelEcho);
+    const gospelEchoHtml = rawGospelEcho
+      ? (hasInnerQuotes ? nl2br(rawGospelEcho) : `&laquo;${nl2br(stripOuterQuotes(rawGospelEcho))}&raquo;`)
+      : '';
 
     return `
       <div class="print-doc print-doc--serif">
-        <header class="print-doc-header print-doc-header--center">
-          <div class="print-doc-kicker">${escapeHtml(schoolName)} &bull; Pastoral Escolar</div>
-          <h1 class="print-doc-title">${escapeHtml(clean(p.title || 'Oración de la Mañana'))}</h1>
-          <p class="print-doc-subtitle">${escapeHtml(dateFormatted)}</p>
-        </header>
+        ${buildPrintMasthead({
+          schoolName,
+          title: clean(p.title || 'Oración de la Mañana'),
+          badge: 'Oración Pastoral',
+          meta: escapeHtml(dateFormatted)
+        })}
 
         <p class="print-prayer-sign">
           ${escapeHtml(clean(p.signOfCross || 'En el nombre del Padre, y del Hijo y del Espíritu Santo. Amén.'))}
         </p>
 
-        ${p.gospelEcho ? `
+        ${gospelEchoHtml ? `
           <blockquote class="print-callout print-callout--blue">
-            &laquo;${nl2br(clean(p.gospelEcho))}&raquo;
+            ${gospelEchoHtml}
           </blockquote>
         ` : ''}
 
-        <section class="print-prayer-body">
+        <section class="print-details-box print-prayer-body">
           ${reflectionParas}
         </section>
 
@@ -540,6 +595,8 @@
         <p class="print-prayer-closing">
           ${nl2br(clean(p.closing || 'Padre Nuestro... Amén.'))}
         </p>
+
+        ${buildPrintFooter(schoolName, 'Oración y Espiritualidad')}
       </div>
     `;
   }
@@ -556,27 +613,38 @@
     const n = note || {};
     const schoolName = options.schoolName || 'Pastoral Escolar';
     const rawDate = n.updatedAt || n.createdAt || '';
-    const datePart = String(rawDate).includes('T') ? String(rawDate).split('T')[0] : String(rawDate);
+    const datePart = formatShortDateEs(rawDate);
     const tags = Array.isArray(n.tags) ? n.tags.filter(Boolean) : [];
+    const today = options.dateFormatted || new Date().toLocaleDateString('es-ES');
+    const metaStr = datePart && datePart !== today
+      ? `Actualizada: ${escapeHtml(datePart)} &middot; Impresa: ${escapeHtml(today)}`
+      : `Fecha: ${escapeHtml(datePart || today)}`;
 
     return `
       <div class="print-doc print-doc--sans">
-        <header class="print-doc-header">
-          <div class="print-doc-kicker">${escapeHtml(schoolName)} &bull; Nota Pastoral</div>
-          <h1 class="print-doc-title">${escapeHtml(n.title || 'Sin título')}</h1>
-          <div class="print-doc-meta">
-            ${datePart ? `<span>Fecha: ${escapeHtml(datePart)}</span>` : ''}
-            ${tags.length ? `<span>${datePart ? ' &bull; ' : ''}Etiquetas: ${tags.map(t => escapeHtml(t)).join(', ')}</span>` : ''}
-          </div>
-        </header>
+        ${buildPrintMasthead({
+          schoolName,
+          title: 'Nota Pastoral',
+          badge: 'Registro Pastoral',
+          meta: metaStr
+        })}
 
-        <div class="note-markdown-view markdown-body print-markdown-body">
+        <div class="print-note-hero">
+          <div class="print-note-eyebrow">Documento Pastoral</div>
+          <h2 class="print-note-hero-title">${escapeHtml(n.title || 'Sin título')}</h2>
+          ${(tags.length > 0 || datePart) ? `
+            <div class="print-meta-bar">
+              ${tags.map((t, idx) => `<span class="print-tag-pill${idx === 0 ? ' print-tag-pill--accent' : ''}">${escapeHtml(t)}</span>`).join('')}
+              ${datePart ? `<span class="print-tag-pill">${escapeHtml(datePart)}</span>` : ''}
+            </div>
+          ` : ''}
+        </div>
+
+        <div class="print-details-box note-markdown-view markdown-body print-markdown-body">
           ${renderMarkdownSafe(n.body, options)}
         </div>
 
-        <footer class="print-doc-footer">
-          ${escapeHtml(schoolName)} &bull; Organizador Pastoral Escolar
-        </footer>
+        ${buildPrintFooter(schoolName, 'Nota Pastoral')}
       </div>
     `;
   }
@@ -588,11 +656,12 @@
 
     return `
       <div class="print-doc print-doc--sans">
-        <header class="print-doc-header">
-          <div class="print-doc-kicker">${escapeHtml(schoolName)} &bull; Registro Pastoral</div>
-          <h1 class="print-doc-title">Registro de Ideas y Notas</h1>
-          <div class="print-doc-meta">Generado el ${escapeHtml(dateFormatted)} &bull; ${list.length} ${list.length === 1 ? 'nota' : 'notas'}</div>
-        </header>
+        ${buildPrintMasthead({
+          schoolName,
+          title: 'Registro de Ideas y Notas',
+          badge: 'Registro Pastoral',
+          meta: `Generado: ${escapeHtml(dateFormatted)} &middot; ${list.length} ${list.length === 1 ? 'nota' : 'notas'}`
+        })}
 
         <div class="print-notes-stack">
           ${list.length === 0 ? '<p class="print-empty">No hay notas registradas para exportar.</p>' : list.map(n => {
@@ -602,11 +671,13 @@
             return `
               <article class="print-note-card">
                 <div class="print-note-card-header">
+                  <div class="print-note-eyebrow">Registro Pastoral${datePart ? ` &middot; ${escapeHtml(datePart)}` : ''}</div>
                   <h3 class="print-note-card-title">${escapeHtml(n.title || 'Nota sin título')}</h3>
-                  <div class="print-note-card-meta">
-                    ${tags.length ? `<span class="print-note-tags">${tags.map(t => escapeHtml(t)).join(' &bull; ')}</span>` : ''}
-                    ${datePart ? `<span>${tags.length ? ' &bull; ' : ''}${escapeHtml(datePart)}</span>` : ''}
-                  </div>
+                  ${tags.length ? `
+                    <div class="print-note-card-meta">
+                      ${tags.map((t, idx) => `<span class="print-tag-pill${idx === 0 ? ' print-tag-pill--accent' : ''}">${escapeHtml(t)}</span>`).join('')}
+                    </div>
+                  ` : ''}
                 </div>
                 <div class="note-markdown-view markdown-body print-markdown-body">
                   ${renderMarkdownSafe(n.body, options)}
@@ -615,6 +686,8 @@
             `;
           }).join('')}
         </div>
+
+        ${buildPrintFooter(schoolName, 'Cuaderno de Notas')}
       </div>
     `;
   }
@@ -630,13 +703,43 @@
       return String(a?.time || '').localeCompare(String(b?.time || ''));
     });
 
+    const massesCount = sorted.filter(e => String(e?.category || '').toLowerCase().includes('misa')).length;
+    const retreatsCount = sorted.filter(e => {
+      const c = String(e?.category || '').toLowerCase();
+      return c.includes('retiro') || c.includes('formaci') || c.includes('convivencia');
+    }).length;
+    const todayYmd = new Date().toISOString().slice(0, 10);
+    const upcomingCount = sorted.filter(e => String(e?.date || '') >= todayYmd).length;
+
     return `
       <div class="print-doc print-doc--sans">
-        <header class="print-doc-header">
-          <div class="print-doc-kicker">${escapeHtml(schoolName)} &bull; Agenda Pastoral</div>
-          <h1 class="print-doc-title">Calendario de Actividades</h1>
-          <div class="print-doc-meta">Impreso el ${escapeHtml(dateFormatted)} &bull; ${sorted.length} ${sorted.length === 1 ? 'evento' : 'eventos'}</div>
-        </header>
+        ${buildPrintMasthead({
+          schoolName,
+          title: 'Calendario de Actividades',
+          badge: 'Agenda Pastoral',
+          meta: `Generado: ${escapeHtml(dateFormatted)} &middot; ${sorted.length} ${sorted.length === 1 ? 'actividad' : 'actividades'}`
+        })}
+
+        ${sorted.length > 0 ? `
+          <div class="print-kpi-grid">
+            <div class="print-kpi-card">
+              <div class="print-kpi-label">Total Agenda</div>
+              <div class="print-kpi-value">${sorted.length}</div>
+            </div>
+            <div class="print-kpi-card print-kpi-card--amber">
+              <div class="print-kpi-label">Próximos</div>
+              <div class="print-kpi-value">${upcomingCount}</div>
+            </div>
+            <div class="print-kpi-card">
+              <div class="print-kpi-label">Misas / Liturgia</div>
+              <div class="print-kpi-value">${massesCount}</div>
+            </div>
+            <div class="print-kpi-card">
+              <div class="print-kpi-label">Retiros y Formación</div>
+              <div class="print-kpi-value">${retreatsCount}</div>
+            </div>
+          </div>
+        ` : ''}
 
         <table class="print-table">
           <thead>
@@ -662,26 +765,28 @@
 
               return `
                 <tr>
-                  <td>
+                  <td class="print-cell-nowrap">
                     <div class="print-cell-strong">${escapeHtml(e.date || '')}</div>
-                    ${e.time ? `<div class="print-cell-sub">${escapeHtml(e.time)}</div>` : ''}
+                    ${e.time ? `<div class="print-cell-sub">${escapeHtml(e.time)} hrs</div>` : ''}
                   </td>
                   <td>
                     <div class="print-cell-strong">${escapeHtml(e.title || '')}</div>
                     ${e.attendees ? `<div class="print-cell-sub">Convocados: ${escapeHtml(e.attendees)}</div>` : ''}
                     ${repeatLabel ? `<div class="print-cell-sub">Repetición: ${escapeHtml(repeatLabel)}</div>` : ''}
                   </td>
-                  <td>${escapeHtml(e.category || '')}</td>
-                  <td>${escapeHtml(e.location || '')}</td>
+                  <td>${e.category ? `<span class="print-pill print-pill--amber">${escapeHtml(e.category)}</span>` : '—'}</td>
+                  <td>${escapeHtml(e.location || '—')}</td>
                   <td>
                     ${e.description ? `<div>${nl2br(e.description)}</div>` : ''}
-                    ${checklist.length > 0 ? `<div class="print-cell-sub">Checklist: ${doneCount}/${checklist.length} completadas</div>` : ''}
+                    ${checklist.length > 0 ? `<div class="print-cell-sub"><strong>Preparativos:</strong> ${doneCount}/${checklist.length} completados</div>` : ''}
                   </td>
                 </tr>
               `;
             }).join('')}
           </tbody>
         </table>
+
+        ${buildPrintFooter(schoolName, 'Calendario Pastoral')}
       </div>
     `;
   }
@@ -691,28 +796,47 @@
     const personList = Array.isArray(persons) ? persons : [];
     const schoolName = options.schoolName || 'Pastoral Escolar';
     const dateFormatted = options.dateFormatted || new Date().toLocaleDateString('es-ES');
+    const authCount = personList.filter(p => p && p.retreatAuthorization).length;
 
     return `
       <div class="print-doc print-doc--sans">
-        <header class="print-doc-header">
-          <div class="print-doc-kicker">${escapeHtml(schoolName)} &bull; Comunidad y Agentes</div>
-          <h1 class="print-doc-title">Directorio de Comunidad Pastoral</h1>
-          <div class="print-doc-meta">Impreso el ${escapeHtml(dateFormatted)} &bull; ${groupList.length} grupos &bull; ${personList.length} personas</div>
-        </header>
+        ${buildPrintMasthead({
+          schoolName,
+          title: 'Directorio de Comunidad Pastoral',
+          badge: 'Comunidad y Agentes',
+          meta: `Generado: ${escapeHtml(dateFormatted)} &middot; ${groupList.length} ${groupList.length === 1 ? 'grupo' : 'grupos'} &middot; ${personList.length} ${personList.length === 1 ? 'persona' : 'personas'}`
+        })}
+
+        <div class="print-kpi-grid">
+          <div class="print-kpi-card print-kpi-card--amber">
+            <div class="print-kpi-label">Grupos Pastorales</div>
+            <div class="print-kpi-value">${groupList.length}</div>
+          </div>
+          <div class="print-kpi-card">
+            <div class="print-kpi-label">Personas Registradas</div>
+            <div class="print-kpi-value">${personList.length}</div>
+          </div>
+          <div class="print-kpi-card print-kpi-card--income">
+            <div class="print-kpi-label">Autorización Retiros</div>
+            <div class="print-kpi-value">${authCount}</div>
+          </div>
+        </div>
 
         <h2 class="print-section-heading">Grupos Pastorales</h2>
         ${groupList.length === 0 ? '<p class="print-empty">No hay grupos pastorales registrados.</p>' : `
-          <ul class="print-list">
+          <div class="print-group-grid">
             ${groupList.map(g => `
-              <li>
-                <strong>${escapeHtml(g.name || 'Grupo')}</strong>
-                (Coordinador: ${escapeHtml(g.leader || 'Sin asignar')})
-                ${g.meetingSchedule ? ` &bull; <em>Horario: ${escapeHtml(g.meetingSchedule)}</em>` : ''}
-                ${g.members ? ` &bull; Integrantes: ${escapeHtml(g.members)}` : ''}
-                ${g.description ? `<br><span class="print-cell-sub">${nl2br(g.description)}</span>` : ''}
-              </li>
+              <div class="print-group-card">
+                <div class="print-group-card-title">${escapeHtml(g.name || 'Grupo')}</div>
+                <div class="print-group-card-meta">
+                  <strong>Coordinador:</strong> ${escapeHtml(g.leader || 'Sin asignar')}
+                  ${g.meetingSchedule ? `<br><strong>Horario:</strong> ${escapeHtml(g.meetingSchedule)}` : ''}
+                  ${g.members ? `<br><strong>Integrantes:</strong> ${escapeHtml(g.members)}` : ''}
+                  ${g.description ? `<br>${nl2br(g.description)}` : ''}
+                </div>
+              </div>
             `).join('')}
-          </ul>
+          </div>
         `}
 
         <h2 class="print-section-heading">Personas y Agentes</h2>
@@ -720,10 +844,10 @@
           <thead>
             <tr>
               <th style="width:20%;">Nombre</th>
-              <th style="width:15%;">Rol</th>
-              <th style="width:15%;">Grupo</th>
+              <th style="width:14%;">Rol</th>
+              <th style="width:14%;">Grupo</th>
               <th style="width:20%;">Contacto</th>
-              <th style="width:30%;">Sacramentos / Notas</th>
+              <th style="width:32%;">Sacramentos / Retiro / Notas</th>
             </tr>
           </thead>
           <tbody>
@@ -734,11 +858,16 @@
               return `
                 <tr>
                   <td class="print-cell-strong">${escapeHtml(p.name || '')}</td>
-                  <td>${escapeHtml(p.role || '')}</td>
-                  <td>${escapeHtml(p.group || '')}</td>
-                  <td>${escapeHtml(p.contact || '')}</td>
+                  <td>${p.role ? `<span class="print-pill">${escapeHtml(p.role)}</span>` : '—'}</td>
+                  <td>${escapeHtml(p.group || '—')}</td>
+                  <td>
+                    <div>${escapeHtml(p.contact || '—')}</div>
+                    ${p.emergencyContact ? `<div class="print-cell-sub"><strong>Emergencia:</strong> ${escapeHtml(p.emergencyContact)}</div>` : ''}
+                  </td>
                   <td>
                     ${sacraments.length ? `<div><strong>Sacramentos:</strong> ${sacraments.map(s => escapeHtml(s)).join(', ')}</div>` : ''}
+                    ${p.retreatAuthorization ? `<div class="print-cell-sub"><span class="print-pill print-pill--present">Autorizado Retiro</span></div>` : ''}
+                    ${p.medicalNotes ? `<div class="print-cell-sub"><strong>Médico:</strong> ${escapeHtml(p.medicalNotes)}</div>` : ''}
                     ${p.notes ? `<div class="print-cell-sub">${nl2br(p.notes)}</div>` : ''}
                   </td>
                 </tr>
@@ -746,6 +875,8 @@
             }).join('')}
           </tbody>
         </table>
+
+        ${buildPrintFooter(schoolName, 'Directorio de Comunidad')}
       </div>
     `;
   }
@@ -757,15 +888,16 @@
     const labeledBlock = (label, value, isSong = false) => {
       if (!value || !String(value).trim()) return '';
       if (isSong) {
-        return `<p class="print-script-row"><em class="print-script-label">${escapeHtml(label)}:</em> <strong>${escapeHtml(value)}</strong></p>`;
+        return `<p class="print-script-song-row"><span class="print-script-label">${escapeHtml(label)}:</span> <strong>${escapeHtml(value)}</strong></p>`;
       }
       return `<p class="print-script-row"><em class="print-script-label">${escapeHtml(label)}:</em><br>${nl2br(value)}</p>`;
     };
 
-    const metaParts = [
-      s.date ? `Fecha: ${escapeHtml(s.date)}` : '',
-      s.course ? `Curso: ${escapeHtml(s.course)}` : '',
-      s.celebrant ? `Celebrante: ${escapeHtml(s.celebrant)}` : ''
+    const metaChips = [
+      s.type ? `<span class="print-tag-pill print-tag-pill--accent">${escapeHtml(s.type)}</span>` : '',
+      s.date ? `<span class="print-tag-pill">Fecha: ${escapeHtml(s.date)}</span>` : '',
+      s.course ? `<span class="print-tag-pill">Curso: ${escapeHtml(s.course)}</span>` : '',
+      s.celebrant ? `<span class="print-tag-pill">Celebrante: ${escapeHtml(s.celebrant)}</span>` : ''
     ].filter(Boolean);
 
     const petitions = Array.isArray(s.petitions) ? s.petitions : [];
@@ -773,12 +905,20 @@
 
     return `
       <div class="print-doc print-doc--serif print-doc--liturgy">
-        <header class="print-doc-header print-doc-header--center print-doc-header--crimson">
-          <div class="print-doc-kicker print-doc-kicker--crimson">${escapeHtml(schoolName)} &bull; Pastoral Litúrgica</div>
-          <h1 class="print-doc-title">${escapeHtml(s.title || 'Guión Litúrgico')}</h1>
-          ${metaParts.length ? `<p class="print-doc-subtitle">${metaParts.join(' &bull; ')}</p>` : ''}
-          ${s.theme ? `<p class="print-script-theme">&laquo;${escapeHtml(s.theme)}&raquo;</p>` : ''}
-        </header>
+        ${buildPrintMasthead({
+          schoolName,
+          title: s.title || 'Guión Litúrgico',
+          badge: 'Pastoral Litúrgica',
+          meta: s.date ? `Celebración: ${escapeHtml(s.date)}` : '',
+          crimson: true
+        })}
+
+        ${(metaChips.length > 0 || s.theme) ? `
+          <div class="print-note-hero print-note-hero--crimson">
+            ${s.theme ? `<div class="print-note-eyebrow">Lema de la Celebración</div><p class="print-script-theme" style="margin:0 0 8pt 0;">&laquo;${escapeHtml(s.theme)}&raquo;</p>` : ''}
+            ${metaChips.length ? `<div class="print-meta-bar">${metaChips.join('')}</div>` : ''}
+          </div>
+        ` : ''}
 
         <h3 class="print-liturgy-heading">I. Ritos Iniciales</h3>
         ${labeledBlock('Monición de Entrada (Monitor)', s.initialRites?.entranceCommentary)}
@@ -790,7 +930,12 @@
         ${labeledBlock('Primera Lectura', s.wordLiturgy?.firstReading)}
         ${labeledBlock('Salmo Responsorial', s.wordLiturgy?.psalm)}
         ${labeledBlock('Santo Evangelio', s.wordLiturgy?.gospel)}
-        ${labeledBlock('Guía de Homilía / Puntos Clave', s.wordLiturgy?.homilyNotes)}
+        ${s.wordLiturgy?.homilyNotes && String(s.wordLiturgy.homilyNotes).trim() ? `
+          <div class="print-callout print-callout--crimson">
+            <h4 class="print-section-subtitle" style="color:#991b1b;">Guía de Homilía / Puntos Clave</h4>
+            <p class="print-script-row" style="margin:0;">${nl2br(s.wordLiturgy.homilyNotes)}</p>
+          </div>
+        ` : ''}
 
         <h3 class="print-liturgy-heading">III. Oración Universal (Peticiones)</h3>
         ${petitions.length > 0 ? `
@@ -818,6 +963,8 @@
         ${labeledBlock('Canto de Comunión', s.communion?.communionSong, true)}
         ${labeledBlock('Acción de Gracias', s.concludingRites?.thanksgivingPrayer)}
         ${labeledBlock('Canto de Salida', s.concludingRites?.recessionalSong, true)}
+
+        ${buildPrintFooter(schoolName, 'Guión Litúrgico')}
       </div>
     `;
   }
@@ -827,6 +974,7 @@
     const schoolName = options.schoolName || 'Colegio Católico';
     const withChords = options.withChords !== false;
     const keyDisplay = options.keyDisplay || sg.key || 'C';
+    const capoNum = parseInt(sg.capo, 10);
     const stripChords = getStripChordsFn(options.stripChordsFn);
 
     let sheetContentHtml = '';
@@ -869,27 +1017,28 @@
 
     return `
       <div class="print-doc print-doc--sans">
-        <header class="print-doc-header print-song-header">
-          <div>
-            <div class="print-doc-kicker">${escapeHtml(schoolName)} &bull; Pastoral y Música Litúrgica</div>
-            <h1 class="print-doc-title">${escapeHtml(sg.title || 'Canto')}</h1>
-            <p class="print-doc-meta">
-              ${sg.author ? `Autor: <strong>${escapeHtml(sg.author)}</strong> &bull; ` : ''}
-              Momento: <strong>${escapeHtml(sg.category || 'Misa')}</strong>
-              ${withChords ? ` &bull; Tono: <strong>${escapeHtml(keyDisplay)}</strong>` : ''}
-              ${sg.tempo ? ` &bull; Tempo: ${escapeHtml(sg.tempo)}` : ''}
-            </p>
+        ${buildPrintMasthead({
+          schoolName,
+          title: sg.title || 'Canto',
+          badge: withChords ? 'Coro / Músicos' : 'Asamblea / Alumnos',
+          meta: `Momento: ${escapeHtml(sg.category || 'Misa')}`
+        })}
+
+        <div class="print-note-hero">
+          <div class="print-meta-bar" style="margin-top:0;">
+            ${sg.author ? `<span class="print-tag-pill">Autor: <strong>${escapeHtml(sg.author)}</strong></span>` : ''}
+            <span class="print-tag-pill">Momento: <strong>${escapeHtml(sg.category || 'Misa')}</strong></span>
+            ${withChords ? `<span class="print-tag-pill print-tag-pill--accent">Tono: <strong>${escapeHtml(keyDisplay)}</strong></span>` : ''}
+            ${withChords && Number.isFinite(capoNum) && capoNum > 0 && !String(keyDisplay).includes('Cejilla') ? `<span class="print-tag-pill print-tag-pill--accent">Capo: <strong>Traste ${capoNum}</strong></span>` : ''}
+            ${sg.tempo ? `<span class="print-tag-pill">Tempo: ${escapeHtml(sg.tempo)}</span>` : ''}
           </div>
-          <div>
-            <span class="print-song-badge">
-              ${withChords ? 'Hoja para Coro / Músicos' : 'Hoja de Asamblea / Alumnos'}
-            </span>
-          </div>
-        </header>
+        </div>
 
         <div class="print-song-sheet-body">
           ${sheetContentHtml}
         </div>
+
+        ${buildPrintFooter(schoolName, 'Cancionero Litúrgico')}
       </div>
     `;
   }
@@ -901,10 +1050,12 @@
 
     return `
       <div class="print-doc print-doc--sans">
-        <header class="print-doc-header print-doc-header--center">
-          <div class="print-doc-kicker">${escapeHtml(schoolName)} &bull; Coro y Asamblea</div>
-          <h1 class="print-doc-title">Cantos para la Santa Misa</h1>
-        </header>
+        ${buildPrintMasthead({
+          schoolName,
+          title: 'Cantos para la Santa Misa',
+          badge: 'Coro y Asamblea',
+          meta: `${items.length} ${items.length === 1 ? 'canto seleccionado' : 'cantos seleccionados'}`
+        })}
 
         ${items.length === 0 ? '<p class="print-empty">No se seleccionaron cantos para la celebración.</p>' : items.map(item => {
           const sg = item?.song || {};
@@ -922,7 +1073,11 @@
           return `
             <section class="print-repertoire-item">
               <div class="print-repertoire-banner">
-                ${escapeHtml(item?.moment || 'Canto')}: ${escapeHtml(sg.title || 'Sin título')} (Tono: ${escapeHtml(sg.key || 'C')})
+                <div>
+                  <span class="print-repertoire-moment">${escapeHtml(item?.moment || 'Canto')}</span>
+                  <span>${escapeHtml(sg.title || 'Sin título')}</span>
+                </div>
+                <span class="print-pill print-pill--amber">Tono: ${escapeHtml(sg.key || 'C')}</span>
               </div>
               <div class="print-repertoire-lyrics">
                 ${formattedBody}
@@ -930,6 +1085,8 @@
             </section>
           `;
         }).join('')}
+
+        ${buildPrintFooter(schoolName, 'Repertorio de Misa')}
       </div>
     `;
   }

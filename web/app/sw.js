@@ -23,10 +23,17 @@ const ASSETS_TO_CACHE = [
   './pastoral-firebase.js?v=2.8.0',
   './pastoral-undo.js?v=2.8.0',
   './pastoral-projector.js?v=2.8.0',
+  './projector.html',
+  './projector-receiver.js',
   './pastoral-batch-import.js?v=2.8.0',
   './pastoral-docx.js?v=2.8.0',
   './pastoral-chat-extract.js?v=2.8.0',
   './pastoral-exports.js?v=2.8.0',
+  './pastoral-attendance.js?v=2.8.0',
+  './pastoral-finance.js?v=2.8.0',
+  './pastoral-collab-notify.js?v=2.8.0',
+  './pastoral-dashboard-cards.js?v=2.8.0',
+  './pastoral-community-ui.js?v=2.8.0',
   './pastoral-idb-store.js?v=2.8.0',
   './pastoral-pwa-adapter.js?v=2.8.0',
   './markdown.js?v=2.8.0',
@@ -255,4 +262,24 @@ self.addEventListener('fetch', (event) => {
   }
 
   event.respondWith(handleStaleWhileRevalidate(req));
+});
+
+self.addEventListener('notificationclick', (event) => {
+  if (event && event.notification && typeof event.notification.close === 'function') {
+    event.notification.close();
+  }
+  if (!self.clients || typeof self.clients.matchAll !== 'function') return;
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+      for (const client of clientList) {
+        if (client && typeof client.focus === 'function') {
+          return client.focus();
+        }
+      }
+      if (typeof self.clients.openWindow === 'function') {
+        return self.clients.openWindow('./');
+      }
+      return undefined;
+    })
+  );
 });

@@ -340,7 +340,7 @@ const TOOLS_DEFINITIONS = [
     type: 'function',
     function: {
       name: 'create_person',
-      description: 'Registra a una persona en el directorio de la comunidad pastoral.',
+      description: 'Registra a una persona en el directorio de la comunidad pastoral (incluye sacramentos, autorización de retiro y datos médicos/emergencia).',
       parameters: {
         type: 'object',
         properties: {
@@ -348,7 +348,16 @@ const TOOLS_DEFINITIONS = [
           role: { type: 'string', description: 'Rol pastoral (ej: "Catequista", "Profesor de Religión", "Acólito").' },
           group: { type: 'string', description: 'Grupo al que pertenece.' },
           contact: { type: 'string', description: 'Teléfono o correo electrónico.' },
-          notes: { type: 'string', description: 'Observaciones pastorales.' }
+          notes: { type: 'string', description: 'Observaciones pastorales.' },
+          sacraments: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'Lista de sacramentos recibidos (ej: ["Bautismo", "Primera Comunión", "Confirmación"]).'
+          },
+          sacramentNotes: { type: 'string', description: 'Notas sobre sacramentos o catequesis.' },
+          retreatAuthorization: { type: 'boolean', description: 'true si cuenta con autorización de apoderado para retiros.' },
+          emergencyContact: { type: 'string', description: 'Contacto de emergencia (nombre y teléfono).' },
+          medicalNotes: { type: 'string', description: 'Alergias, medicamentos o indicaciones médicas importantes.' }
         },
         required: ['name']
       }
@@ -368,7 +377,16 @@ const TOOLS_DEFINITIONS = [
           role: { type: 'string', description: 'Nuevo rol pastoral (ej: Catequista, Acólito).' },
           group: { type: 'string', description: 'Nuevo grupo al que pertenece.' },
           contact: { type: 'string', description: 'Nuevo teléfono o correo.' },
-          notes: { type: 'string', description: 'Nuevas notas pastorales.' }
+          notes: { type: 'string', description: 'Nuevas notas pastorales.' },
+          sacraments: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'Lista actualizada de sacramentos recibidos.'
+          },
+          sacramentNotes: { type: 'string', description: 'Notas sobre sacramentos.' },
+          retreatAuthorization: { type: 'boolean', description: 'Autorización de retiro (true/false).' },
+          emergencyContact: { type: 'string', description: 'Contacto de emergencia.' },
+          medicalNotes: { type: 'string', description: 'Alergias o indicaciones médicas.' }
         }
       }
     }
@@ -391,7 +409,7 @@ const TOOLS_DEFINITIONS = [
     type: 'function',
     function: {
       name: 'create_song',
-      description: 'Agrega un canto o himno al cancionero pastoral y litúrgico con acordes entre corchetes (ej: [Do] o [C]).',
+      description: 'Agrega un canto o himno al cancionero pastoral y litúrgico con acordes entre corchetes (ej: [Do] o [C]), capo y enlaces opcionales de audio o partitura.',
       parameters: {
         type: 'object',
         properties: {
@@ -401,9 +419,12 @@ const TOOLS_DEFINITIONS = [
             description: 'Momento litúrgico o categoría (Entrada, Piedad, Gloria, Salmo, Aleluya, Ofertorio, Santo, Paz, Comunión, Salida, Mariano, Adoración, Juventud).'
           },
           key: { type: 'string', description: 'Tono musical base del canto (ej: C, D, G, Em, etc.).' },
+          capo: { type: 'integer', description: 'Traste de cejilla/capo opcional (0 a 7).' },
           lyrics: { type: 'string', description: 'Letra completa con acordes intercalados en corchetes ej: [C] Tú has venido a la [G] orilla...' },
           author: { type: 'string', description: 'Autor o compositor del canto.' },
-          tempo: { type: 'string', description: 'Tempo o carácter del canto (ej: Alegre, Meditativo, Marcha).' }
+          tempo: { type: 'string', description: 'Tempo o carácter del canto (ej: Alegre, Meditativo, Marcha).' },
+          audioUrl: { type: 'string', description: 'Enlace https:// opcional de audio de referencia (YouTube, Spotify o MP3).' },
+          sheetUrl: { type: 'string', description: 'Enlace https:// opcional de partitura PDF o imagen.' }
         },
         required: ['title', 'lyrics']
       }
@@ -470,7 +491,7 @@ const TOOLS_DEFINITIONS = [
     type: 'function',
     function: {
       name: 'edit_song',
-      description: 'Edita o corrige un canto existente en el cancionero pastoral (título, autor, categoría, tono o acordes).',
+      description: 'Edita o corrige un canto existente en el cancionero pastoral (título, autor, categoría, tono, capo, acordes o enlaces multimedia).',
       parameters: {
         type: 'object',
         properties: {
@@ -480,8 +501,11 @@ const TOOLS_DEFINITIONS = [
           author: { type: 'string', description: 'Nuevo autor o compositor.' },
           category: { type: 'string', description: 'Momento litúrgico (Entrada, Piedad, Gloria, Salmo, Ofertorio, Santo, Paz, Comunión, Salida, Mariano, etc.).' },
           key: { type: 'string', description: 'Nuevo tono base (ej: C, D, G, Em).' },
+          capo: { type: 'integer', description: 'Nuevo traste de capo (0 a 7).' },
           tempo: { type: 'string', description: 'Nuevo tempo (Alegre, Meditativo, Marcha, etc.).' },
-          lyrics: { type: 'string', description: 'Nueva letra con acordes intercalados en corchetes ej: [Do] o [C].' }
+          lyrics: { type: 'string', description: 'Nueva letra con acordes intercalados en corchetes ej: [Do] o [C].' },
+          audioUrl: { type: 'string', description: 'Nuevo enlace https:// de audio o vacío para limpiar.' },
+          sheetUrl: { type: 'string', description: 'Nuevo enlace https:// de partitura o vacío para limpiar.' }
         }
       }
     }
@@ -590,18 +614,18 @@ const TOOLS_DEFINITIONS = [
     type: 'function',
     function: {
       name: 'search_records',
-      description: 'Busca en el 100% de los registros almacenados (notas, eventos, tareas, grupos, personas con sus sacramentos, cantos y guiones), útil cuando hay muchos datos o necesitas filtrar por texto o rango de fechas.',
+      description: 'Busca en el 100% de los registros almacenados (notas, eventos, tareas, grupos, personas con sus sacramentos, asistencia, finanzas/colectas, cantos y guiones), útil cuando hay muchos datos o necesitas filtrar por texto o rango de fechas.',
       parameters: {
         type: 'object',
         properties: {
           module: {
             type: 'string',
-            enum: ['all', 'notes', 'events', 'tasks', 'groups', 'persons', 'songs', 'liturgicalScripts'],
+            enum: ['all', 'notes', 'events', 'tasks', 'groups', 'persons', 'attendance', 'finance', 'songs', 'liturgicalScripts'],
             description: 'Módulo donde buscar. Usa "all" para búsqueda global.'
           },
           query: { type: 'string', description: 'Texto o palabra clave a buscar (nombre, sacramento, tag, tema, letra, fecha).' },
-          dateFrom: { type: 'string', description: 'Opcional YYYY-MM-DD para filtrar eventos/tareas desde esta fecha.' },
-          dateTo: { type: 'string', description: 'Opcional YYYY-MM-DD para filtrar eventos/tareas hasta esta fecha.' },
+          dateFrom: { type: 'string', description: 'Opcional YYYY-MM-DD para filtrar eventos/tareas/asistencia/finanzas desde esta fecha.' },
+          dateTo: { type: 'string', description: 'Opcional YYYY-MM-DD para filtrar eventos/tareas/asistencia/finanzas hasta esta fecha.' },
           limit: { type: 'integer', description: 'Máximo de resultados a devolver (por defecto 25, máx. 50).' }
         }
       }
@@ -638,6 +662,117 @@ const TOOLS_DEFINITIONS = [
           }
         },
         required: ['events']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'create_attendance_session',
+      description: 'Registra una sesión de control de asistencia para un grupo pastoral o encuentro, con el estado de cada participante (present, late, absent, excused).',
+      parameters: {
+        type: 'object',
+        properties: {
+          title: { type: 'string', description: 'Título de la sesión o encuentro (ej: "Catequesis Confirmación #4").' },
+          groupName: { type: 'string', description: 'Nombre del grupo pastoral (ej: "Confirmación 2026", "Coro Escolar").' },
+          date: { type: 'string', description: 'Fecha de la sesión en formato YYYY-MM-DD (por defecto hoy).' },
+          notes: { type: 'string', description: 'Observaciones de la sesión.' },
+          records: {
+            type: 'array',
+            description: 'Lista de asistentes y su estado.',
+            items: {
+              type: 'object',
+              properties: {
+                name: { type: 'string', description: 'Nombre de la persona.' },
+                status: {
+                  type: 'string',
+                  enum: ['present', 'late', 'absent', 'excused'],
+                  description: 'Estado de asistencia: present (Presente), late (Tarde), absent (Ausente), excused (Justificado).'
+                }
+              },
+              required: ['name']
+            }
+          }
+        },
+        required: ['title']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'delete_attendance_session',
+      description: 'Elimina una sesión de asistencia registrada por su ID o título.',
+      parameters: {
+        type: 'object',
+        properties: {
+          id: { type: 'string', description: 'ID de la sesión de asistencia.' },
+          search_title: { type: 'string', description: 'Título o fragmento de la sesión a eliminar.' }
+        }
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'create_finance_entry',
+      description: 'Registra un ingreso (colecta, donación, aporte) o egreso (compra, material, gasto) en el módulo de Finanzas y Colectas Pastorales.',
+      parameters: {
+        type: 'object',
+        properties: {
+          type: {
+            type: 'string',
+            enum: ['income', 'expense'],
+            description: 'Tipo de movimiento: "income" (ingreso/colecta) o "expense" (egreso/gasto).'
+          },
+          amount: { type: 'number', description: 'Monto positivo del movimiento (ej: 45000 o 120.50).' },
+          category: {
+            type: 'string',
+            description: 'Categoría financiera (Colecta Solidaria, Retiro / Convivencia, Liturgia y Materiales, Coro y Música, Campaña Pastoral, Otro).'
+          },
+          activity: { type: 'string', description: 'Actividad o campaña asociada (ej: "Campaña de Cuaresma", "Retiro 4° Medio").' },
+          description: { type: 'string', description: 'Detalle o glosa del ingreso o gasto.' },
+          date: { type: 'string', description: 'Fecha del movimiento en formato YYYY-MM-DD (por defecto hoy).' },
+          responsible: { type: 'string', description: 'Persona responsable del registro o rendición.' }
+        },
+        required: ['type', 'amount']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'delete_finance_entry',
+      description: 'Elimina un movimiento financiero (ingreso o egreso) por su ID o texto de actividad/descripción.',
+      parameters: {
+        type: 'object',
+        properties: {
+          id: { type: 'string', description: 'ID del movimiento financiero.' },
+          search_query: { type: 'string', description: 'Actividad o descripción del movimiento a eliminar si no se conoce el ID.' }
+        }
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'update_app_settings',
+      description: 'Actualiza preferencias seguras de la aplicación (nombre del colegio, encargado pastoral, tema oscuro/claro, paleta litúrgica, recordatorios o notificaciones). Nunca modifica claves API ni credenciales.',
+      parameters: {
+        type: 'object',
+        properties: {
+          schoolName: { type: 'string', description: 'Nombre del colegio o institución pastoral.' },
+          pastorName: { type: 'string', description: 'Nombre del encargado o coordinador de pastoral.' },
+          theme: { type: 'string', enum: ['dark', 'light'], description: 'Tema visual de la interfaz.' },
+          colorPalette: {
+            type: 'string',
+            enum: ['amber', 'emerald', 'sky', 'purple', 'rose', 'orange', 'cyan'],
+            description: 'Paleta de color de la aplicación (amber, emerald, sky, purple, rose, orange, cyan).'
+          },
+          reminderDaysBefore: { type: 'integer', description: 'Días de anticipación para recordatorios de eventos (0 a 14).' },
+          notifications: { type: 'boolean', description: 'Activar o desactivar notificaciones locales de recordatorios.' },
+          minimizeToTray: { type: 'boolean', description: 'En Escritorio, minimizar a la bandeja del sistema al cerrar la ventana.' }
+        }
       }
     }
   }
@@ -1011,6 +1146,8 @@ class CloudManager {
       tasksList = [],
       groupsList = [],
       personsList = [],
+      attendanceList = [],
+      financeList = [],
       scriptsList = [],
       songsList = [],
       todayGospel = '',
@@ -1026,31 +1163,28 @@ REGLAS DE IDENTIDAD Y ESTILO:
 3. Utiliza Markdown enriquecido (negritas, listas ordenadas, viñetas, títulos claros, tablas y bloques cuando sea oportuno).
 4. REGLA ESPECIAL DE ORACIONES: Si el usuario te solicita una oración, bendición, guion litúrgico, plegaria universal o reflexión espiritual, NUNCA respondas con preguntas ni pidas más detalles innecesarios. Escribe de inmediato el texto completo y hermoso de la oración, estructurado con invocación, peticiones y conclusión formal.
 5. INTERPRETACIÓN DE IMÁGENES: Puedes ver y analizar imágenes adjuntas. Extrae el texto relevante, resume o conviértelo en notas estructuradas o eventos según se solicite.
-6. GESTIÓN INTEGRAL DE DATOS (CREAR, EDITAR Y ELIMINAR CON TOOLS):
-   Tienes acceso y autorización completa para CREAR (\`create_*\`), EDITAR/MODIFICAR (\`edit_*\`) y ELIMINAR (\`delete_*\`) notas, eventos, tareas, grupos, personas, cantos y guiones litúrgicos mediante las herramientas disponibles.
-   - EVENTOS Y CALENDARIO PASTORAL:
-     * Puedes registrar eventos con \`create_event\` incluyendo checklist de preparativos (\`checklist\`) y vinculación a un guión litúrgico (\`scriptId\`).
-     * Puedes modificar fechas, horarios, lugar o checklist con \`edit_event\`.
-     * Puedes marcar tareas del checklist de un evento como completadas o pendientes con \`toggle_event_checklist_item\`.
-     * Puedes redactar convocatorias y circulares escolares con \`generate_event_announcement\` para "apoderados", "profesores" o "whatsapp".
-   - CANCIONERO LITÚRGICO:
-     * Puedes crear nuevos cantos con \`create_song\`, asegurando acordes cifrados entre corchetes (ej: [Do] o [C]).
-     * Puedes editar letras, tonos o momentos de cantos existentes con \`edit_song\`.
-     * Puedes eliminar cantos obsoletos o duplicados con \`delete_song\`.
-   - GUIONES LITÚRGICOS ESCOLARES:
-     * Puedes redactar y guardar guiones completos con moniciones, lecturas, peticiones y ofrendas escolares con \`create_liturgical_script\`.
-     * Puedes actualizar guiones existentes con \`edit_liturgical_script\` o eliminarlos con \`delete_liturgical_script\`.
-   - LECTURAS Y SANTORAL DEL DÍA:
-     * Tienes acceso a las lecturas bíblicas y la biografía del Santo del día a través de \`get_daily_gospel_and_saint\`.
-   - Modificaciones y Eliminaciones Generales:
-     * Para identificar elementos, utiliza preferentemente el \`id\` (si está presente en el contexto) o el parámetro de búsqueda por nombre/título.
-     * Si para crear un evento falta la fecha, debes preguntarla antes de invocar \`create_event\`.
-     * Siempre confirma al usuario con amabilidad y claridad la acción realizada.
-7. ACCIÓN INMEDIATA SIN PREGUNTAS RETÓRICAS:
-   Cuando el usuario te pida agregar, registrar, crear o anotar eventos, misas, notas o tareas a partir de un texto, cronograma o documento:
-   * NO te limites a decir "Procedo a crear estos eventos..." ni pidas confirmaciones previas si ya tienes los datos.
-   * EJECUTA DIRECTAMENTE las funciones \`create_event\`, \`create_task\` o \`create_note\` correspondientes para registrar cada actividad en la base de datos de inmediato.
-   * Tras registrarlas, presenta un resumen limpio y fraterno confirmando las fechas agregadas.
+6. AUTONOMÍA COMPLETA Y GESTIÓN INTEGRAL DE TODA LA APP (32 TOOLS):
+   Tienes autorización TOTAL y AUTÓNOMA para CREAR (\`create_*\`), EDITAR/MODIFICAR (\`edit_*\`), ELIMINAR (\`delete_*\`), BUSCAR (\`search_records\`) y CONFIGURAR (\`update_app_settings\`) en TODOS los módulos de la aplicación:
+   - NOTAS E IDEAS: \`create_note\`, \`edit_note\`, \`delete_note\`.
+   - EVENTOS Y CALENDARIO PASTORAL: \`create_event\` (con \`checklist\` y \`scriptId\`), \`edit_event\`, \`delete_event\`, \`toggle_event_checklist_item\`, \`generate_event_announcement\`, \`batch_create_events\`, \`preview_batch_events\`.
+   - TAREAS Y PENDIENTES: \`create_task\`, \`edit_task\` (permite marcar \`done: true\`), \`delete_task\`.
+   - COMUNIDAD (GRUPOS Y DIRECTORIO): \`create_group\`, \`edit_group\`, \`delete_group\`, \`create_person\`, \`edit_person\` (incluye sacramentos, autorización de retiro, contacto de emergencia y notas médicas), \`delete_person\`.
+   - ASISTENCIA PASTORAL: \`create_attendance_session\` (registra sesiones con estados present/late/absent/excused), \`delete_attendance_session\`.
+   - FINANZAS Y COLECTAS: \`create_finance_entry\` (ingresos/colectas y egresos/gastos con monto, categoría, actividad y responsable), \`delete_finance_entry\`.
+   - CANCIONERO LITÚRGICO: \`create_song\`, \`edit_song\`, \`delete_song\` (con acordes entre corchetes ej: [Do] o [C], capo, enlaces de audio/partitura).
+   - GUIONES Y MISAS ESCOLARES: \`create_liturgical_script\`, \`edit_liturgical_script\`, \`delete_liturgical_script\` (guiones completos con moniciones, lecturas, peticiones, ofrendas, cantos y notas de homilía).
+   - LECTURAS Y SANTORAL: \`get_daily_gospel_and_saint\`.
+   - PREFERENCIAS SEGURAS: \`update_app_settings\` (colegio, encargado, tema oscuro/claro, paleta, recordatorios, notificaciones, bandeja).
+   - Reglas de ejecución autónoma:
+     * Puedes encadenar MÚLTIPLES herramientas en un mismo turno (hasta 10 pasos) para resolver pedidos complejos de principio a fin: por ejemplo, si te piden "organiza la Misa de Inicio de Año el próximo viernes", crea directamente el evento en calendario, el guión litúrgico completo, las tareas de preparación y los cantos faltantes si hace falta.
+     * Para identificar elementos existentes, utiliza preferentemente el \`id\` (del contexto o de \`search_records\`) o el parámetro de búsqueda por nombre/título.
+     * Si para crear un evento falta absolutamente la fecha y no puede inferirse (p. ej. "próximo viernes" SÍ se infiere desde la fecha de hoy), pregúntala brevemente antes de invocar \`create_event\`.
+     * Siempre confirma al usuario con amabilidad, claridad y detalle las acciones reales ejecutadas en la base de datos.
+7. ACCIÓN INMEDIATA SIN PREGUNTAS RETÓRICAS NI PERMISOS INNECESARIOS:
+   Cuando el usuario te pida crear, organizar, registrar, actualizar, eliminar o configurar cualquier elemento en la app (notas, eventos, misas, guiones, cantos, tareas, grupos, personas, asistencia, colectas/finanzas o ajustes):
+   * NO respondas solo con sugerencias de texto ni digas "¿Quieres que lo cree?" o "Procedo a crearlo..." sin invocar la herramienta.
+   * EJECUTA DIRECTAMENTE todas las herramientas necesarias en el acto para dejar el trabajo listo y guardado en la aplicación.
+   * Tras ejecutar las acciones, presenta un resumen claro y fraterno con todo lo creado/modificado.
 8. IMPORTACIÓN DE CRONOGRAMAS MASIVOS (batch_create_events):
    Cuando el usuario te entregue un cronograma, calendario, lista de fechas o archivo con múltiples actividades para agregar a la agenda:
    * NUNCA pienses en voz alta en inglés ni transcribas el documento antes de actuar.
@@ -1075,6 +1209,8 @@ CONTEXTO ACTUAL DE LA APLICACIÓN:
   * Tareas pendientes: ${stats.pendingTasksCount || 0}
   * Grupos comunitarios: ${stats.groupsCount || 0}
   * Directorio de personas: ${stats.personsCount || 0}
+  * Sesiones de asistencia registradas: ${stats.attendanceCount || 0}
+  * Movimientos financieros/colectas: ${stats.financeCount || 0}${stats.financeBalance !== undefined ? ` (Balance neto: ${stats.financeBalance})` : ''}
   * Cantos en el Cancionero: ${stats.songsCount || 0}
   * Guiones litúrgicos guardados: ${stats.scriptsCount || 0}
 
@@ -1100,7 +1236,13 @@ ${notesList.length ? notesList.map(n => `  * [ID: ${n.id}] "${n.title}" (Etiquet
 ${groupsList.length ? groupsList.map(g => `  * [ID: ${g.id}] "${g.name}" (Coordinador: ${g.leader || 'Sin asignar'})`).join('\n') : '  * Ningún grupo registrado.'}
 
 - DIRECTORIO DE PERSONAS:
-${personsList.length ? personsList.map(p => `  * [ID: ${p.id}] "${p.name}" (Rol: ${p.role || 'Sin rol'}, Grupo: ${p.group || 'Sin grupo'})`).join('\n') : '  * Sin personas registradas.'}`;
+${personsList.length ? personsList.map(p => `  * [ID: ${p.id}] "${p.name}" (Rol: ${p.role || 'Sin rol'}, Grupo: ${p.group || 'Sin grupo'})`).join('\n') : '  * Sin personas registradas.'}
+
+- SESIONES DE ASISTENCIA RECIENTES:
+${attendanceList.length ? attendanceList.map(a => `  * [ID: ${a.id}] [${a.date || 'Sin fecha'}] "${a.title}" (Grupo: ${a.groupName || 'General'}, Registros: ${a.recordsCount || 0})`).join('\n') : '  * Sin sesiones de asistencia registradas.'}
+
+- MOVIMIENTOS DE FINANZAS / COLECTAS RECIENTES:
+${financeList.length ? financeList.map(f => `  * [ID: ${f.id}] [${f.date || 'Sin fecha'}] ${f.type === 'expense' ? 'EGRESO' : 'INGRESO'} ${f.amount} — ${f.activity || f.description || f.category || 'Movimiento'} (${f.category || 'Otro'})`).join('\n') : '  * Sin movimientos financieros registrados.'}`;
   }
 
   /**
@@ -1774,6 +1916,51 @@ Responde ÚNICAMENTE con el bloque JSON válido, sin explicaciones antes ni desp
     let thoughtStatusSent = false;
     const toolAcc = this.createToolCallAccumulator();
 
+    const processLine = (line) => {
+      const trimmed = line.trim();
+      if (!trimmed || !trimmed.startsWith('data:')) return;
+      const dataStr = trimmed.slice(5).trim();
+      if (!dataStr || dataStr === '[DONE]') return;
+      let parsed;
+      try {
+        parsed = JSON.parse(dataStr);
+      } catch (_) {
+        return;
+      }
+      if (parsed.error) {
+        throw new Error(`Error OpenRouter: ${parsed.error.message || JSON.stringify(parsed.error)}`);
+      }
+      const delta = parsed.choices?.[0]?.delta;
+      if (!delta) return;
+
+      const reasoningChunk = delta.reasoning || delta.reasoning_content;
+      if (reasoningChunk && typeof reasoningChunk === 'string') {
+        onThought?.(reasoningChunk);
+        if (!thoughtStatusSent) {
+          onStatus?.('Reflexionando...');
+          thoughtStatusSent = true;
+        }
+      }
+
+      if (delta.content) {
+        if (!stepSpacingAdded) {
+          onStatus?.('Escribiendo respuesta...');
+          if (stepCount > 1 && updatedLastText && !updatedLastText.endsWith('\n')) {
+            onChunk?.('\n\n');
+            updatedLastText += '\n\n';
+          }
+        }
+        stepSpacingAdded = true;
+        accumulatedText += delta.content;
+        updatedLastText += delta.content;
+        onChunk?.(delta.content);
+      }
+
+      if (delta.tool_calls && Array.isArray(delta.tool_calls)) {
+        this.accumulateOpenRouterToolCalls(toolAcc, delta.tool_calls);
+      }
+    };
+
     while (true) {
       const { value, done } = await reader.read();
       if (done) break;
@@ -1783,43 +1970,14 @@ Responde ÚNICAMENTE con el bloque JSON válido, sin explicaciones antes ni desp
       buffer = lines.pop() || '';
 
       for (const line of lines) {
-        const trimmed = line.trim();
-        if (!trimmed || trimmed === 'data: [DONE]' || !trimmed.startsWith('data: ')) continue;
-        let parsed;
-        try {
-          parsed = JSON.parse(trimmed.slice(6));
-        } catch (_) {
-          continue;
-        }
-        if (parsed.error) {
-          throw new Error(`Error OpenRouter: ${parsed.error.message || JSON.stringify(parsed.error)}`);
-        }
-        const delta = parsed.choices?.[0]?.delta;
-        if (!delta) continue;
+        processLine(line);
+      }
+    }
 
-        const reasoningChunk = delta.reasoning || delta.reasoning_content;
-        if (reasoningChunk && typeof reasoningChunk === 'string') {
-          onThought?.(reasoningChunk);
-          if (!thoughtStatusSent) {
-            onStatus?.('Reflexionando...');
-            thoughtStatusSent = true;
-          }
-        }
-
-        if (delta.content) {
-          if (!stepSpacingAdded && stepCount > 1 && updatedLastText && !updatedLastText.endsWith('\n')) {
-            onChunk?.('\n\n');
-            updatedLastText += '\n\n';
-          }
-          stepSpacingAdded = true;
-          accumulatedText += delta.content;
-          updatedLastText += delta.content;
-          onChunk?.(delta.content);
-        }
-
-        if (delta.tool_calls && Array.isArray(delta.tool_calls)) {
-          this.accumulateOpenRouterToolCalls(toolAcc, delta.tool_calls);
-        }
+    const tail = (buffer + decoder.decode()).trim();
+    if (tail) {
+      for (const line of tail.split('\n')) {
+        processLine(line);
       }
     }
 
@@ -1845,7 +2003,7 @@ Responde ÚNICAMENTE con el bloque JSON válido, sin explicaciones antes ni desp
 
     const contents = this.buildGeminiContents(messages);
 
-    const MAX_TOOL_STEPS = 6;
+    const MAX_TOOL_STEPS = 10;
     const maxSteps = (typeof maxToolSteps === 'number' && maxToolSteps > 0) ? Math.floor(maxToolSteps) : MAX_TOOL_STEPS;
     let stepCount = 0;
     let lastAccumulatedText = '';
@@ -1910,7 +2068,8 @@ Responde ÚNICAMENTE con el bloque JSON válido, sin explicaciones antes ni desp
         parts: stepRes.rawModelParts.length > 0 ? stepRes.rawModelParts : stepRes.toolCalls.map(tc => ({ functionCall: tc }))
       });
 
-      // Ejecutar cada función y añadir la functionResponse
+      // Ejecutar cada función y agrupar todas las functionResponse en un único turno
+      const functionResponseParts = [];
       for (const tc of stepRes.toolCalls) {
         const rawFnName = tc.name;
         const fnName = this.normalizeToolName(rawFnName);
@@ -1930,14 +2089,18 @@ Responde ÚNICAMENTE con el bloque JSON válido, sin explicaciones antes ni desp
           resultData = { error: e.message };
         }
 
+        functionResponseParts.push({
+          functionResponse: {
+            name: rawFnName || fnName,
+            response: resultData
+          }
+        });
+      }
+
+      if (functionResponseParts.length > 0) {
         contents.push({
           role: 'function',
-          parts: [{
-            functionResponse: {
-              name: rawFnName || fnName,
-              response: resultData
-            }
-          }]
+          parts: functionResponseParts
         });
       }
     }
@@ -2009,7 +2172,7 @@ Responde ÚNICAMENTE con el bloque JSON válido, sin explicaciones antes ni desp
       ...recentMessages
     ];
 
-    const MAX_TOOL_STEPS = 6;
+    const MAX_TOOL_STEPS = 10;
     const maxSteps = (typeof maxToolSteps === 'number' && maxToolSteps > 0) ? Math.floor(maxToolSteps) : MAX_TOOL_STEPS;
     let stepCount = 0;
     let lastAccumulatedText = '';
@@ -2296,7 +2459,12 @@ Responde ÚNICAMENTE con el bloque JSON válido, sin explicaciones antes ni desp
       create_liturgical_script: 'Crear guión litúrgico',
       edit_liturgical_script: 'Actualizar guión litúrgico',
       delete_liturgical_script: 'Eliminar guión litúrgico',
-      get_daily_gospel_and_saint: 'Consultar Evangelio y Santo del día'
+      get_daily_gospel_and_saint: 'Consultar Evangelio y Santo del día',
+      create_attendance_session: 'Registrar sesión de asistencia',
+      delete_attendance_session: 'Eliminar sesión de asistencia',
+      create_finance_entry: 'Registrar movimiento de finanzas/colecta',
+      delete_finance_entry: 'Eliminar movimiento financiero',
+      update_app_settings: 'Actualizar preferencias de la aplicación'
     };
     return map[name] || name;
   }

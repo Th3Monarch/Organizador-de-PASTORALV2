@@ -27,6 +27,7 @@ const browserGlobals = {
   KeyboardEvent: 'readonly',
   MouseEvent: 'readonly',
   HTMLElement: 'readonly',
+  Element: 'readonly',
   Node: 'readonly',
   NodeFilter: 'readonly',
   DOMParser: 'readonly',
@@ -59,6 +60,8 @@ const browserGlobals = {
   Image: 'readonly',
   Audio: 'readonly',
   Notification: 'readonly',
+  BroadcastChannel: 'readonly',
+  caches: 'readonly',
   Intl: 'readonly'
 };
 
@@ -105,6 +108,11 @@ const sharedAppGlobals = {
   PastoralDocx: 'readonly',
   PastoralChatExtract: 'readonly',
   PastoralLoggerUtils: 'readonly',
+  PastoralAttendance: 'readonly',
+  PastoralFinance: 'readonly',
+  PastoralCollabNotify: 'readonly',
+  PastoralDashboardCards: 'readonly',
+  PastoralCommunityUI: 'readonly',
   module: 'readonly',
   exports: 'readonly',
   require: 'readonly'

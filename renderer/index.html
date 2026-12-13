@@ -653,7 +653,7 @@
           </div>
         </div>
 
-        <!-- Pestañas Grupos / Personas -->
+        <!-- Pestañas Grupos / Personas / Asistencia / Finanzas -->
         <div class="community-tabs-bar">
           <div class="filter-tabs" id="community-subview-tabs">
             <button class="filter-tab active" data-subview="groups">
@@ -662,9 +662,15 @@
             <button class="filter-tab" data-subview="persons">
               Directorio de Personas (<span id="count-persons">0</span>)
             </button>
+            <button class="filter-tab" data-subview="attendance">
+              Asistencia (<span id="count-attendance">0</span>)
+            </button>
+            <button class="filter-tab" data-subview="finance">
+              Finanzas / Colectas (<span id="count-finance">0</span>)
+            </button>
           </div>
           <div class="search-input-wrap">
-            <input type="text" id="community-search-input" aria-label="Buscar por nombre, rol o grupo" placeholder="Buscar por nombre, rol o grupo...">
+            <input type="text" id="community-search-input" aria-label="Buscar en comunidad, asistencia o finanzas" placeholder="Buscar por nombre, rol, grupo o actividad...">
           </div>
         </div>
 
@@ -675,7 +681,39 @@
 
         <!-- Subvista: Personas -->
         <div class="community-subview" id="community-subview-persons" style="display:none;">
+          <div class="persons-quick-filters" id="persons-quick-filters" role="group" aria-label="Filtros sacramentales y de retiros">
+            <button type="button" class="filter-tab active" data-person-filter="all">Todos</button>
+            <button type="button" class="filter-tab" data-person-filter="pending-confirmacion">Pend. Confirmación</button>
+            <button type="button" class="filter-tab" data-person-filter="pending-comunion">Pend. 1ª Comunión</button>
+            <button type="button" class="filter-tab" data-person-filter="no-retreat-auth">Sin autorización retiro</button>
+            <button type="button" class="filter-tab" data-person-filter="has-medical">Con notas médicas</button>
+          </div>
           <div class="cards-grid" id="persons-container"></div>
+        </div>
+
+        <!-- Subvista: Asistencia -->
+        <div class="community-subview" id="community-subview-attendance" style="display:none;">
+          <div class="community-kpi-row" id="attendance-summary-bar"></div>
+          <div class="cards-grid" id="attendance-sessions-container"></div>
+          <div class="attendance-stats-panel" id="attendance-person-stats-container"></div>
+        </div>
+
+        <!-- Subvista: Finanzas y Colectas -->
+        <div class="community-subview" id="community-subview-finance" style="display:none;">
+          <div class="community-kpi-row" id="finance-summary-cards"></div>
+          <div class="finance-filter-bar" id="finance-filter-bar">
+            <label for="finance-category-filter" class="finance-filter-label">Categoría:</label>
+            <select id="finance-category-filter" class="form-control finance-category-select">
+              <option value="all">Todas las categorías</option>
+              <option value="Colecta Solidaria">Colecta Solidaria</option>
+              <option value="Retiro / Convivencia">Retiro / Convivencia</option>
+              <option value="Liturgia y Materiales">Liturgia y Materiales</option>
+              <option value="Coro y Música">Coro y Música</option>
+              <option value="Campaña Pastoral">Campaña Pastoral</option>
+              <option value="Otro">Otro</option>
+            </select>
+          </div>
+          <div class="finance-entries-list" id="finance-entries-container"></div>
         </div>
       </section>
 
@@ -1141,10 +1179,24 @@
                 <span>Activar avisos y notificaciones del sistema de escritorio</span>
               </label>
             </div>
+            <div class="checkbox-row" id="settings-tray-row">
+              <label class="custom-checkbox">
+                <input type="checkbox" id="settings-minimize-to-tray">
+                <span class="checkmark"></span>
+                <span>Minimizar a la bandeja del sistema al cerrar la ventana (mantiene avisos activos)</span>
+              </label>
+            </div>
             <div class="form-row-2" style="margin-top:12px;">
               <div class="form-group" style="margin-bottom:0;">
                 <label for="settings-reminder-days">Anticipación de alertas de preparativos antes de un evento (días):</label>
                 <input type="number" id="settings-reminder-days" min="0" max="60" value="3" style="max-width:140px;">
+              </div>
+            </div>
+            <div class="notif-permission-bar" id="notif-permission-bar">
+              <span class="notif-permission-status" id="notif-permission-status">Estado de avisos: verificando…</span>
+              <div class="btn-group">
+                <button type="button" class="btn btn-sm btn-secondary" id="btn-enable-notifications" hidden>Activar notificaciones</button>
+                <button type="button" class="btn btn-sm btn-ghost" id="btn-test-notification">Probar aviso</button>
               </div>
             </div>
           </div>
@@ -1289,6 +1341,11 @@
                   <button type="button" class="btn btn-ghost btn-sm text-danger" id="btn-ws-leave">Volver a mi Espacio Personal</button>
                 </div>
               </div>
+
+              <div class="workspace-activity-box" id="workspace-activity-feed-wrap">
+                <strong class="workspace-activity-heading">Actividad Reciente</strong>
+                <div class="workspace-activity-list" id="workspace-activity-feed-list"></div>
+              </div>
             </div>
 
             <!-- Panel Desplegable: Credenciales de Firebase -->
@@ -1348,6 +1405,27 @@
                   <tr><td colspan="3" class="text-center">Cargando copias de seguridad...</td></tr>
                 </tbody>
               </table>
+            </div>
+          </div>
+
+          <!-- Tarjeta: Actualizaciones de la Aplicación -->
+          <div class="settings-card" id="settings-card-updates">
+            <div class="card-header-flex">
+              <div>
+                <h3 class="settings-card-title">Actualizaciones de la Aplicación</h3>
+                <p class="settings-card-desc" id="updates-status-text">Versión instalada: v2.8.0. Comprueba si existe una versión nueva disponible.</p>
+              </div>
+              <div class="btn-group">
+                <button type="button" class="btn btn-sm btn-secondary" id="btn-check-updates">Comprobar actualizaciones</button>
+                <button type="button" class="btn btn-sm btn-primary" id="btn-download-update" hidden>Descargar actualización</button>
+                <button type="button" class="btn btn-sm btn-primary" id="btn-install-update" hidden>Reiniciar y actualizar</button>
+              </div>
+            </div>
+            <div class="updates-progress-wrap" id="updates-progress-wrap" hidden>
+              <div class="updates-progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="updates-progress-track">
+                <div class="updates-progress-fill" id="updates-progress-fill"></div>
+              </div>
+              <small class="updates-meta-text" id="updates-progress-label">0%</small>
             </div>
           </div>
 
@@ -1641,6 +1719,16 @@
           <div class="form-group">
             <label for="song-input-tempo">Ritmo / Tempo</label>
             <input type="text" id="song-input-tempo" placeholder="ej: Alegre, Balada, Marcha">
+          </div>
+        </div>
+        <div class="form-grid-2 mt-3">
+          <div class="form-group">
+            <label for="song-input-audio-url">Audio / Video de ensayo (opcional)</label>
+            <input type="url" id="song-input-audio-url" placeholder="https://www.youtube.com/watch?v=... o enlace de audio">
+          </div>
+          <div class="form-group">
+            <label for="song-input-sheet-url">Partitura / PDF (opcional)</label>
+            <input type="url" id="song-input-sheet-url" placeholder="https://.../partitura.pdf">
           </div>
         </div>
         <div class="form-group mt-3">
@@ -2210,8 +2298,7 @@
   <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore-compat.js"></script>
 
-  <!-- PDF.js local para extracción client-side de documentos PDF sin depender de parsers remotos de IA -->
-  <script src="pdf.min.js"></script>
+  <!-- PDF.js se carga bajo demanda mediante ensurePdfJsLoaded() al procesar documentos PDF -->
 
   <!-- Scripts: Datos Litúrgicos, Calendario, Módulos Modulares, Firebase Sync y App -->
   <script src="song-data.js"></script>
@@ -2226,6 +2313,11 @@
   <script src="pastoral-docx.js"></script>
   <script src="pastoral-chat-extract.js"></script>
   <script src="pastoral-exports.js"></script>
+  <script src="pastoral-attendance.js"></script>
+  <script src="pastoral-finance.js"></script>
+  <script src="pastoral-collab-notify.js"></script>
+  <script src="pastoral-dashboard-cards.js"></script>
+  <script src="pastoral-community-ui.js"></script>
   <script src="app-core.js"></script>
   <script src="app.js"></script>
 </body>

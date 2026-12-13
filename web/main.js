@@ -13,6 +13,7 @@ let primaryPointLight = null;
 let secondaryPointLight = null;
 let ambientLight = null;
 let clock = null;
+let revealObserver = null;
 let currentModelType = 'cross';
 let activeColorHex = '#f59e0b';
 let isDragging = false;
@@ -198,6 +199,10 @@ function cleanupLanding() {
 
   clearAllTrackedTimers();
   removeAllRegisteredListeners();
+  if (revealObserver && typeof revealObserver.disconnect === 'function') {
+    revealObserver.disconnect();
+    revealObserver = null;
+  }
 
   if (centralGroup) {
     while (centralGroup.children && centralGroup.children.length > 0) {
@@ -709,18 +714,25 @@ function initThemeToggle() {
 
   const iconSpan = toggleBtn.querySelector('.theme-toggle-icon');
 
+  const setThemeIcon = (isLight) => {
+    if (!iconSpan) return;
+    iconSpan.innerHTML = isLight
+      ? '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>'
+      : '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>';
+  };
+
   registerListener(toggleBtn, 'click', () => {
     const isDark = document.body.classList.contains('theme-dark');
     if (isDark) {
       document.body.classList.remove('theme-dark');
       document.body.classList.add('theme-light');
-      if (iconSpan) iconSpan.textContent = '🌙';
+      setThemeIcon(true);
       if (scene && scene.fog) scene.fog.color.set(0xf8fafc);
       if (ambientLight) ambientLight.intensity = 0.9;
     } else {
       document.body.classList.remove('theme-light');
       document.body.classList.add('theme-dark');
-      if (iconSpan) iconSpan.textContent = '☀️';
+      setThemeIcon(false);
       if (scene && scene.fog) scene.fog.color.set(0x090d16);
       if (ambientLight) ambientLight.intensity = 0.6;
     }
@@ -759,6 +771,28 @@ function initMobileMenu() {
   });
 }
 
+function initScrollReveal() {
+  const targets = document.querySelectorAll('.download-card, .feature-card, .palette-preview-card, .faq-item, .spiritual-card');
+  if (!targets || targets.length === 0) return;
+  if (typeof IntersectionObserver !== 'function') {
+    targets.forEach((el) => el.classList.add('is-revealed'));
+    return;
+  }
+  targets.forEach((el, idx) => {
+    el.classList.add('reveal-target');
+    if (el.style) el.style.transitionDelay = `${Math.min((idx % 4) * 55, 165)}ms`;
+  });
+  revealObserver = new IntersectionObserver((entries) => {
+    entries.forEach((entry) => {
+      if (entry.isIntersecting) {
+        entry.target.classList.add('is-revealed');
+        if (revealObserver) revealObserver.unobserve(entry.target);
+      }
+    });
+  }, { threshold: 0.08, rootMargin: '0px 0px -24px 0px' });
+  targets.forEach((el) => revealObserver.observe(el));
+}
+
 function initLandingApp() {
   isDisposed = false;
   isContextLost = false;
@@ -775,6 +809,7 @@ function initLandingApp() {
   initMobileMenu();
   initScriptExportDemo();
   initPromptChipsDemo();
+  initScrollReveal();
 
   registerListener(window, 'pagehide', cleanupLanding);
   registerListener(window, 'beforeunload', cleanupLanding);

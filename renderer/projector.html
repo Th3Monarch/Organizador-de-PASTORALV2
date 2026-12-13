@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Proyector Asamblea — Organizador Pastoral</title>
+  <link rel="stylesheet" href="styles-base.css">
+</head>
+<body class="projector-screen-body">
+  <main class="ext-proj-root" id="ext-proj-root">
+    <header class="ext-proj-header" id="ext-proj-header" hidden>
+      <span class="ext-proj-role" id="ext-proj-role"></span>
+      <h1 class="ext-proj-title" id="ext-proj-title"></h1>
+    </header>
+
+    <section class="ext-proj-waiting" id="ext-proj-waiting" aria-live="polite">
+      <div class="ext-proj-waiting-icon" aria-hidden="true">✝️</div>
+      <h1 class="ext-proj-waiting-title">Proyector de Asamblea</h1>
+      <p class="ext-proj-waiting-desc">Esperando canto o proyección desde el panel principal de Organizador Pastoral…</p>
+      <p class="ext-proj-waiting-hint">Pulsa <kbd>F</kbd> para alternar pantalla completa</p>
+    </section>
+
+    <section class="ext-proj-stage" id="ext-proj-stage" hidden aria-live="polite">
+      <div class="ext-proj-canvas" id="ext-proj-canvas"></div>
+    </section>
+
+    <div class="ext-proj-blackout" id="ext-proj-blackout" hidden aria-label="Pantalla en negro"></div>
+
+    <div class="ext-proj-toolbar" id="ext-proj-toolbar">
+      <button type="button" class="proj-btn" id="ext-proj-fullscreen-btn" title="Pantalla completa (F)">⛶ Pantalla completa</button>
+    </div>
+  </main>
+
+  <script src="projector-receiver.js"></script>
+</body>
+</html>

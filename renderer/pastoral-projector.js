@@ -23,6 +23,21 @@
 
   const sessionCapoMap = new Map();
   let activeProjectorCleanup = null;
+  const PROJECTOR_CHANNEL_NAME = 'pastoral-projector-v1';
+
+  function buildExternalLines(lyricsWithChords) {
+    const cleanText = stripSongChords(lyricsWithChords || '');
+    if (!cleanText) return [];
+    return cleanText.split('\n').map((rawLine) => {
+      const trimmed = rawLine.trim();
+      if (!trimmed) return { type: 'empty', text: '' };
+      const secMatch = trimmed.match(SECTION_LINE_RE);
+      if (secMatch) {
+        return { type: 'section', text: secMatch[1].trim() };
+      }
+      return { type: 'line', text: trimmed };
+    });
+  }
 
   function clampCapo(val) {
     const n = parseInt(val, 10);
@@ -327,47 +342,86 @@
       `
       : '';
 
+    const emblemSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="#e5c88c" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v18"/><path d="M6 9h12"/></svg>';
+    const metaPills = [
+      s.type ? `<span class="print-tag-pill print-tag-pill--accent">${escapeHtml(s.type)}</span>` : '',
+      s.date ? `<span class="print-tag-pill">Fecha: ${escapeHtml(s.date)}</span>` : '',
+      s.course ? `<span class="print-tag-pill">Curso: ${escapeHtml(s.course)}</span>` : '',
+      s.celebrant ? `<span class="print-tag-pill">Celebrante: ${escapeHtml(s.celebrant)}</span>` : ''
+    ].filter(Boolean);
+
+    const sec1Body = [
+      block('MONICIÓN', 'Entrada', s.initialRites?.entranceCommentary),
+      findSongLyricsBlock(s.initialRites?.entranceSong),
+      block('CELEBRANTE', 'Acto Penitencial', s.initialRites?.penitentialAct)
+    ].filter(Boolean).join('');
+
+    const sec2Body = [
+      block('MONICIÓN', 'A la Palabra', s.wordLiturgy?.wordCommentary),
+      block('LECTOR 1', 'Primera Lectura', s.wordLiturgy?.firstReading),
+      block('SALMISTA', 'Salmo Responsorial', s.wordLiturgy?.psalm),
+      block('CELEBRANTE / DIÁCONO', 'Santo Evangelio', s.wordLiturgy?.gospel),
+      block('NOTAS', 'Guía de Homilía', s.wordLiturgy?.homilyNotes),
+      petitionsHtml
+    ].filter(Boolean).join('');
+
+    const sec3Body = [
+      block('MONICIÓN', 'Ofertorio', s.offertory?.offertoryCommentary),
+      offeringsHtml,
+      findSongLyricsBlock(s.offertory?.offertorySong),
+      block('MONICIÓN', 'Comunión', s.communion?.communionCommentary),
+      findSongLyricsBlock(s.communion?.communionSong),
+      block('CELEBRANTE', 'Oración de Acción de Gracias', s.concludingRites?.thanksgivingPrayer),
+      findSongLyricsBlock(s.concludingRites?.recessionalSong)
+    ].filter(Boolean).join('');
+
+    const sections = [
+      { title: 'I. Ritos Iniciales', body: sec1Body },
+      { title: 'II. Liturgia de la Palabra', body: sec2Body },
+      { title: 'III. Liturgia Eucarística y Despedida', body: sec3Body }
+    ].filter(sec => sec.body.trim().length > 0);
+
+    const sectionsHtml = sections.length > 0
+      ? sections.map((sec, idx) => `
+          <section class="celeb-section${idx > 0 ? ' celeb-page-break' : ''}">
+            <h2 class="celeb-section-title">${sec.title}</h2>
+            ${sec.body}
+          </section>
+        `).join('')
+      : '<p class="print-empty">No hay contenido litúrgico registrado en este guión.</p>';
+
+    const today = new Date().toLocaleDateString('es-ES');
+
     return `
       <article class="celebrant-book-doc">
-        <header class="celeb-cover-header">
-          <div class="celeb-school">${escapeHtml(schoolName)} &bull; Libro del Celebrante y Lectores</div>
-          <h1 class="celeb-title">${escapeHtml(s.title || 'Celebración Litúrgica')}</h1>
-          <div class="celeb-meta-row">
-            ${s.type ? `<span>📜 ${escapeHtml(s.type)}</span>` : ''}
-            ${s.date ? `<span>📅 ${escapeHtml(s.date)}</span>` : ''}
-            ${s.course ? `<span>🎓 ${escapeHtml(s.course)}</span>` : ''}
-            ${s.celebrant ? `<span>✝️ Celebrante: ${escapeHtml(s.celebrant)}</span>` : ''}
+        <div class="print-top-bar print-top-bar--crimson"></div>
+        <header class="print-masthead">
+          <div class="print-masthead-brand">
+            <div class="print-emblem print-emblem--crimson" aria-hidden="true">${emblemSvg}</div>
+            <div class="print-brand-text">
+              <div class="print-institution">${escapeHtml(schoolName)}</div>
+              <h1 class="celeb-title">${escapeHtml(s.title || 'Celebración Litúrgica')}</h1>
+            </div>
           </div>
-          ${s.theme ? `<p class="celeb-theme"><strong>Lema Pastoral:</strong> «${escapeHtml(s.theme)}»</p>` : ''}
+          <div class="print-masthead-meta">
+            <span class="print-doc-badge print-doc-badge--crimson">Libro del Celebrante</span>
+            ${s.date ? `<div class="print-doc-meta">Celebración: ${escapeHtml(s.date)}</div>` : ''}
+          </div>
         </header>
 
-        <section class="celeb-section">
-          <h2 class="celeb-section-title">I. Ritos Iniciales</h2>
-          ${block('MONICIÓN', 'Entrada', s.initialRites?.entranceCommentary)}
-          ${findSongLyricsBlock(s.initialRites?.entranceSong)}
-          ${block('CELEBRANTE', 'Acto Penitencial', s.initialRites?.penitentialAct)}
-        </section>
+        ${(metaPills.length > 0 || s.theme) ? `
+          <div class="print-note-hero print-note-hero--crimson">
+            ${s.theme ? `<div class="print-note-eyebrow">Lema Pastoral</div><p class="celeb-theme">&laquo;${escapeHtml(s.theme)}&raquo;</p>` : ''}
+            ${metaPills.length ? `<div class="print-meta-bar">${metaPills.join('')}</div>` : ''}
+          </div>
+        ` : ''}
 
-        <section class="celeb-section celeb-page-break">
-          <h2 class="celeb-section-title">II. Liturgia de la Palabra</h2>
-          ${block('MONICIÓN', 'A la Palabra', s.wordLiturgy?.wordCommentary)}
-          ${block('LECTOR 1', 'Primera Lectura', s.wordLiturgy?.firstReading)}
-          ${block('SALMISTA', 'Salmo Responsorial', s.wordLiturgy?.psalm)}
-          ${block('CELEBRANTE / DIÁCONO', 'Santo Evangelio', s.wordLiturgy?.gospel)}
-          ${block('NOTAS', 'Guía de Homilía', s.wordLiturgy?.homilyNotes)}
-          ${petitionsHtml}
-        </section>
+        ${sectionsHtml}
 
-        <section class="celeb-section celeb-page-break">
-          <h2 class="celeb-section-title">III. Liturgia Eucarística y Despedida</h2>
-          ${block('MONICIÓN', 'Ofertorio', s.offertory?.offertoryCommentary)}
-          ${offeringsHtml}
-          ${findSongLyricsBlock(s.offertory?.offertorySong)}
-          ${block('MONICIÓN', 'Comunión', s.communion?.communionCommentary)}
-          ${findSongLyricsBlock(s.communion?.communionSong)}
-          ${block('CELEBRANTE', 'Oración de Acción de Gracias', s.concludingRites?.thanksgivingPrayer)}
-          ${findSongLyricsBlock(s.concludingRites?.recessionalSong)}
-        </section>
+        <footer class="print-doc-footer">
+          <span>${escapeHtml(schoolName)}<span class="print-footer-dot">&middot;</span>Libro del Celebrante y Lectores<span class="print-footer-dot">&middot;</span>${escapeHtml(today)}</span>
+          <span>Organizador Pastoral</span>
+        </footer>
       </article>
     `;
   }
@@ -408,6 +462,12 @@
     let semitones = Number(options.semitones) || 0;
     let notation = options.notation === 'latin' ? 'latin' : 'anglo';
     let fontScale = mode === 'projector' ? 1.35 : 1.05;
+    let blackout = false;
+    let externalScreenOpen = false;
+    let syncSeq = 0;
+    let broadcastCh = null;
+    let unsubscribeExtClosed = null;
+    let scrollSyncRaf = null;
 
     function resolveInitialCapo(song, allowOptionsCapo) {
       if (allowOptionsCapo && options.capo !== undefined && options.capo !== null) {
@@ -484,6 +544,8 @@
               <option value="5">5x</option>
             </select>
           </div>
+          <button type="button" class="proj-btn" id="proj-blackout-btn" title="Pantalla negra para asamblea (Tecla B)">⬛ Negro</button>
+          <button type="button" class="proj-btn" id="proj-external-btn" title="Abrir proyector sincronizado en segunda pantalla">🖥️ 2ª Pantalla</button>
           <button type="button" class="proj-btn" id="proj-fullscreen-btn" aria-label="Pantalla completa" title="Pantalla completa">⛶</button>
           <button type="button" class="proj-btn proj-btn-close" id="proj-close-btn" title="Cerrar (Esc)">✕ Cerrar</button>
         </div>
@@ -496,7 +558,7 @@
       </div>
 
       <div class="projector-bottombar">
-        <div class="projector-hint">Atajos: ← / → cambiar canto &bull; Espacio auto-scroll &bull; M alternar Proyector/Atril &bull; Esc salir</div>
+        <div class="projector-hint">Atajos: ← / → cambiar canto &bull; Espacio auto-scroll &bull; M Proyector/Atril &bull; B pantalla negra &bull; Esc salir</div>
         ${items.length > 1 ? `
           <div class="projector-nav-btns">
             <button type="button" class="proj-btn" id="proj-prev-btn">← Anterior</button>
@@ -521,8 +583,72 @@
     const capoSaveBtn = overlay.querySelector('#proj-capo-save');
     const autoBtn = overlay.querySelector('#proj-autoscroll-toggle');
     const speedSel = overlay.querySelector('#proj-autoscroll-speed');
+    const blackoutBtn = overlay.querySelector('#proj-blackout-btn');
+    const externalBtn = overlay.querySelector('#proj-external-btn');
     const setlistBar = overlay.querySelector('#proj-setlist-bar');
     const counterEl = overlay.querySelector('#proj-counter');
+
+    function getStageScrollRatio() {
+      if (!stage) return 0;
+      const maxScroll = Math.max(0, (stage.scrollHeight || 0) - (stage.clientHeight || 0));
+      if (maxScroll <= 0) return 0;
+      return Math.max(0, Math.min(1, (stage.scrollTop || 0) / maxScroll));
+    }
+
+    function buildExternalSyncPayload(active = true) {
+      const current = items[currentIndex] || items[0];
+      const song = current?.song || {};
+      return {
+        type: 'projector-state',
+        active,
+        seq: ++syncSeq,
+        title: song.title || 'Canto Litúrgico',
+        role: current?.role || '',
+        lines: active ? buildExternalLines(song.lyricsWithChords || '') : [],
+        fontScale,
+        blackout,
+        scrollRatio: getStageScrollRatio()
+      };
+    }
+
+    function updateExternalBtnUI() {
+      if (!externalBtn) return;
+      externalBtn.classList.toggle('active', externalScreenOpen);
+      externalBtn.textContent = externalScreenOpen ? '🖥️ 2ª Pantalla ✓' : '🖥️ 2ª Pantalla';
+    }
+
+    function broadcastExternalState(active = true) {
+      const payload = buildExternalSyncPayload(active);
+      try {
+        broadcastCh?.postMessage(payload);
+      } catch (_) {}
+      if (global.pastoral && global.pastoral.projector && typeof global.pastoral.projector.sendState === 'function') {
+        try {
+          global.pastoral.projector.sendState(payload);
+        } catch (_) {}
+      }
+      return payload;
+    }
+
+    if (typeof global.BroadcastChannel === 'function') {
+      try {
+        broadcastCh = new global.BroadcastChannel(PROJECTOR_CHANNEL_NAME);
+        broadcastCh.onmessage = (ev) => {
+          if (ev?.data?.type === 'projector-hello' && !isClosed) {
+            externalScreenOpen = true;
+            updateExternalBtnUI();
+            broadcastExternalState(true);
+          }
+        };
+      } catch (_) {}
+    }
+
+    if (global.pastoral && global.pastoral.projector && typeof global.pastoral.projector.onClosed === 'function') {
+      unsubscribeExtClosed = global.pastoral.projector.onClosed(() => {
+        externalScreenOpen = false;
+        updateExternalBtnUI();
+      });
+    }
 
     function stopAutoScroll() {
       autoScroll = false;
@@ -653,9 +779,15 @@
       if (counterEl) {
         counterEl.textContent = `${currentIndex + 1} / ${items.length}`;
       }
+      if (blackoutBtn) {
+        blackoutBtn.classList.toggle('active', blackout);
+        blackoutBtn.textContent = blackout ? '⬛ Negro (ON)' : '⬛ Negro';
+      }
+      overlay.classList.toggle('is-blackout', blackout && mode === 'projector');
       if (resetScroll && stage) {
         stage.scrollTop = 0;
       }
+      broadcastExternalState(true);
     }
 
     function isEditableTarget(el) {
@@ -733,6 +865,17 @@
         activeProjectorCleanup = null;
       }
       stopAutoScroll();
+      if (scrollSyncRaf && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(scrollSyncRaf);
+        scrollSyncRaf = null;
+      }
+      broadcastExternalState(false);
+      if (typeof unsubscribeExtClosed === 'function') {
+        try { unsubscribeExtClosed(); } catch (_) {}
+        unsubscribeExtClosed = null;
+      }
+      try { broadcastCh?.close(); } catch (_) {}
+      broadcastCh = null;
       if (capoSaveTimer) {
         clearTimeout(capoSaveTimer);
         capoSaveTimer = null;
@@ -777,6 +920,10 @@
         e.preventDefault();
         mode = mode === 'projector' ? 'atril' : 'projector';
         fontScale = mode === 'projector' ? 1.35 : 1.05;
+        renderView(false);
+      } else if (e.key && e.key.toLowerCase() === 'b') {
+        e.preventDefault();
+        blackout = !blackout;
         renderView(false);
       }
     }
@@ -839,6 +986,33 @@
     speedSel?.addEventListener('change', (e) => {
       scrollSpeed = Math.min(5, Math.max(1, parseInt(e.target.value, 10) || 2));
     });
+    blackoutBtn?.addEventListener('click', () => {
+      blackout = !blackout;
+      renderView(false);
+    });
+    externalBtn?.addEventListener('click', async () => {
+      if (!global.pastoral || !global.pastoral.projector || typeof global.pastoral.projector.openExternal !== 'function') {
+        return;
+      }
+      const payload = buildExternalSyncPayload(true);
+      const res = await global.pastoral.projector.openExternal(payload);
+      if (res && res.success) {
+        externalScreenOpen = true;
+        updateExternalBtnUI();
+        broadcastExternalState(true);
+      }
+    });
+    stage?.addEventListener('scroll', () => {
+      if (!externalScreenOpen || scrollSyncRaf) return;
+      if (typeof requestAnimationFrame === 'function') {
+        scrollSyncRaf = requestAnimationFrame(() => {
+          scrollSyncRaf = null;
+          if (!isClosed) broadcastExternalState(true);
+        });
+      } else {
+        broadcastExternalState(true);
+      }
+    });
     overlay.querySelector('#proj-fullscreen-btn')?.addEventListener('click', () => {
       if (document.fullscreenElement === overlay) {
         document.exitFullscreen?.().catch(() => {});
@@ -864,7 +1038,9 @@
   }
 
   const PastoralProjector = {
+    PROJECTOR_CHANNEL_NAME,
     stripSongChords,
+    buildExternalLines,
     renderLyricsLinesHtml,
     buildCelebrantBookHtml,
     openProjector

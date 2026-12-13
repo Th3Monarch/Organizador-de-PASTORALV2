@@ -166,7 +166,7 @@ async function main() {
   });
 
   // 8. CloudManager: 27 tools, salvamento de batch JSON truncado y thoughtSignature
-  await runTest('8. CloudManager soporta 27 tools (incluyendo search_records y preview_batch_events)', () => {
+  await runTest('8. CloudManager soporta 32 tools (incluyendo autonomía completa, asistencia y finanzas)', () => {
     const cm = require(path.join(ROOT, 'cloud-manager.js'));
     assert.strictEqual(typeof cm.formatToolActionName, 'function');
     assert(cm.formatToolActionName('search_records').includes('Buscar'));
@@ -184,7 +184,7 @@ async function main() {
   });
 
   // 9. Paridad Preload <-> PWA Adapter + 27 tools PWA + TTL deletedIds + redacción apiKey export
-  await runTest('9. Paridad IPC Preload <-> PWA Adapter, 27 tools, search_records y preview_batch_events', async () => {
+  await runTest('9. Paridad IPC Preload <-> PWA Adapter, 32 tools, search_records y preview_batch_events', async () => {
     // Extraer keys expuestas en preload.js usando mock de Electron
     let exposedBridge = null;
     const origLoad = Module._load;
@@ -238,7 +238,7 @@ async function main() {
       }
     }
 
-    assert.strictEqual(internals.PWA_TOOLS.length, 27, 'Deben estar declaradas exactamente 27 tools');
+    assert.strictEqual(internals.PWA_TOOLS.length, 32, 'Deben estar declaradas exactamente 32 tools');
 
     // Sembrar registro con apiKey y tombstone expirado
     const oldTs = Date.now() - (95 * 24 * 60 * 60 * 1000);

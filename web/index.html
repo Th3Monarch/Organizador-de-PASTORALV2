@@ -4,14 +4,14 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self' data: blob: https:; img-src 'self' data: blob: https:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https:; font-src 'self' data: https://fonts.gstatic.com https:; script-src 'self' https://cdnjs.cloudflare.com; object-src 'none'; base-uri 'self'; connect-src 'self' https://cdnjs.cloudflare.com https://fonts.googleapis.com https://fonts.gstatic.com;">
-  <title>Organizador de Pastoral 2.0 ✝️ — Aplicación de Escritorio con IA para Pastoral Escolar</title>
+  <title>Organizador Pastoral v2.8.0 — Suite de Escritorio & PWA con IA para Pastoral Escolar</title>
   
   <!-- SEO y Open Graph -->
-  <meta name="description" content="Organizador de escritorio para la pastoral de colegios católicos con espiritualidad dominicana, cantoral litúrgico interactivo, guiones de misa y asistente de IA Google Gemini.">
-  <meta name="keywords" content="pastoral escolar, organizador pastoral, colegios catolicos, dominicos, liturgia, cantoral, guiones de misa, google gemini, electron, manuel guia">
+  <meta name="description" content="Suite multiplataforma (Windows + WebApp PWA iOS/Android) para colegios católicos bajo espiritualidad dominicana: 32 herramientas de IA autónoma (Gemini y OpenRouter), proyector multipantalla, cantoral con audio/partituras, asistencia, finanzas y exportación PDF editorial.">
+  <meta name="keywords" content="pastoral escolar, organizador pastoral, colegios catolicos, dominicos, liturgia, cantoral, guiones de misa, google gemini, openrouter, electron, pwa, manuel guia">
   <meta name="author" content="Manuel Guia">
-  <meta property="og:title" content="Organizador de Pastoral 2.0 ✝️">
-  <meta property="og:description" content="Gestión, liturgia, cantoral y espiritualidad para la pastoral educativa con IA integrada.">
+  <meta property="og:title" content="Organizador Pastoral v2.8.0">
+  <meta property="og:description" content="Gestión pastoral integral con 32 herramientas de IA autónoma, proyector multipantalla y exportación PDF editorial.">
   <meta property="og:type" content="website">
 
   <!-- Fuentes Tipográficas Modernas -->
@@ -43,16 +43,16 @@
         </div>
         <div class="brand-text-wrap">
           <span class="brand-text">Organizador Pastoral</span>
-          <span class="brand-badge-version">v2.6.0</span>
+          <span class="brand-badge-version">v2.8.0</span>
         </div>
       </a>
 
       <nav class="nav-links" id="nav-links">
+        <a href="#download">Descargas</a>
         <a href="#features">Módulos</a>
         <a href="#showcase">Demo</a>
         <a href="#spiritual">Carisma</a>
-        <a href="#ai">IA</a>
-        <a href="#customization">Temas</a>
+        <a href="#ai">IA (32 Tools)</a>
         <a href="#faq">FAQ</a>
       </nav>
 
@@ -67,7 +67,9 @@
         </div>
 
         <button type="button" class="theme-toggle-btn" id="web-theme-toggle" title="Modo Claro / Oscuro" aria-label="Cambiar entre modo claro y oscuro">
-          <span class="theme-toggle-icon" aria-hidden="true">☀️</span>
+          <span class="theme-toggle-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
+          </span>
         </button>
 
         <a href="./app/" class="btn btn-nav-cta btn-nav-cta-web" title="Usar en iPhone, iPad o Navegador">
@@ -93,90 +95,129 @@
     <section class="hero-section">
       <div class="hero-badge">
         <span class="badge-pulse"></span>
-        <span>Espiritualidad Dominicana &bull; Veritas &bull; Caritas</span>
+        <span>v2.8.0 &bull; Espiritualidad Dominicana &bull; Veritas</span>
       </div>
 
       <h1 class="hero-title">
-        La Herramienta Definitiva para la <span class="gradient-text">Pastoral Escolar</span> y Comunitaria
+        La Suite Integral para la <span class="gradient-text">Pastoral Escolar</span> y Comunitaria
       </h1>
 
       <p class="hero-subtitle">
-        Una suite moderna, segura y elegante para coordinar retiros, misas, cantoral interactivo con acordes, guiones litúrgicos, catequesis y el acompañamiento fraterno en colegios católicos, con inteligencia artificial integrada. Disponible en Windows y como PWA instalable en iPhone/iPad.
+        Coordina misas, guiones litúrgicos, proyector multipantalla, cantoral con audio y partituras, asistencia, finanzas y acompañamiento comunitario con <strong>32 herramientas de IA autónoma</strong> (Google Gemini y OpenRouter). Disponible en Windows x64 y WebApp PWA instalable.
       </p>
 
-      <div class="hero-actions" id="download">
-        <a href="./app/" class="btn btn-hero-primary btn-hero-web">
-          <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 17.93c-3.95-.49-7-3.85-7-7.93 0-.62.08-1.21.21-1.79L9 15v1c0 1.1.9 2 2 2v1.93zm6.9-2.54c-.26-.81-1-1.39-1.9-1.39h-1v-3c0-.55-.45-1-1-1H8v-2h2c.55 0 1-.45 1-1V7h2c1.1 0 2-.9 2-2v-.41c2.93 1.19 5 4.06 5 7.41 0 2.08-.8 3.97-2.1 5.39z"/></svg>
-          <div class="btn-text-block">
-            <span class="btn-primary-title">Abrir App Web / PWA</span>
-            <span class="btn-primary-sub">Android, iPhone, iPad y PC • Sync Cloud</span>
+      <!-- Centro de Descargas y Acceso Multiplataforma (UI/UX Pro Max) -->
+      <div class="download-hub-grid" id="download">
+        <a href="https://github.com/Th3Monarch/Organizador-de-PASTORALV2/releases/latest/download/Organizador.Pastoral-2.8.0-win-x64.exe" class="download-card download-card--featured">
+          <div class="download-card-top">
+            <span class="download-platform-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+            </span>
+            <span class="download-pill download-pill--primary">Recomendado Desktop</span>
+          </div>
+          <div class="download-card-body">
+            <strong class="download-card-title">Instalador Windows x64</strong>
+            <span class="download-card-desc">Setup oficial NSIS con actualizaciones automáticas, bandeja del sistema e impresión PDF nativa.</span>
+          </div>
+          <div class="download-card-footer">
+            <span class="download-meta-code">v2.8.0 &bull; .exe</span>
+            <span class="download-action-label">Descargar &rarr;</span>
           </div>
         </a>
 
-        <a href="https://github.com/Th3Monarch/Organizador-de-PASTORALV2/releases/latest/download/Organizador.Pastoral-2.6.0-win-x64.exe" class="btn btn-hero-secondary">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></svg>
-          <div class="btn-text-block">
-            <span class="btn-primary-title">Instalador Windows x64</span>
-            <span class="btn-primary-sub">v2.6.0 Setup Oficial (.exe)</span>
+        <a href="./app/" class="download-card download-card--web">
+          <div class="download-card-top">
+            <span class="download-platform-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+            </span>
+            <span class="download-pill download-pill--web">Instantáneo PWA</span>
+          </div>
+          <div class="download-card-body">
+            <strong class="download-card-title">Abrir Web &amp; iOS / Android</strong>
+            <span class="download-card-desc">Sin descargas ni App Store. Modo offline IndexedDB, sincronización en la nube e instalable en Safari/Chrome.</span>
+          </div>
+          <div class="download-card-footer">
+            <span class="download-meta-code">PWA &bull; Sync Cloud</span>
+            <span class="download-action-label">Iniciar App &rarr;</span>
           </div>
         </a>
 
-        <a href="https://github.com/Th3Monarch/Organizador-de-PASTORALV2/releases/latest/download/Organizador.Pastoral-Portable-2.6.0.exe" class="btn btn-hero-ghost">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M4 6h16v12H4z M2 4v16h20V4H2z"/></svg>
-          <div class="btn-text-block">
-            <span class="btn-primary-title">Versión Portable</span>
-            <span class="btn-primary-sub">v2.6.0 Sin instalación (.exe)</span>
+        <a href="https://github.com/Th3Monarch/Organizador-de-PASTORALV2/releases/latest/download/Organizador.Pastoral-Portable-2.8.0.exe" class="download-card">
+          <div class="download-card-top">
+            <span class="download-platform-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            </span>
+            <span class="download-pill">Sin Instalación</span>
+          </div>
+          <div class="download-card-body">
+            <strong class="download-card-title">Versión Portable Windows</strong>
+            <span class="download-card-desc">Ejecutable independiente ideal para pendrives USB o equipos escolares sin permisos de administrador.</span>
+          </div>
+          <div class="download-card-footer">
+            <span class="download-meta-code">v2.8.0 &bull; Portable</span>
+            <span class="download-action-label">Descargar &rarr;</span>
           </div>
         </a>
+      </div>
 
-        <a href="https://github.com/Th3Monarch/Organizador-de-PASTORALV2/releases/latest" target="_blank" rel="noopener" class="btn btn-hero-ghost">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M12 0c-6.626 0-12 5.373-12 12 0 5.302 3.438 9.8 8.207 11.387.599.111.793-.261.793-.577v-2.234c-3.338.726-4.033-1.416-4.033-1.416-.546-1.387-1.333-1.756-1.333-1.756-1.089-.745.083-.729.083-.729 1.205.084 1.839 1.237 1.839 1.237 1.07 1.834 2.807 1.304 3.492.997.107-.775.418-1.305.762-1.604-2.665-.305-5.467-1.334-5.467-5.931 0-1.311.469-2.381 1.236-3.221-.124-.303-.535-1.524.117-3.176 0 0 1.008-.322 3.301 1.23.957-.266 1.983-.399 3.003-.404 1.02.005 2.047.138 3.006.404 2.291-1.552 3.297-1.23 3.297-1.23.653 1.653.242 2.874.118 3.176.77.84 1.235 1.911 1.235 3.221 0 4.609-2.807 5.624-5.479 5.921.43.372.823 1.102.823 2.222v3.293c0 .319.192.694.801.576 4.765-1.589 8.199-6.086 8.199-11.386 0-6.627-5.373-12-12-12z"/></svg>
-          <span>GitHub</span>
+      <div class="download-secondary-strip">
+        <a href="https://github.com/Th3Monarch/Organizador-de-PASTORALV2/releases/latest" target="_blank" rel="noopener" class="btn btn-hero-ghost btn-compact">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M12 0c-6.626 0-12 5.373-12 12 0 5.302 3.438 9.8 8.207 11.387.599.111.793-.261.793-.577v-2.234c-3.338.726-4.033-1.416-4.033-1.416-.546-1.387-1.333-1.756-1.333-1.756-1.089-.745.083-.729.083-.729 1.205.084 1.839 1.237 1.839 1.237 1.07 1.834 2.807 1.304 3.492.997.107-.775.418-1.305.762-1.604-2.665-.305-5.467-1.334-5.467-5.931 0-1.311.469-2.381 1.236-3.221-.124-.303-.535-1.524.117-3.176 0 0 1.008-.322 3.301 1.23.957-.266 1.983-.399 3.003-.404 1.02.005 2.047.138 3.006.404 2.291-1.552 3.297-1.23 3.297-1.23.653 1.653.242 2.874.118 3.176.77.84 1.235 1.911 1.235 3.221 0 4.609-2.807 5.624-5.479 5.921.43.372.823 1.102.823 2.222v3.293c0 .319.192.694.801.576 4.765-1.589 8.199-6.086 8.199-11.386 0-6.627-5.373-12-12-12z"/></svg>
+          <span>Ver Notas de la Versión v2.8.0 y Checksums en GitHub</span>
         </a>
+        <span class="sys-req-pill">Windows 10 / 11 (64-bit) &bull; Chrome / Safari / Edge &bull; Licencia MIT</span>
       </div>
 
       <!-- Barra de Insignias de Confianza -->
       <div class="hero-trust-bar">
         <div class="trust-item">
-          <span class="trust-icon">🔒</span>
+          <span class="trust-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+          </span>
           <div class="trust-text">
             <strong>100% Local-First</strong>
-            <small>Tus datos en tu PC, cero telemetría</small>
+            <small>Cifrado safeStorage, cero telemetría</small>
           </div>
         </div>
         <div class="trust-divider"></div>
         <div class="trust-item">
-          <span class="trust-icon">⚡</span>
+          <span class="trust-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+          </span>
           <div class="trust-text">
-            <strong>Cero Dependencias</strong>
-            <small>Rendimiento atómico y ultrarrápido</small>
+            <strong>32 Tools IA Autónomas</strong>
+            <small>Gemini + OpenRouter en cadena</small>
           </div>
         </div>
         <div class="trust-divider"></div>
         <div class="trust-item">
-          <span class="trust-icon">🤖</span>
+          <span class="trust-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="14" rx="2"/><path d="M8 21h8"/><path d="M12 18v3"/></svg>
+          </span>
           <div class="trust-text">
-            <strong>IA Google Gemini</strong>
-            <small>Visión y generación de oraciones</small>
+            <strong>Proyector Multipantalla</strong>
+            <small>Pantalla extendida + Libro Celebrante</small>
           </div>
         </div>
         <div class="trust-divider"></div>
         <div class="trust-item">
-          <span class="trust-icon">✝️</span>
+          <span class="trust-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+          </span>
           <div class="trust-text">
-            <strong>Cálculo de Pascua Perpetuo</strong>
-            <small>Algoritmo nativo Meeus/Butcher</small>
+            <strong>Pascua Perpetua Offline</strong>
+            <small>Algoritmo Meeus/Butcher + PDF A4</small>
           </div>
         </div>
       </div>
 
       <!-- Controles de la Experiencia 3D Interactiva -->
       <div class="hero-3d-toolbar">
-        <span class="toolbar-label">🎮 Reliquia 3D Interactiva:</span>
+        <span class="toolbar-label">Reliquia 3D Interactiva:</span>
         <div class="toolbar-buttons">
-          <button class="btn-3d-mode active" data-model="cross">✝️ Cruz Dominicana</button>
-          <button class="btn-3d-mode" data-model="star">⭐ Estrella Veritas</button>
-          <button class="btn-3d-mode" data-model="codex">📖 Códice Sagrado</button>
+          <button type="button" class="btn-3d-mode active" data-model="cross">Cruz Dominicana</button>
+          <button type="button" class="btn-3d-mode" data-model="star">Estrella Veritas</button>
+          <button type="button" class="btn-3d-mode" data-model="codex">Códice Sagrado</button>
         </div>
         <span class="toolbar-hint">Haz clic y arrastra con el ratón para rotar en 3D</span>
       </div>
@@ -435,93 +476,103 @@
         <p class="section-desc">Diseñada resolviendo las necesidades reales del día a día de profesores, sacerdotes y animadores pastorales.</p>
       </div>
 
-      <div class="features-grid">
+      <div class="features-grid bento-features-grid">
         
-        <div class="feature-card">
-          <div class="feature-icon icon-amber">📖</div>
-          <h3>Evangelio & Lecturas Diarias</h3>
-          <p>Sincronización del Evangelio del día, Santo de la jornada, versículo bíblico y oraciones matutinas para iluminar la oración comunitaria escolar.</p>
+        <div class="feature-card feature-card--wide">
+          <div class="feature-icon icon-green" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a4 4 0 0 1 4 4v2a4 4 0 0 1-8 0V6a4 4 0 0 1 4-4z"/><path d="M16 14H8a4 4 0 0 0-4 4v3h16v-3a4 4 0 0 0-4-4z"/></svg>
+          </div>
+          <h3>Asistente IA Autónomo (32 Tools) &amp; Lector OCR</h3>
+          <p>Copiloto con Google Gemini 2.5 Flash y OpenRouter con streaming fluido 60fps: lee cronogramas PDF/imágenes y crea eventos, guiones, cantos, notas, asistencia, colectas y ajustes en cadena hasta 10 pasos.</p>
           <ul class="feature-bullets">
-            <li>Reflexiones guiadas para estudiantes</li>
+            <li>Orquestación autónoma multimódulo sin permisos repetitivos</li>
+            <li>Importación masiva de cronogramas PDF con vista previa editable</li>
+            <li>Lectura diaria de Evangelio y Santoral integrada</li>
+          </ul>
+        </div>
+
+        <div class="feature-card feature-card--wide">
+          <div class="feature-icon icon-purple" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+          </div>
+          <h3>Guiones de Misa, Proyector Multipantalla &amp; Celebrante</h3>
+          <p>Diseña celebraciones escolares completas con moniciones, lecturas y peticiones, proyecta cantos en segunda pantalla en tiempo real (tecla B de blackout) e imprime el Libro del Celebrante en letra grande.</p>
+          <ul class="feature-bullets">
+            <li>Proyector extendido sincronizado Desktop &amp; PWA</li>
+            <li>11 plantillas PDF editoriales ahorro de tinta con Página X de Y</li>
+            <li>Exportación directa a Word (.docx) e impresora A4</li>
+          </ul>
+        </div>
+
+        <div class="feature-card">
+          <div class="feature-icon icon-amber" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
+          </div>
+          <h3>Evangelio &amp; Oración Diaria</h3>
+          <p>Sincronización del Evangelio del día, Santo de la jornada y oraciones matutinas adaptadas al carisma educativo dominicano.</p>
+          <ul class="feature-bullets">
+            <li>Reflexiones y peticiones para estudiantes</li>
             <li>Santo del día con biografía y virtudes</li>
-            <li>Lecturas completas adaptadas</li>
           </ul>
         </div>
 
         <div class="feature-card">
-          <div class="feature-icon icon-blue">🎵</div>
-          <h3>Cantoral Litúrgico Digital</h3>
-          <p>Cancionero enriquecido con acordes musicales interactivos, clasificados por momento de la misa y herramienta de transposición (+/- semitonos).</p>
+          <div class="feature-icon icon-blue" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+          </div>
+          <h3>Cantoral Digital &amp; Multimedia</h3>
+          <p>Cancionero con acordes cifrados, transposición armónica (+/- semitonos), cejilla 0-7 y enlaces seguros a audio de referencia y partitura PDF.</p>
           <ul class="feature-bullets">
-            <li>Transportador armónico instantáneo</li>
-            <li>Clasificación: Entrada, Piedad, Comunión, etc.</li>
-            <li>Asignación de cantos a guiones de misa</li>
+            <li>Notación Latina (Do-Re-Mi) y Anglosajona</li>
+            <li>Hojas separadas para Coro y Asamblea</li>
           </ul>
         </div>
 
         <div class="feature-card">
-          <div class="feature-icon icon-purple">📜</div>
-          <h3>Guiones Litúrgicos Independientes</h3>
-          <p>Diseña y guarda plantillas completas de celebración para misas escolares, primeros viernes, misas de curso y sacramentos de Confirmación y Bautismo.</p>
+          <div class="feature-icon icon-red" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+          </div>
+          <h3>Calendario Perpetuo &amp; iCal</h3>
+          <p>Cálculo astronómico de Pascua (Meeus/Butcher), recordatorios automáticos locales y exportación compatible con Google Calendar y Outlook (.ics RFC 5545).</p>
           <ul class="feature-bullets">
-            <li>Moniciones ambientales y de lecturas</li>
-            <li>Peticiones universales y cantos vinculados</li>
-            <li>Exportación directa a formato de impresión PDF</li>
+            <li>Tiempo litúrgico sin conexión</li>
+            <li>Checklist de preparativos por evento</li>
           </ul>
         </div>
 
         <div class="feature-card">
-          <div class="feature-icon icon-green">🤖</div>
-          <h3>Asistente de IA & Lector de PDFs</h3>
-          <p>Potente copiloto teológico con extracción local de documentos PDF, importación masiva de cronogramas escolares y creación de eventos en calendario en 1 clic.</p>
+          <div class="feature-icon icon-gold" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+          </div>
+          <h3>Comunidad, Asistencia &amp; Colectas</h3>
+          <p>Directorio con sacramentos, autorización de retiros y notas médicas; pase de lista por sesión y balance contable de ingresos, egresos y colectas.</p>
           <ul class="feature-bullets">
-            <li>Google Gemini 2.5 Flash Oficial y OpenRouter (Gemma 4, MiniMax)</li>
-            <li>Lector de cronogramas escolares en PDF con PDF.js nativo</li>
-            <li>Function Calling para agendar eventos, tareas y notas al instante</li>
+            <li>Reportes CSV y PDF con firmas de rendición</li>
+            <li>Indicadores de asistencia por participante</li>
           </ul>
         </div>
 
         <div class="feature-card">
-          <div class="feature-icon icon-red">📅</div>
-          <h3>Calendario Litúrgico Perpetuo</h3>
-          <p>Cálculo matemático astronómico de la Pascua y solemnidades con el algoritmo nativo de Meeus/Butcher, sincronización de colores y exportación a iCal (.ics).</p>
+          <div class="feature-icon icon-rose" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+          </div>
+          <h3>Notas Markdown &amp; Colaboración</h3>
+          <p>Editor con historial de autoría, detección de conflictos al editar en equipo, workspaces compartidos por roles y pila de deshacer (Ctrl+Z).</p>
           <ul class="feature-bullets">
-            <li>Tiempo litúrgico automático sin internet</li>
-            <li>Eventos recurrentes (semanales/mensuales)</li>
-            <li>Sincronización con Google Calendar y Outlook</li>
+            <li>Sincronización Firestore modular offline-first</li>
+            <li>Actas e ideas listas para imprimir en A4</li>
           </ul>
         </div>
 
         <div class="feature-card">
-          <div class="feature-icon icon-cyan">🎨</div>
-          <h3>Personalización Visual & Temas</h3>
-          <p>Adapta la aplicación a tu gusto. En Modo Oscuro los colores son fuertes y vibrantes; en Modo Claro son frescos y pasteles suaves. 7 paletas y selector HEX a medida.</p>
+          <div class="feature-icon icon-cyan" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          </div>
+          <h3>Temas, Auto-Updater &amp; Bandeja</h3>
+          <p>7 paletas litúrgicas más selector HEX, modo Claro/Oscuro WCAG AA, actualizaciones automáticas en Escritorio y ejecución discreta en bandeja del sistema.</p>
           <ul class="feature-bullets">
-            <li>Modo Claro Pastel vs Modo Oscuro Intenso</li>
-            <li>7 paletas litúrgicas prediseñadas</li>
-            <li>Algoritmo HSL para tu color personalizado</li>
-          </ul>
-        </div>
-
-        <div class="feature-card">
-          <div class="feature-icon icon-rose">📝</div>
-          <h3>Notas con Soporte Markdown</h3>
-          <p>Editor de apuntes con formato enriquecido (títulos, listas, citas, negritas y código), plantillas de consejo escolar y fichas de acompañamiento personal.</p>
-          <ul class="feature-bullets">
-            <li>Renderizado en tiempo real de Markdown</li>
-            <li>Etiquetas temáticas y buscador inteligente</li>
-            <li>Exportación de actas a PDF y hojas CSV</li>
-          </ul>
-        </div>
-
-        <div class="feature-card">
-          <div class="feature-icon icon-gold">👥</div>
-          <h3>Directorio de Comunidad Escolar</h3>
-          <p>Registro ordenado de catequistas, delegados de pastoral, grupos juveniles y voluntarios con teléfonos de contacto y fichas de misión.</p>
-          <ul class="feature-bullets">
-            <li>Gestión de grupos pastorales</li>
-            <li>Fichas de contacto seguras</li>
-            <li>Exportación rápida a tablas CSV y reportes</li>
+            <li>Micro-interacciones fluidas con respeto a reduced-motion</li>
+            <li>Paridad 100% entre Desktop Electron y PWA</li>
           </ul>
         </div>
 
@@ -557,22 +608,30 @@
         <div class="spiritual-content-right">
           <div class="saints-grid-mini">
             <div class="saint-mini-card">
-              <span class="saint-icon">🌟</span>
+              <span class="saint-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+              </span>
               <strong>Santo Domingo</strong>
               <small>Fundador y predicador de la gracia</small>
             </div>
             <div class="saint-mini-card">
-              <span class="saint-icon">📖</span>
+              <span class="saint-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
+              </span>
               <strong>Santo Tomás</strong>
               <small>Doctor Angélico y teólogo sabio</small>
             </div>
             <div class="saint-mini-card">
-              <span class="saint-icon">🕊️</span>
+              <span class="saint-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21a9 9 0 0 0 9-9c0-4.97-4.03-9-9-9S3 7.03 3 12a9 9 0 0 0 9 9z"/><path d="M12 7v10"/><path d="M7 12h10"/></svg>
+              </span>
               <strong>Santa Catalina</strong>
               <small>Mística y doctora de la caridad</small>
             </div>
             <div class="saint-mini-card">
-              <span class="saint-icon">🧹</span>
+              <span class="saint-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>
+              </span>
               <strong>San Martín</strong>
               <small>Humildad y servicio a los necesitados</small>
             </div>
@@ -591,12 +650,14 @@
 
       <div class="ai-showcase-box">
         <div class="ai-chat-header">
-          <div class="ai-avatar-circle">🤖</div>
-          <div class="ai-chat-meta">
-            <strong>Asistente Pastoral IA</strong>
-            <small>Modelo activo: Google Gemini Flash 2.5 &bull; Modo Liturgia y Carisma</small>
+          <div class="ai-avatar-circle" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L14.5 9.5 22 12l-7.5 2.5L12 22l-2.5-7.5L2 12l7.5-2.5L12 2z"/></svg>
           </div>
-          <span class="ai-security-pill">🔒 Clave en almacenamiento local</span>
+          <div class="ai-chat-meta">
+            <strong>Asistente Pastoral IA Autónomo (32 Herramientas)</strong>
+            <small>Google Gemini Flash Oficial &amp; OpenRouter &bull; Streaming fluido &amp; Multi-paso</small>
+          </div>
+          <span class="ai-security-pill">Cifrado safeStorage local</span>
         </div>
 
         <div class="ai-chat-body">
@@ -745,13 +806,13 @@
               <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 17.93c-3.95-.49-7-3.85-7-7.93 0-.62.08-1.21.21-1.79L9 15v1c0 1.1.9 2 2 2v1.93zm6.9-2.54c-.26-.81-1-1.39-1.9-1.39h-1v-3c0-.55-.45-1-1-1H8v-2h2c.55 0 1-.45 1-1V7h2c1.1 0 2-.9 2-2v-.41c2.93 1.19 5 4.06 5 7.41 0 2.08-.8 3.97-2.1 5.39z"/></svg>
               <span>Abrir App Web / PWA (Android & iOS)</span>
             </a>
-            <a href="https://github.com/Th3Monarch/Organizador-de-PASTORALV2/releases/latest/download/Organizador.Pastoral-2.6.0-win-x64.exe" class="btn btn-hero-secondary">
+            <a href="https://github.com/Th3Monarch/Organizador-de-PASTORALV2/releases/latest/download/Organizador.Pastoral-2.8.0-win-x64.exe" class="btn btn-hero-secondary">
               <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></svg>
-              <span>Descargar Windows Setup x64 (v2.6.0)</span>
+              <span>Descargar Windows Setup x64 (v2.8.0)</span>
             </a>
-            <a href="https://github.com/Th3Monarch/Organizador-de-PASTORALV2/releases/latest/download/Organizador.Pastoral-Portable-2.6.0.exe" class="btn btn-hero-ghost">
+            <a href="https://github.com/Th3Monarch/Organizador-de-PASTORALV2/releases/latest/download/Organizador.Pastoral-Portable-2.8.0.exe" class="btn btn-hero-ghost">
               <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M4 6h16v12H4z M2 4v16h20V4H2z"/></svg>
-              <span>Portable (.exe)</span>
+              <span>Portable v2.8.0 (.exe)</span>
             </a>
             <a href="https://github.com/Th3Monarch/Organizador-de-PASTORALV2" target="_blank" rel="noopener" class="btn btn-hero-ghost">
               <span>GitHub</span>

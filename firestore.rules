@@ -24,7 +24,8 @@ service cloud.firestore {
     //
     // Subcollection: users/{userId}/pastoralData
     // Document ID: {docId} in ['mainState', 'meta', 'notes', 'events', 'tasks',
-    //                          'groups', 'persons', 'songs', 'liturgicalScripts']
+    //                          'groups', 'persons', 'songs', 'liturgicalScripts',
+    //                          'attendance', 'finance']
     // Fields (meta):
     //   - settings: map (optional; settings.cloud MUST NOT include apiKey)
     //   - deletedIds: map (optional, <= 5000 keys)
@@ -34,7 +35,7 @@ service cloud.firestore {
     //     customSongs, customTemplates allowed - no large entity blobs or apiKey)
     //   - updatedAt: timestamp (required)
     //   - createdAt, updatedBy, writerClientId, writerUid, lastDevice, version, schemaVersion (optional)
-    // Fields (notes | events | tasks | groups | persons | songs | liturgicalScripts):
+    // Fields (notes | events | tasks | groups | persons | songs | liturgicalScripts | attendance | finance):
     //   - collection: string (optional, must match docId if present)
     //   - items: list (bounded by domain)
     //   - <docId> / people / customSongs / customTemplates: list (optional compatibility)
@@ -44,8 +45,8 @@ service cloud.firestore {
     //   - createdAt, updatedBy, writerClientId, writerUid, lastDevice, version, schemaVersion (optional)
     // Fields (mainState - legacy/full state):
     //   - state: map (required; allowed keys: deletedIds, notes, events, tasks,
-    //     groups, persons, people, songs, liturgicalScripts, settings, customSongs,
-    //     customTemplates; settings.cloud MUST NOT include apiKey)
+    //     groups, persons, people, songs, liturgicalScripts, attendance, finance,
+    //     settings, customSongs, customTemplates; settings.cloud MUST NOT include apiKey)
     //   - updatedAt: timestamp (required)
     //   - createdAt, updatedBy, writerClientId, writerUid, lastDevice, version, schemaVersion (optional)
     //
@@ -65,11 +66,12 @@ service cloud.firestore {
     //
     // Subcollection: workspaces/{workspaceId}/pastoralData
     // Document ID: {docId} in ['mainState', 'meta', 'notes', 'events', 'tasks',
-    //                          'groups', 'persons', 'songs', 'liturgicalScripts']
+    //                          'groups', 'persons', 'songs', 'liturgicalScripts',
+    //                          'attendance', 'finance']
     // Access by role:
     //   - read: any workspace member (incluye lectura/migración de mainState)
-    //   - 'coordinador': create/update/delete any allowed docId (incl. meta y mainState)
-    //   - 'catequista': create/update notes, events, tasks, groups, persons (no meta ni mainState)
+    //   - 'coordinador': create/update/delete any allowed docId (incl. attendance, finance, meta y mainState)
+    //   - 'catequista': create/update notes, events, tasks, groups, persons, attendance (no finance, meta, mainState, songs ni liturgicalScripts)
     //   - 'coro': create/update songs, liturgicalScripts (no meta, mainState ni otros módulos)
     //
     // Subcollection: workspaces/{workspaceId}/invites
@@ -199,7 +201,9 @@ service cloud.firestore {
         'groups',
         'persons',
         'songs',
-        'liturgicalScripts'
+        'liturgicalScripts',
+        'attendance',
+        'finance'
       ];
     }
 
@@ -233,6 +237,7 @@ service cloud.firestore {
                'showWelcome',
                'notifications',
                'reminderDaysBefore',
+               'minimizeToTray',
                'workspace',
                'cloud',
                'chordNotation',
@@ -248,6 +253,7 @@ service cloud.firestore {
              (!('showWelcome' in s) || s.showWelcome is bool) &&
              (!('notifications' in s) || s.notifications is bool) &&
              (!('reminderDaysBefore' in s) || (s.reminderDaysBefore is int && s.reminderDaysBefore >= 0 && s.reminderDaysBefore <= 60)) &&
+             (!('minimizeToTray' in s) || s.minimizeToTray is bool) &&
              (!('workspace' in s) || s.workspace == null || (s.workspace is map && s.workspace.size() <= 5 && !('apiKey' in s.workspace))) &&
              (!('chordNotation' in s) || s.chordNotation in ['latin', 'anglo']) &&
              (!('language' in s) || isValidStrVal(s.language, 2, 16)) &&
@@ -321,6 +327,8 @@ service cloud.firestore {
                'people',
                'songs',
                'liturgicalScripts',
+               'attendance',
+               'finance',
                'settings',
                'customSongs',
                'customTemplates'
@@ -334,6 +342,8 @@ service cloud.firestore {
              (!('people' in data.state) || isValidList(data.state.people, 2000)) &&
              (!('songs' in data.state) || isValidList(data.state.songs, 1000)) &&
              (!('liturgicalScripts' in data.state) || isValidList(data.state.liturgicalScripts, 500)) &&
+             (!('attendance' in data.state) || isValidList(data.state.attendance, 2000)) &&
+             (!('finance' in data.state) || isValidList(data.state.finance, 5000)) &&
              (!('customSongs' in data.state) || isValidList(data.state.customSongs, 1000)) &&
              (!('customTemplates' in data.state) || isValidList(data.state.customTemplates, 200)) &&
              (!('settings' in data.state) || isValidSettingsMap(data.state.settings));
@@ -426,7 +436,19 @@ service cloud.firestore {
                  (!('items' in data) || isValidList(data.items, 500)) &&
                  (!('liturgicalScripts' in data) || isValidList(data.liturgicalScripts, 500)) &&
                  (!('customTemplates' in data) || isValidList(data.customTemplates, 200)) &&
-                 (!('state' in data) || (data.state is map && data.state.keys().hasOnly(['items', 'liturgicalScripts', 'customTemplates', 'deletedIds']) && (!('items' in data.state) || isValidList(data.state.items, 500)) && (!('liturgicalScripts' in data.state) || isValidList(data.state.liturgicalScripts, 500)) && (!('customTemplates' in data.state) || isValidList(data.state.customTemplates, 200)) && (!('deletedIds' in data.state) || (data.state.deletedIds is map && data.state.deletedIds.size() <= 5000)))))
+                 (!('state' in data) || (data.state is map && data.state.keys().hasOnly(['items', 'liturgicalScripts', 'customTemplates', 'deletedIds']) && (!('items' in data.state) || isValidList(data.state.items, 500)) && (!('liturgicalScripts' in data.state) || isValidList(data.state.liturgicalScripts, 500)) && (!('customTemplates' in data.state) || isValidList(data.state.customTemplates, 200)) && (!('deletedIds' in data.state) || (data.state.deletedIds is map && data.state.deletedIds.size() <= 5000))))) ||
+               (docId == 'attendance' &&
+                 data.keys().hasOnly(['collection', 'items', 'attendance', 'deletedIds', 'state', 'updatedAt', 'createdAt', 'updatedBy', 'writerUid', 'writerClientId', 'lastDevice', 'version', 'schemaVersion']) &&
+                 ('items' in data || 'attendance' in data || 'deletedIds' in data || 'state' in data) &&
+                 (!('items' in data) || isValidList(data.items, 2000)) &&
+                 (!('attendance' in data) || isValidList(data.attendance, 2000)) &&
+                 (!('state' in data) || (data.state is map && data.state.keys().hasOnly(['items', 'attendance', 'deletedIds']) && (!('items' in data.state) || isValidList(data.state.items, 2000)) && (!('attendance' in data.state) || isValidList(data.state.attendance, 2000)) && (!('deletedIds' in data.state) || (data.state.deletedIds is map && data.state.deletedIds.size() <= 5000))))) ||
+               (docId == 'finance' &&
+                 data.keys().hasOnly(['collection', 'items', 'finance', 'deletedIds', 'state', 'updatedAt', 'createdAt', 'updatedBy', 'writerUid', 'writerClientId', 'lastDevice', 'version', 'schemaVersion']) &&
+                 ('items' in data || 'finance' in data || 'deletedIds' in data || 'state' in data) &&
+                 (!('items' in data) || isValidList(data.items, 5000)) &&
+                 (!('finance' in data) || isValidList(data.finance, 5000)) &&
+                 (!('state' in data) || (data.state is map && data.state.keys().hasOnly(['items', 'finance', 'deletedIds']) && (!('items' in data.state) || isValidList(data.state.items, 5000)) && (!('finance' in data.state) || isValidList(data.state.finance, 5000)) && (!('deletedIds' in data.state) || (data.state.deletedIds is map && data.state.deletedIds.size() <= 5000)))))
              );
     }
 
@@ -435,7 +457,7 @@ service cloud.firestore {
       return isAllowedPastoralDocId(docId) && (
         (docId == 'mainState' && isValidMainStateDoc(data)) ||
         (docId == 'meta' && isValidMetaDoc(data)) ||
-        (docId in ['notes', 'events', 'tasks', 'groups', 'persons', 'songs', 'liturgicalScripts'] &&
+        (docId in ['notes', 'events', 'tasks', 'groups', 'persons', 'songs', 'liturgicalScripts', 'attendance', 'finance'] &&
           isValidDomainCollectionDoc(docId, data))
       );
     }
@@ -500,7 +522,7 @@ service cloud.firestore {
       return isWorkspaceMember(workspaceId) && (
         getWorkspaceRole(workspaceId) == 'coordinador' ||
         (getWorkspaceRole(workspaceId) == 'catequista' &&
-          docId in ['notes', 'events', 'tasks', 'groups', 'persons']) ||
+          docId in ['notes', 'events', 'tasks', 'groups', 'persons', 'attendance']) ||
         (getWorkspaceRole(workspaceId) == 'coro' &&
           docId in ['songs', 'liturgicalScripts'])
       );

@@ -29,6 +29,34 @@ const CANONICAL_SOURCES = [
   {
     source: 'liturgical-templates.js',
     targets: ['renderer/liturgical-templates.js', 'web/app/liturgical-templates.js']
+  },
+  {
+    source: 'shared/projector.html',
+    targets: ['renderer/projector.html', 'web/app/projector.html']
+  },
+  {
+    source: 'shared/projector-receiver.js',
+    targets: ['renderer/projector-receiver.js', 'web/app/projector-receiver.js']
+  },
+  {
+    source: 'shared/pastoral-attendance.js',
+    targets: ['renderer/pastoral-attendance.js', 'web/app/pastoral-attendance.js']
+  },
+  {
+    source: 'shared/pastoral-finance.js',
+    targets: ['renderer/pastoral-finance.js', 'web/app/pastoral-finance.js']
+  },
+  {
+    source: 'shared/pastoral-collab-notify.js',
+    targets: ['renderer/pastoral-collab-notify.js', 'web/app/pastoral-collab-notify.js']
+  },
+  {
+    source: 'shared/pastoral-dashboard-cards.js',
+    targets: ['renderer/pastoral-dashboard-cards.js', 'web/app/pastoral-dashboard-cards.js']
+  },
+  {
+    source: 'shared/pastoral-community-ui.js',
+    targets: ['renderer/pastoral-community-ui.js', 'web/app/pastoral-community-ui.js']
   }
 ];
 
